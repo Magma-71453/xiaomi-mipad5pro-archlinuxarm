@@ -1,0 +1,141 @@
+#!/bin/sh
+# elish-bt-mac -- give the QCA6390 Bluetooth controller a usable BD_ADDR.
+#
+# The ROME/QCA6390 firmware boots with a placeholder address: the kernel reads
+# 00:00:00:00:5A:AD out of the controller (HCI_Read_BD_Addr yields zeros), so
+# hci0 gets HCI_QUIRK_INVALID_BDADDR and stays "unconfigured". The mgmt layer
+# then never publishes an index -- btmon shows "New Index 00:00:00:00:00:00"
+# followed by "Unconfigured Index Removed" and "Delete Index" -- and bluetoothd
+# reports "No default controller available" even though rfkill is unblocked and
+# /sys/class/bluetooth/hci0 exists.
+#
+# Writing a public address through mgmt makes the kernel open the index, and
+# bluetoothd picks the adapter up on its own.
+#
+# The address is volatile: it survives controller power on/off but is lost
+# whenever hci_uart re-probes the serdev, so this has to run once per boot.
+# Idempotent: a no-op when the controller is already configured.
+# See bug.md B-047.
+
+set -u
+PATH=/usr/bin:/usr/local/bin
+export PATH
+
+WAIT=${BT_WAIT_SECONDS:-60}
+
+log() { printf 'elish-bt-mac: %s\n' "$*"; }
+
+# Per-device address: a hard-coded one would make every elish device share a
+# BD_ADDR, so always derive it from the machine serial instead.
+MAC=$(/usr/local/bin/elish-mac-address bt 2>/dev/null)
+if [ -z "$MAC" ]; then
+	log "cannot derive a MAC address, giving up"
+	exit 1
+fi
+
+# bluez keeps pairings under /var/lib/bluetooth/<adapter-MAC>/<device-MAC>/.
+# When the adapter address changes (first boot of a rebuilt image, or an image
+# that used to hard-code one), the old tree is orphaned and every previously
+# paired keyboard/mouse/headset silently disappears. Carry the store over so
+# users do not have to re-pair after an upgrade.
+migrate_store() {
+	store=/var/lib/bluetooth
+	[ -d "$store" ] || return 0
+	want="$store/$MAC"
+	# bluez may already have created an (empty) directory for the new address;
+	# that must not stop the migration, only an existing device entry should
+	[ -n "$(find "$want" -mindepth 2 -maxdepth 2 -name info -print -quit 2>/dev/null)" ] && return 0
+
+	# pick the newest orphaned adapter directory that actually holds devices.
+	# Compare case-insensitively: bluez names the directory after the address the
+	# controller reports (upper case) while this script may hold another spelling
+	# of the same address -- comparing literally would treat it as a donor tree
+	# and migrate the store onto itself.
+	src=''
+	for d in "$store"/*; do
+		[ -d "$d" ] || continue
+		[ "$(basename "$d" | tr 'a-f' 'A-F')" = "$(printf '%s' "$MAC" | tr 'a-f' 'A-F')" ] && continue
+		# only adopt a directory that has at least one device entry
+		[ -n "$(find "$d" -mindepth 2 -maxdepth 2 -name info -print -quit 2>/dev/null)" ] || continue
+		if [ -z "$src" ] || [ "$d" -nt "$src" ]; then src="$d"; fi
+	done
+	[ -n "$src" ] || return 0
+
+	mkdir -p "$want"
+	# copy rather than move: if the derivation changes again the old tree stays
+	# available, and a failed copy never destroys the user's pairings
+	if cp -a "$src"/. "$want"/ 2>/dev/null; then
+		log "carried pairings over from $(basename "$src")"
+	else
+		log "WARNING: could not carry pairings over from $(basename "$src")"
+	fi
+}
+
+# btmgmt can block on a half-initialised controller, so never let it hang the unit
+configured() {
+	timeout 10 btmgmt info 2>/dev/null | grep -q 'Index list with 1 item'
+}
+
+current_addr() {
+	timeout 10 btmgmt --index 0 info 2>/dev/null | sed -n 's/^[[:space:]]*addr \([^[:space:]]*\).*/\1/p' | head -n 1
+}
+
+# "Configured" is not enough: after an upgrade the controller may still carry an
+# address this image no longer wants (e.g. one an older release hard-coded). Treat
+# that as unconfigured so the derived address is applied and the pairing store
+# stays under a stable name.
+address_is_wanted() {
+	got=$(current_addr | tr 'a-f' 'A-F')
+	[ -n "$got" ] || return 1
+	[ "$got" = "$(printf '%s' "$MAC" | tr 'a-f' 'A-F')" ]
+}
+
+# systemd-rfkill persists the soft-block state in /var/lib/systemd/rfkill and
+# restores it on boot. A block captured while the controller was still coming up
+# leaves Bluetooth dead from the login screen, which reads as a random failure.
+# Clear it before touching the controller; the desktop toggle still works within
+# a session.
+if command -v rfkill >/dev/null 2>&1; then
+	rfkill unblock bluetooth 2>/dev/null || true
+fi
+
+migrate_store
+# hci0 appears only after the UART firmware download finished (~12 s at boot)
+i=0
+while [ "$i" -lt "$WAIT" ]; do
+	[ -e /sys/class/bluetooth/hci0 ] && break
+	i=$((i + 1))
+	sleep 1
+done
+if [ ! -e /sys/class/bluetooth/hci0 ]; then
+	log "no hci0 after ${WAIT}s, giving up"
+	exit 1
+fi
+
+if configured && address_is_wanted; then
+	log "already configured: $(current_addr)"
+	exit 0
+fi
+if configured; then
+	log "controller still carries $(current_addr), want $MAC: overriding"
+fi
+
+# The address only sticks once the firmware download finished; a request that
+# arrives early is answered with "Set Public Address ... Rejected" (0x0b) and the
+# index stays unpublished, so retry for a while instead of failing the unit.
+i=0
+while [ "$i" -lt 10 ]; do
+	i=$((i + 1))
+	out=$(timeout 10 btmgmt --index 0 public-addr "$MAC" 2>&1)
+	# strip ANSI colour codes before logging so journalctl stays readable
+	msg=$(printf '%s' "$out" | sed -e "s/$(printf '\033')\[[0-9;]*m//g" -e 's/\r//g' | grep -v '^[[:space:]]*$' | tail -n 1)
+	log "attempt $i: $msg"
+	if configured && address_is_wanted; then
+		log "controller configured as $(current_addr)"
+		exit 0
+	fi
+	sleep 3
+done
+
+log "controller still unconfigured after 10 attempts, giving up"
+exit 1

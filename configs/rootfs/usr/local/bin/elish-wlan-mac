@@ -1,0 +1,50 @@
+#!/bin/sh
+# elish-wlan-mac -- give wlp1s0 a usable MAC (WCN6855 reports 00:00:00:00:00:00).
+#
+# ath11k hands up a zero MAC, and the kernel refuses to bring such an interface
+# up ("Cannot assign requested address"), which makes NetworkManager give up on
+# the supplicant. A locally administered address fixes it.
+# Derived per device (elish-mac-address wlan) so distributed images differ.
+# NetworkManager applies stable-ssid at activation; this boot fallback only
+# supplies a valid initial address before NetworkManager starts.
+#
+# The wait window is one minute on purpose: on a cold boot ath11k loads
+# amss.bin and brings up the PCIe link well after 10 s, and a shorter window
+# left wlp1s0 with a zero MAC, which made NetworkManager ignore the device
+# entirely until the next reboot (no Wi-Fi toggle in GNOME).
+# See bug.md B-033.
+set -u
+PATH=/usr/bin:/usr/local/bin
+export PATH
+
+log() { printf 'elish-wlan-mac: %s\n' "$*"; }
+
+i=0
+while [ "$i" -lt 300 ] && [ ! -e /sys/class/net/wlp1s0 ]; do
+	i=$((i + 1))
+	[ $((i % 25)) -eq 0 ] && log "waiting for wlp1s0 (${i}/300)"
+	sleep 0.2
+done
+[ -e /sys/class/net/wlp1s0 ] || { log "wlp1s0 never appeared"; exit 1; }
+
+cur=$(cat /sys/class/net/wlp1s0/address 2>/dev/null)
+case "$cur" in
+	00:00:00:00:00:00|"")
+		MAC=$(/usr/local/bin/elish-mac-address wlan 2>/dev/null)
+		[ -n "${MAC}" ] || { log "cannot derive a MAC address"; exit 1; }
+		ip link set dev wlp1s0 address "$MAC" || exit 1
+		ip link set dev wlp1s0 up || exit 1
+		log "set $MAC"
+		# NetworkManager may already have marked the device unavailable while it
+		# carried the zero address; nudge it so the radio is picked up now.
+		if command -v nmcli >/dev/null 2>&1; then
+			for c in wlp1s0; do
+				nmcli device set "$c" managed yes >/dev/null 2>&1 || true
+				nmcli device reapply "$c" >/dev/null 2>&1 || true
+			done
+		fi
+		;;
+	*)
+		log "already has $cur"
+		;;
+esac

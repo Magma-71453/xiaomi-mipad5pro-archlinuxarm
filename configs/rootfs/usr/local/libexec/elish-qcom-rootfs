@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Build the hexagonfs tree that hexagonrpcd serves to the sensor DSP.
+#
+# The base is the elish hexagonfs (socinfo, sensors/config, dsp, acdb) fetched at
+# build time; it is firmware data and must not be tracked in git. SNS_REG_INIT
+# reads four socinfo attributes that mainline does not expose (hw_platform,
+# platform_subtype, platform_subtype_id, platform_version), so the firmware copy
+# of socinfo/ is required - a symlink to /sys/devices/soc0 crashes the DSP.
+#
+# On top of the base we overlay the sensor registry taken from this device's
+# persist partition, because those files carry per-device calibration data.
+set -euo pipefail
+
+persist=${ELISH_PERSIST_DEVICE:-/dev/disk/by-partlabel/persist}
+firmware=${ELISH_QCOM_FIRMWARE:-/usr/share/qcom/sm8250/Xiaomi/elish}
+dest=${ELISH_QCOM_ROOT:-/var/lib/qcom/sm8250/Xiaomi/elish}
+
+die() { printf 'elish-qcom-rootfs: %s\n' "$*" >&2; exit 1; }
+
+[ -d "$firmware/socinfo" ] || die "missing $firmware/socinfo; run scripts/fetch-hexagonfs.sh when building the rootfs"
+[ -d "$firmware/sensors/config" ] || die "missing $firmware/sensors/config"
+
+mnt=$(mktemp -d)
+mounted=0
+cleanup() {
+    local status=$?
+    if [ "$mounted" = 1 ] && ! umount -- "$mnt"; then
+        die "failed to unmount persist at $mnt"
+    fi
+    rmdir -- "$mnt" || exit 1
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+rm -rf -- "$dest"
+mkdir -p -- "$(dirname -- "$dest")"
+cp -a -- "$firmware" "$dest"
+
+mount -o ro -- "$persist" "$mnt" || die "failed to mount persist read-only from $persist"
+mounted=1
+
+src=$mnt/sensors
+shopt -s nullglob
+registry=("$src"/registry/registry/*)
+[ "${#registry[@]}" -gt 0 ] || die "persist sensor registry is empty or missing on $persist"
+
+install -d -m755 -- "$dest/sensors/registry"
+for file in "${registry[@]}"; do
+    [ -f "$file" ] || die "missing persist registry entry: ${file#"$mnt/"}"
+    install -C -m644 -- "$file" "$dest/sensors/registry/${file##*/}"
+done
+for file in "$src/sensors_list.txt" "$src/cit_sensors_list.txt" "$src/sensors_settings"; do
+    [ -f "$file" ] || continue
+    install -C -m644 -- "$file" "$dest/sensors/${file##*/}"
+done
+
+# The DSP rewrites sns_reg_version and temp.json inside the served tree.
+chown -R fastrpc:fastrpc -- "$dest"

@@ -1,0 +1,27 @@
+#!/bin/sh
+# Create a NetworkManager Wi-Fi profile; nmcli prompts for and stores secrets.
+# The image contains no credentials. Requires root.
+set -eu
+
+if [ "$(id -u)" != "0" ]; then
+    echo "run as root (sudo elish-wifi-setup)" >&2
+    exit 1
+fi
+
+command -v nmcli >/dev/null 2>&1 || { echo "nmcli not found (NetworkManager missing)" >&2; exit 1; }
+systemctl is-enabled NetworkManager.service >/dev/null 2>&1 || systemctl enable --now NetworkManager.service
+
+printf 'SSID: '
+read -r ssid
+[ -n "$ssid" ] || { echo "empty SSID" >&2; exit 1; }
+uuid=$(cat /proc/sys/kernel/random/uuid)
+
+# Set the MAC policy before the first activation, including when a profile with
+# the same SSID already exists. Use the UUID to address only this new profile.
+nmcli connection add type wifi ifname wlp1s0 con-name "$ssid" ssid "$ssid" \
+    connection.uuid "$uuid" connection.autoconnect no \
+    wifi-sec.key-mgmt wpa-psk
+# Let nmcli's secret agent read the PSK: never put it in argv or print it.
+nmcli --ask connection up uuid "$uuid"
+nmcli connection modify uuid "$uuid" connection.autoconnect yes
+echo "Wi-Fi profile saved by NetworkManager (keyfile mode 0600)."

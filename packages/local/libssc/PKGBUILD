@@ -1,0 +1,28 @@
+pkgname=libssc
+pkgver=0.4.4
+pkgrel=3
+pkgdesc="Qualcomm Snapdragon Sensor Core library (elish: propagate open/close errors)"
+arch=(aarch64)
+url="https://codeberg.org/DylanVanAssche/libssc"
+license=(LGPL-2.1-or-later)
+depends=(glib2 libqmi protobuf-c libqrtr-glib)
+makedepends=(meson ninja)
+source=("libssc-$pkgver.tar.gz" "libssc-error-propagation.patch")
+sha256sums=('SKIP' 'SKIP')
+_srcdir=libssc
+
+prepare() {
+  cd "$_srcdir"
+  patch -p1 -i "$srcdir/libssc-error-propagation.patch"
+}
+
+build() {
+  cd "$_srcdir"
+  meson setup build --prefix=/usr --buildtype=release
+  ninja -C build
+}
+
+package() {
+  cd "$_srcdir"
+  DESTDIR="$pkgdir" ninja -C build install
+}

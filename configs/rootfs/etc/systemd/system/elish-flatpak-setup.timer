@@ -1,0 +1,8 @@
+[Unit]
+Description=Schedule system Flathub remote setup
+
+[Timer]
+OnBootSec=15s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Show what the accelerometer is doing right now.
+
+Prints live samples straight from the sensor DSP, the panel orientation the
+samples imply, the transform the panel is actually using, and whether the
+auto-rotation service is running, next to the orientation iio-sensor-proxy
+publishes for the same sensor (bug.md B-162).
+"""
+import math
+import re
+import subprocess
+import sys
+
+MEASUREMENT = re.compile(r"X=(-?[0-9.]+)\s+Y=(-?[0-9.]+)\s+Z=(-?[0-9.]+)")
+def samples(count=3):
+    out = subprocess.run(
+        ["/usr/bin/ssccli", "--sensor", "accelerometer", "--timeout", "4"],
+        capture_output=True, text=True, check=False,
+    ).stdout
+    found = []
+    for line in out.splitlines():
+        m = MEASUREMENT.search(line)
+        if m:
+            found.append(tuple(float(v) for v in m.groups()))
+        if len(found) >= count:
+            break
+    return found
+
+
+def run(cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, check=False).stdout.strip()
+
+
+def main():
+    data = samples()
+    if not data:
+        print("accelerometer: NO SAMPLES (is hexagonrpcd-sdsp running?)")
+        return 1
+
+    print("accelerometer: %d sample(s) from the sensor DSP" % len(data))
+    for xs, ys, zs in data:
+        print("  sensor frame : X=%7.3f Y=%7.3f Z=%7.3f  (|g| = %.2f m/s2)"
+              % (xs, ys, zs, math.sqrt(xs * xs + ys * ys + zs * zs)))
+
+    xs, ys, zs = data[-1]
+    # ACCEL_MOUNT_MATRIX in 81-libssc-xiaomi-elish.rules: 0,1,0; -1,0,0; 0,0,-1
+    gx, gy, gz = ys, -xs, -zs
+    print("  device frame : X=%7.3f Y=%7.3f Z=%7.3f" % (gx, gy, gz))
+
+    status = run(["/usr/local/bin/elish-rotate", "status"])
+    print("  panel using  : %s" % (status or "unknown"))
+
+    rot = run(["systemctl", "--user", "is-active", "elish-autorotate.service"])
+    proxy = run(["systemctl", "is-active", "iio-sensor-proxy.service"])
+    print("  autorotate   : %s" % (rot or "unknown"))
+    print("  sensor proxy : %s" % (proxy or "unknown"))
+    published = run(["busctl", "get-property", "net.hadess.SensorProxy",
+                     "/net/hadess/SensorProxy", "net.hadess.SensorProxy",
+                     "AccelerometerOrientation"])
+    print("  proxy says   : %s" % (published.strip('s "') or "unavailable"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

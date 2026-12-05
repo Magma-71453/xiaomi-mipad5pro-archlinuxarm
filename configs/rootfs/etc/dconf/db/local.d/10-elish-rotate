@@ -1,0 +1,9 @@
+# The panel cannot auto-rotate: the sensor DSP never delivers an accelerometer
+# sample, so orientation is switched by hand (bug.md B-162).
+[org/gnome/settings-daemon/plugins/media-keys]
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/elish-rotate/']
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/elish-rotate]
+name='Rotate screen'
+command='/usr/local/bin/elish-rotate next'
+binding='<Control><Alt>r'

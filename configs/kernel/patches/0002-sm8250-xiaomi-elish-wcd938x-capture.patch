@@ -1,0 +1,145 @@
+--- a/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi
+@@ -1319,6 +1319,10 @@
+ 	dai@0 {
+ 		reg = <0>;
+ 	};
++
++	dai@1 {
++		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
++	};
+ };
+ 
+ &slpi {
+@@ -1332,6 +1336,21 @@
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&tert_tdm_active>;
+ 
++	audio-routing =
++		"AMIC1", "MIC BIAS1",
++		"AMIC2", "MIC BIAS2",
++		"AMIC3", "MIC BIAS3",
++		"AMIC4", "MIC BIAS3",
++		"AMIC5", "MIC BIAS4",
++		"ADC1", "AMIC1",
++		"ADC2", "AMIC2",
++		"ADC3", "AMIC3",
++		"ADC4", "AMIC4",
++		"TX SWR_ADC0", "ADC1_OUTPUT",
++		"TX SWR_ADC1", "ADC2_OUTPUT",
++		"TX SWR_ADC2", "ADC3_OUTPUT",
++		"TX SWR_ADC3", "ADC4_OUTPUT";
++
+ 	mm1-dai-link {
+ 		link-name = "MultiMedia1";
+ 
+@@ -1340,6 +1359,14 @@
+ 		};
+ 	};
+ 
++	mm2-dai-link {
++		link-name = "MultiMedia2";
++
++		cpu {
++			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
++		};
++	};
++
+ 	speaker-dai-link {
+ 		link-name = "Tertiary TDM Playback";
+ 
+@@ -1358,8 +1385,30 @@
+ 			            <&cs35l41_brh 0>, <&cs35l41_brl 0>;
+ 		};
+ 	};
++
++
++	/* 内置麦克风的真实通路：WCD938x 的 TX macro（SoundWire 模拟麦），
++	 * 后端端口 TX_CODEC_DMA_TX_3。厂商 mixer_paths_overlay_static.xml 的
++	 * handset-mic 全部走 "TX DECn MUX = SWR_MIC" + "TX SMIC MUXn = ADCn"，
++	 * 不涉及 VA macro 的 DMIC。参考 sm8250-xiaomi-pipa-common.dtsi。 */
++	wcd-capture-dai-link {
++		link-name = "WCD Capture";
++
++		cpu {
++			sound-dai = <&q6afedai TX_CODEC_DMA_TX_3>;
++		};
++
++		codec {
++			sound-dai = <&wcd938x 1>, <&swr2 0>, <&txmacro 0>;
++		};
++
++		platform {
++			sound-dai = <&q6routing>;
++		};
++	};
+ };
+ 
++
+ &spi4 {
+ 	status = "okay";
+ 	pinctrl-names = "default";
+@@ -1658,3 +1707,63 @@
+ 	firmware-name = "qcom/sm8250/xiaomi/elish/venus.mbn";
+ 	status = "okay";
+ };
++
++/*
++ * WCD938x（SoundWire 模拟 codec）。本机内置麦克风接在它的 TX macro 上，
++ * 走 swr2 / TX_CODEC_DMA_TX_3；RX 侧（swr1/rxmacro）必须一并 enable，
++ * 否则 split codec 枚举不全、codec probe 失败。
++ * 复位脚与同厂 sm8250-xiaomi-pipa-common.dtsi 相同（tlmm gpio32）；
++ * 供电按厂商 DT：vdd-buck/rxtx/io = pm8150 S4(1.8V)，mic-bias = BOB。
++ */
++&rxmacro {
++	status = "okay";
++};
++
++&txmacro {
++	status = "okay";
++};
++
++&swr1 {
++	status = "okay";
++
++	wcd_rx: wcd9380-rx@0,4 {
++		compatible = "sdw20217010d00";
++		reg = <0 4>;
++		qcom,rx-port-mapping = <1 2 3 4 5>;
++	};
++};
++
++&swr2 {
++	status = "okay";
++
++	wcd_tx: wcd9380-tx@0,3 {
++		compatible = "sdw20217010d00";
++		reg = <0 3>;
++		qcom,tx-port-mapping = <2 3 4 5>;
++	};
++};
++
++&{/} {
++	wcd938x: audio-codec {
++		compatible = "qcom,wcd9380-codec";
++
++		reset-gpios = <&tlmm 32 GPIO_ACTIVE_LOW>;
++
++		vdd-buck-supply = <&vreg_s4a_1p8>;
++		vdd-rxtx-supply = <&vreg_s4a_1p8>;
++		vdd-io-supply = <&vreg_s4a_1p8>;
++		vdd-mic-bias-supply = <&vreg_bob>;
++
++		qcom,micbias1-microvolt = <2750000>;
++		qcom,micbias2-microvolt = <2750000>;
++		qcom,micbias3-microvolt = <2750000>;
++		qcom,micbias4-microvolt = <2750000>;
++		qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000 500000 500000 500000 500000>;
++		qcom,mbhc-headset-vthreshold-microvolt = <1700000>;
++		qcom,mbhc-headphone-vthreshold-microvolt = <50000>;
++		qcom,rx-device = <&wcd_rx>;
++		qcom,tx-device = <&wcd_tx>;
++
++		#sound-dai-cells = <1>;
++	};
++};

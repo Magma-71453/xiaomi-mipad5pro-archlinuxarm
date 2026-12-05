@@ -1,0 +1,16 @@
+[Unit]
+Description=Server for FastRPC remote procedure calls from Qualcomm SDSP
+ConditionPathExists=/dev/fastrpc-sdsp
+ConditionFileIsExecutable=/usr/bin/hexagonrpcd
+Requires=elish-qcom-rootfs.service
+After=elish-qcom-rootfs.service
+
+[Service]
+ExecStart=/usr/bin/hexagonrpcd -f /dev/fastrpc-sdsp -d sdsp -s -R /var/lib/qcom/sm8250/Xiaomi/elish
+Restart=always
+RestartSec=3
+User=fastrpc
+Group=fastrpc
+
+[Install]
+WantedBy=multi-user.target

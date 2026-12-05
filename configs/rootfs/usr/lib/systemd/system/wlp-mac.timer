@@ -1,0 +1,12 @@
+# Retry the wlan MAC fix in case the radio shows up after wlp-mac.service ran.
+# The script is idempotent: an interface that already has a usable address is
+# left untouched.
+[Unit]
+Description=Retry the wlp1s0 MAC address fix
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=120s
+
+[Install]
+WantedBy=timers.target

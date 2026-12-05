@@ -1,0 +1,14 @@
+[Unit]
+Description=Rotate the panel from accelerometer samples
+Documentation=file:/usr/share/doc/elish/bug.md
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/elish-autorotate
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

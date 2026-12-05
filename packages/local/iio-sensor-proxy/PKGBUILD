@@ -1,0 +1,26 @@
+pkgname=iio-sensor-proxy
+pkgver=3.9
+pkgrel=3
+pkgdesc="IIO accelerometer, light and compass over D-Bus (elish: start polling when a claim races discovery)"
+arch=(aarch64)
+url="https://gitlab.freedesktop.org/hadess/iio-sensor-proxy"
+license=(GPL-3.0-or-later)
+depends=(glib2 libgudev polkit libssc systemd-libs)
+makedepends=(meson ninja)
+options=(!lto)
+source=("iio-sensor-proxy-$pkgver.tar.gz" "0001-claim-race.patch")
+sha256sums=('SKIP' 'SKIP')
+
+build() {
+  cd "$pkgname-$pkgver"
+  # ssc-support defaults to the feature 'auto', which compiles the Qualcomm
+  # drivers out; it has to be requested explicitly.
+  meson setup build --prefix=/usr --buildtype=release \
+    -Dssc-support=enabled -Dtests=false -Dgtk-tests=false
+  ninja -C build
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  DESTDIR="$pkgdir" ninja -C build install
+}

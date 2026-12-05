@@ -1,0 +1,8 @@
+# iio-sensor-proxy with libssc: accelerometer mount matrix
+# The panel is landscape-native but the IMU is mounted rotated 90 degrees, so
+# the axes are swapped (SSC orient: x=-y, y=-x, z=-z). The sign of the device
+# x axis decides which way portrait lands: it is +y here because the opposite
+# puts a device rotated clockwise on the right-up side instead of left-up.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-*", ENV{ACCEL_MOUNT_MATRIX}="0, 1, 0; -1, 0, 0; 0, 0, -1"
+# Arch 3.9-1 marks SSC light and compass; the accelerometer also needs the type.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel"

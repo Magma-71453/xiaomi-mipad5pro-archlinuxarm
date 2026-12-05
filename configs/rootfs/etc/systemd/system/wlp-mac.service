@@ -1,0 +1,13 @@
+[Unit]
+Description=Give wlp1s0 a usable MAC address (WCN6855 reports 00:00:00:00:00:00)
+# see bug.md B-033
+After=sysinit.target
+Before=NetworkManager.service wpa_supplicant.service network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/elish-wlan-mac
+
+[Install]
+WantedBy=multi-user.target
