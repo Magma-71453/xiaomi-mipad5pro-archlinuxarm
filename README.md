@@ -36,4 +36,8 @@ bash tests/run.sh
 
 刷写有风险。只操作文档明确列出的分区，并严格遵循 [INSTALL.md](INSTALL.md) 的安全门禁；维护已有设备时不要重刷 rootfs。构建产物只放在 `output/YYYYMMDD/`，不要提交二进制、固件、镜像、下载缓存或口令文件。
 
-第三方组件遵循各自许可证；本仓库尚未声明自身的分发许可证。
+## 许可证
+
+本仓库以 **GPL-2.0-only** 分发，全文见 [LICENSE](LICENSE)。目录中的内核补丁同样按 GPL-2.0 授权，与该文件一致。
+
+第三方组件遵循各自许可证：Arch Linux 软件包与 drzee 端口按发行版许可证，Linux 内核按 GPL-2.0，GNOME 按 GPL/LGPL，UCM2 配置按 alsa-ucm-conf 的许可条款。
