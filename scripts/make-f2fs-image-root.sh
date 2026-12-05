@@ -30,8 +30,12 @@ trap cleanup EXIT
 
 echo "[1/6] create $NEW ($SIZE)"
 rm -f "$NEW"; truncate -s "$SIZE" "$NEW"
-echo "[2/6] mkfs.f2fs -b 4096 -l linux"
-mkfs.f2fs -f -l linux -b 4096 -O extra_attr,inode_checksum,flexible_inline_xattr "$NEW" >/dev/null
+MKFS_BLOCK_ARGS=()
+if mkfs.f2fs -h 2>&1 | grep -q -- '-b block_size'; then
+    MKFS_BLOCK_ARGS=(-b 4096)
+fi
+echo "[2/6] mkfs.f2fs ${MKFS_BLOCK_ARGS[*]} -l linux"
+mkfs.f2fs -f -l linux "${MKFS_BLOCK_ARGS[@]}" -O extra_attr,inode_checksum,flexible_inline_xattr "$NEW" >/dev/null
 echo "[3/6] loop mount"
 mount -o loop "$NEW" "$WORK"
 echo "[4/6] extract $TAR (numeric owner, preserve modes/suid)"
