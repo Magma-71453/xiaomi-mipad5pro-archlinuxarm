@@ -1,0 +1,83 @@
+# =============================================================================
+# ci.yml — elish-archlinux 主机侧回归门禁
+#
+#   host-tests    : 必过门禁。tests/run.sh 六步（static → drzee resolver → bootimg →
+#                   flash safety → hygiene → initramfs mock）+ build-rootfs.sh --help。
+#                   busybox 静态二进制按 sha256 固定（scripts/fetch-busybox-static.sh:15-16），
+#                   只缓存这一个下载，命中后不再联网。
+#   drzee-resolve : 巡检 drzee 滚动源（core/extra/forge）解析。滚动源抖动不应卡死无关 PR，
+#                   因此 PR / main push 上非阻塞；schedule 与 workflow_dispatch 上暴露失败。
+#                   该 job 不缓存下载，巡检必须看到当前源（AGENTS.md §4）。
+#
+# 依赖核实: tests/run.sh:59-62 调 build-initramfs.sh --test，后者 ensure_busybox
+#   (scripts/build-initramfs.sh:235-241) 需要 curl + bsdtar 解 .deb；pack_cpio
+#   (scripts/build-initramfs.sh:197-205) 需要 cpio + gzip；zst 用例需要 zstd
+#   (scripts/build-initramfs.sh:497)。build-rootfs.sh --resolve-only 前置检查见
+#   scripts/build-rootfs.sh:1647（curl bsdtar gzip gpg gpgconf sha256sum python3）。
+# =============================================================================
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # 每日巡检 drzee 滚动源（UTC 03:23，避开整点高峰）
+    - cron: "23 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    name: host-tests (ubuntu-24.04 x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install host test dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cpio zstd libarchive-tools
+
+      - name: Cache pinned static busybox
+        uses: actions/cache@v4
+        with:
+          path: .build/tools/busybox-static
+          # 版本与 sha256 固定在 scripts/fetch-busybox-static.sh:14-16；文件损坏时脚本按
+          # sha256 重新下载，缓存命中与否都不影响正确性。
+          key: busybox-static-${{ runner.os }}-1.38.0-3ubuntu5
+
+      - name: Host regression suite (bash tests/run.sh)
+        run: bash tests/run.sh
+
+      - name: build-rootfs --help
+        run: bash scripts/build-rootfs.sh --help
+
+  drzee-resolve:
+    name: drzee source resolve (non-blocking on PR/push)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # PR 与 main push 上滚动源抖动不算门禁失败；schedule / workflow_dispatch 时必须暴露。
+    continue-on-error: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install resolver dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libarchive-tools gnupg
+
+      - name: Resolve bootstrap + core/extra/forge packages
+        # 不加 actions/cache：巡检的意义在于看到当前滚动源，缓存会让漂移变隐形。
+        run: bash scripts/build-rootfs.sh --resolve-only

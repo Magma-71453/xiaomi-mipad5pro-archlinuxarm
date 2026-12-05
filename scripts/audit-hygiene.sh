@@ -31,7 +31,7 @@ ARTIFACT_GLOBS='*.img *.img.gz *.img.xz *.img.zst *.ko *.o *.dtb *.dtbo *.apk *.
 ARTIFACT_DIRS='abuild chroot pmbootstrap-work .src .output pkg __pycache__'
 # Paths git status may legitimately show: the repo layout declared in README.md.
 # Anything outside it (stray binaries, build dirs, scratch files at the root) fails.
-ALLOWED_STATUS_PREFIXES=${HYGIENE_ALLOWED_STATUS:-scripts/ tests/ configs/ patches/ perf/ docs/ output/ packages/ bug.md README.md AGENTS.md INSTALL.md LICENSE .gitignore}
+ALLOWED_STATUS_PREFIXES=${HYGIENE_ALLOWED_STATUS:-scripts/ tests/ configs/ patches/ perf/ docs/ output/ packages/ bug.md README.md AGENTS.md INSTALL.md LICENSE .gitignore .github/}
 FLASH_LOG_PATTERN='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z  fastboot [a-z-]+ .* -> ok$'
 ERASE_ALLOWED_PATTERN='fastboot erase dtbo_b -> ok'
 

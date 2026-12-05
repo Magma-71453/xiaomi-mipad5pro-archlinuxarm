@@ -1,0 +1,242 @@
+# =============================================================================
+# build-boot.yml — 在 hosted ubuntu-24.04 (x86_64) 上产出 boot 侧交付物
+#
+#   链路: 内核交叉编译 (LLVM) -> GPU 固件 -> initramfs -> 两份面板 boot.img
+#         -> verify -> MANIFEST 汇总 -> artifact 上传
+#   不构建 rootfs / f2fs：hosted runner 没有 root/loop 与足够磁盘
+#   （INSTALL.md:75-83 的 root/loop 重建路径需要 root + 大盘）。
+#
+# 参数全部显式覆盖，不命中历史默认值：
+#   ROOT_DIR / REPO_DIR / BUILD_DIR / OUT_DIR / MANIFEST -> scripts/build-kernel.sh:21-22,37,43-44
+#   （脚本自带 OUT_DIR=output/20261024/kernel、JOBS=16 的历史默认值，必须覆盖）
+#   JOBS <= runner vCPU（默认 4）
+#
+# 依赖核实（先读脚本再写包名，无猜测）:
+#   scripts/build-kernel.sh:101  bc clang ld.lld llvm-ar llvm-nm llvm-objcopy pahole flex bison make python3 perl
+#   scripts/build-kernel.sh:92   bsdtar（bc/dtc 缺失时解 Arch 包）
+#   scripts/build-release.sh:96  python3 curl bsdtar cpio zstd gzip sha256sum git
+#   scripts/build-release.sh:98  clang ld.lld llvm-ar llvm-nm llvm-objcopy bc dtc flex bison make perl pahole
+#   scripts/build-initramfs.sh:197-205 cpio + gzip；:497 zstd（.ko.zst 解压）
+#   configs/kernel/config-postmarketos-qcom-sm8250.aarch64:8814 CONFIG_DEBUG_INFO_BTF=y -> pahole (dwarves)
+#   configs/kernel/config-postmarketos-qcom-sm8250.aarch64:935  CONFIG_MODULE_COMPRESS_ZSTD=y -> zstd
+#   configs/kernel/config-postmarketos-qcom-sm8250.aarch64:922  CONFIG_MODULE_SIG=y -> openssl / libssl-dev
+# =============================================================================
+name: build-boot
+
+on:
+  workflow_dispatch:
+    inputs:
+      output_date:
+        description: "output/<YYYYMMDD> 目录名，留空 = UTC 今天"
+        required: false
+        default: ""
+        type: string
+      jobs:
+        description: "内核并行度（不超过 runner vCPU，默认 4）"
+        required: false
+        default: "4"
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-boot-${{ github.ref }}
+  # 长构建，不互相取消
+  cancel-in-progress: false
+
+jobs:
+  build-boot:
+    name: build boot (kernel + initramfs + boot.img)
+    runs-on: ubuntu-24.04
+    # 4 vCPU 上 LLVM 内核全量编译 + 打包的硬上限
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve build parameters
+        env:
+          INPUT_OUTPUT_DATE: ${{ inputs.output_date }}
+          INPUT_JOBS: ${{ inputs.jobs }}
+        run: |
+          set -euo pipefail
+          date_value="${INPUT_OUTPUT_DATE:-}"
+          if [ -z "$date_value" ]; then
+            date_value="$(date -u +%Y%m%d)"
+          fi
+          if ! printf '%s' "$date_value" | grep -Eq '^[0-9]{8}$'; then
+            echo "output_date 必须是 YYYYMMDD，收到: $date_value" >&2
+            exit 1
+          fi
+          vcpu="$(nproc)"
+          jobs_value="${INPUT_JOBS:-4}"
+          if ! printf '%s' "$jobs_value" | grep -Eq '^[0-9]+$'; then
+            echo "jobs 必须是正整数，收到: $jobs_value" >&2
+            exit 1
+          fi
+          if [ "$jobs_value" -lt 1 ] || [ "$jobs_value" -gt "$vcpu" ]; then
+            echo "jobs=$jobs_value 超出 1..$vcpu（runner vCPU），按 $vcpu 执行" >&2
+            jobs_value="$vcpu"
+          fi
+          {
+            printf 'OUTPUT_DATE=%s\n' "$date_value"
+            printf 'JOBS=%s\n' "$jobs_value"
+          } >> "$GITHUB_ENV"
+          echo "output_date=$date_value jobs=$jobs_value (vCPU=$vcpu)"
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h /
+
+      - name: Install kernel / initramfs / bootimg dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc clang lld llvm flex bison make dwarves device-tree-compiler \
+            libelf-dev libssl-dev openssl libncurses-dev \
+            patch cpio zstd gzip libarchive-tools python3 perl curl
+
+      - name: Verify toolchain is complete
+        run: |
+          set -euo pipefail
+          # 无版本号名（llvm-ar / llvm-nm / llvm-objcopy / ld.lld）不一定在 PATH 上，
+          # 缺失时补上 clang 真实的 bin 目录（与 llvm-18 同一目录）。
+          clang_bin="$(dirname "$(readlink -f "$(command -v clang)")")"
+          if ! command -v llvm-nm >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            echo "$clang_bin" >> "$GITHUB_PATH"
+            export PATH="$clang_bin:$PATH"
+            echo "PATH += $clang_bin"
+          fi
+          missing=""
+          for tool in clang ld.lld llvm-ar llvm-nm llvm-objcopy bc dtc flex bison \
+                      make perl pahole python3 curl bsdtar cpio zstd gzip patch; do
+            command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+          done
+          if [ -n "$missing" ]; then
+            echo "缺少构建工具:$missing" >&2
+            exit 1
+          fi
+          clang --version | head -1
+          ld.lld --version | head -1
+          pahole --version
+          dtc --version
+
+      - name: Cache kernel source archive
+        uses: actions/cache@v4
+        with:
+          path: .build/dl
+          # 源码 URL / sha512 固定在 scripts/build-kernel.sh:24-29，脚本变动即换缓存；
+          # 命中后 scripts/build-kernel.sh:109 仍按 sha512 校验归档。
+          key: kernel-src-${{ runner.os }}-${{ hashFiles('scripts/build-kernel.sh') }}
+
+      - name: Cache GPU firmware
+        uses: actions/cache@v4
+        with:
+          path: .build/firmware/elish-gpu
+          # 每个文件按 sha256 校验（scripts/fetch-gpu-firmware.sh:75），缓存只省下载。
+          key: gpu-firmware-${{ runner.os }}-${{ hashFiles('scripts/fetch-gpu-firmware.sh') }}
+
+      - name: Cache pinned static busybox
+        uses: actions/cache@v4
+        with:
+          path: .build/tools/busybox-static
+          key: busybox-static-${{ runner.os }}-1.38.0-3ubuntu5
+
+      - name: Build kernel (LLVM=1, out-of-tree)
+        # 显式覆盖全部历史默认值：OUT_DIR/MANIFEST 指向 output/<date>/，
+        # JOBS 来自 runner vCPU，BUILD_DIR/DL_DIR 落在 .build/（.gitignore:31）。
+        timeout-minutes: 300
+        run: |
+          set -euo pipefail
+          ROOT_DIR="$GITHUB_WORKSPACE" \
+          REPO_DIR="$GITHUB_WORKSPACE" \
+          BUILD_DIR="$GITHUB_WORKSPACE/.build/kbuild" \
+          DL_DIR="$GITHUB_WORKSPACE/.build/dl" \
+          OUT_DIR="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/kernel" \
+          MANIFEST="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/MANIFEST.kernel" \
+          JOBS="$JOBS" \
+            bash scripts/build-kernel.sh
+
+      - name: Fetch GPU firmware for initramfs
+        # 只取 initramfs 用的 GPU 小树；不带 --rootfs-out（本工作流不构建 rootfs）。
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-gpu-firmware.sh --out "$GITHUB_WORKSPACE/.build/firmware/elish-gpu"
+
+      - name: Fetch pinned static busybox
+        # build-release.sh:194-211 默认从 .build/tools/busybox-static/root/usr/bin 复用。
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-busybox-static.sh --dest "$GITHUB_WORKSPACE/.build/tools/busybox-static"
+
+      - name: Build initramfs + both boot.img variants + MANIFEST
+        # --skip-kernel 复用上一步的 output/<date>/kernel 与 .build/kbuild/modinstall
+        # （scripts/build-release.sh:114-126,168-171）；--no-publish 不碰 Release
+        # （:375-380）；内部已调 collect-manifest（:250）。
+        timeout-minutes: 60
+        run: |
+          set -euo pipefail
+          bash scripts/build-release.sh --date "$OUTPUT_DATE" --skip-kernel --no-publish --jobs "$JOBS"
+
+      - name: Verify boot images
+        run: |
+          set -euo pipefail
+          for img in boot.img boot-boe-alt.img; do
+            log="$RUNNER_TEMP/${img}.verify.log"
+            python3 scripts/make-bootimg.py --verify --input "output/$OUTPUT_DATE/boot/$img" > "$log"
+            grep -qx 'verify.status = OK' "$log"
+            echo "$img: verify.status = OK"
+          done
+
+      - name: Summarise MANIFEST and verify checksums
+        # 与 INSTALL.md:104-105,118 的
+        #   collect-manifest --date / (cd output/<date> && sha256sum -c SHA256SUMS) 一致。
+        run: |
+          set -euo pipefail
+          bash scripts/collect-manifest.sh --date "$OUTPUT_DATE"
+          ( cd "output/$OUTPUT_DATE" && sha256sum -c SHA256SUMS )
+          {
+            echo "### boot 产物 ($OUTPUT_DATE)"
+            echo '~~~'
+            sed -n '1,30p' "output/$OUTPUT_DATE/MANIFEST"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload boot artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: elish-boot-${{ env.OUTPUT_DATE }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            output/${{ env.OUTPUT_DATE }}/boot/boot.img
+            output/${{ env.OUTPUT_DATE }}/boot/boot-boe-alt.img
+            output/${{ env.OUTPUT_DATE }}/boot/initramfs.cpio.gz
+            output/${{ env.OUTPUT_DATE }}/kernel/Image.gz
+            output/${{ env.OUTPUT_DATE }}/kernel/dtbs/qcom/*.dtb
+            output/${{ env.OUTPUT_DATE }}/kernel/modules.tar.zst
+            output/${{ env.OUTPUT_DATE }}/kernel/config-*
+            output/${{ env.OUTPUT_DATE }}/kernel/linux-headers-*.tar.zst
+            output/${{ env.OUTPUT_DATE }}/kernel/SHA256SUMS
+            output/${{ env.OUTPUT_DATE }}/MANIFEST
+            output/${{ env.OUTPUT_DATE }}/MANIFEST.kernel
+            output/${{ env.OUTPUT_DATE }}/SHA256SUMS
+
+      - name: Upload verification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: elish-boot-logs-${{ env.OUTPUT_DATE }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            .build/logs/*.log
