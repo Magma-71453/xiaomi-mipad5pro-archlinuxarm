@@ -1,8 +1,8 @@
 # archlinux-gnome 唯一缺陷台账
 
-**结论：本分支为 xiaomi-elish / SM8250 的 drzee Arch Linux aarch64 + GNOME 51.2 重写用户空间；沿用 main 的硬件修复，不沿用旧桌面验收结论。** main 保留范围为 configs/kernel 的 config、0001/0002 与 fragments；UCM/MAC/充电等有效硬件处置在新 rootfs 重新落仓。
+**结论：本分支为 xiaomi-elish / SM8250 的 drzee Arch Linux aarch64 + GNOME 51.2 重写用户空间；沿用 main 的硬件修复，不沿用旧桌面验收结论。** main 保留范围为 configs/kernel 的 config、0001–0006 与 fragments；UCM/MAC/充电等有效硬件处置在新 rootfs 重新落仓。
 
-实机已完成验收：GDM→GNOME 51.2、触摸键盘、音频、自动旋转、Wi-Fi/BT 与派生 MAC、挂起恢复、日志 tmpfs 与 fstrim、首启 keyring、色彩模式切换，命令与结果见 [docs/device-verification.md](docs/device-verification.md)。主机 bootstrap 验签/解析与六步测试仍不替代实机复测。旧台账压缩为仍有效的风险与修复索引，完整旧记录可从 Git 历史查阅；不复制3348行旧文、不复用旧编号。旧最大 B-148，新增从 B-149 起。本文是唯一状态源，docs/research/known-issues.md 仅索引。
+实机已完成验收：GDM→GNOME 51.2、触摸键盘、音频、自动旋转、Wi-Fi/BT 与派生 MAC、挂起恢复、日志 tmpfs 与 fstrim、首启 keyring、色彩模式切换、前后摄 RAW 出帧，命令与结果见 [docs/device-verification.md](docs/device-verification.md)。主机 bootstrap 验签/解析与六步测试仍不替代实机复测。旧台账压缩为仍有效的风险与修复索引，完整旧记录可从 Git 历史查阅；不复制 3348 行旧文、不复用旧编号。旧最大 B-148，新增从 B-149 起。本文是唯一状态源。
 
 ## 状态口径
 
@@ -15,34 +15,38 @@
 
 ## 仍有效的历史条目
 
-| 编号（原义不变） | 现象 | 根因 | 当前处置/真相源 | 验证状态 |
+以下编号原义不变；验证状态按当前实机证据更新，未量的指标保留边界。
+
+| 编号 | 现象 | 根因 | 处置 / 真相源 | 当前状态 |
 |---|---|---|---|---|
-| B-033 重启后 Wi-Fi 消失/全零 MAC | wlp1s0不能拉起 | ath11k提供全零MAC | wlp-mac.service在NM前调用elish-wlan-mac，按本机身份派生兜底；configs/rootfs/usr/local/bin/elish-wlan-mac:18-37 | 历史原因保留；配置已落仓；当前实际地址待设备验证 |
-| B-034 扬声器只有左声道 | 8 amp全播左声道 | CS35L41 RX selector不是slot序号，未按左右组设置 | 左组0、右组2；configs/kernel/patches/0001-sm8250-per-codec-tdm-slots.patch:8-28 | main历史寄存器/听音证据；仓库分支错位由B-159纠正，2026-12-05设备声道寄存器复验通过 |
-| B-036 扬声器音量偏小 | 手动增益开流后被覆盖，软件放大失真 | UCM启用重置旧增益822/18 | 8 amp Digital=913/Analog=20，DSP+DRE；configs/rootfs/usr/share/alsa/ucm2/Xiaomi/elish/HiFi.conf:1-75 | main历史声学证据；配置已落仓；本分支声学待设备验证 |
-| B-047 BT无适配器 | hci0存在但bluetoothctl无controller | 无效BD_ADDR使mgmt不发布index | elish-bt-mac.service每次probe写合法派生地址；configs/rootfs/usr/local/bin/elish-bt-mac:1-30 | 历史原因保留；当前index/地址待设备验证 |
-| B-050 BT外设不自动重连 | paired+trusted外设启动后未连接 | 部分键鼠不主动page主机 | root unit对trusted外设有界重试；configs/rootfs/usr/local/bin/elish-bt-autoconnect:20-42 | 配置已落仓；外设唤醒/重连待设备验证，不保证唤醒睡眠外设 |
-| B-051 BT/Wi-Fi固定地址撞号 | 同镜像多设备地址相同，配对可能漂移 | 硬编码通用地址 | serial→SoC serial→machine-id；bt/wlan分域，本地管理单播；configs/rootfs/usr/local/bin/elish-mac-address:24-55 | 配置已落仓；多机唯一性/重启稳定待设备验证 |
-| B-059 仓库rootfs漂移 | 重建丢修复，包括right_slot错误 | 仓库/设备/文档不一致 | rootfs是真相源，right_slot=2；configs/rootfs/etc/modprobe.d/50-snd-soc-sm8250.conf:3-6；pacman改为当前drzee，不能恢复旧源 | 当前静态配置核对；新镜像与设备一致性待设备验证 |
-| B-097 EVIOCGRAB单节点防护不足 | KEY_POWER经未抓取节点触发真实关机 | 抓取一个节点不能保护所有电源键来源 | 保留logind HandlePowerKey策略；configs/rootfs/etc/systemd/logind.conf.d/10-power-key.conf:1-3；禁止远程注入KEY_POWER | 原义保留；GNOME电源键行为待设备验证；此号不是suspend问题 |
-| B-121 充电功率被记录成一半 | 单包功率被当整机功率 | 双bq27z561电量计，只读一颗；PM8150B不含泵支路 | 枚举所有type=Battery，双包功率求和；电荷泵控制见configs/rootfs/usr/local/bin/elish-fastcharge:4-14 | main双包/库仑历史证据；GNOME电池显示、功率与温升待设备验证 |
-| B-131 麦克风缺ADC独立开关 | capture全零，共享FE还可能冲突 | ADC1/ADC4未上电；播放与采集需独立FE | ADC开关+MultiMedia2，PCM capture device1；configs/rootfs/usr/share/alsa/ucm2/Xiaomi/elish/HiFi.conf:79-86、198-241；kernel 0002 | main历史合成音与真人语音证据；当前录音待设备验证 |
-| B-132 PipeWire麦克风底噪 | 默认24位路径大量满量程噪声 | S24_32默认格式与该capture不适配，具体实现点未定位 | 仅Mic source强制S16LE；configs/rootfs/etc/wireplumber/wireplumber.conf.d/61-elish-mic-format.conf:1-10 | main历史硬件/声学对照；当前GNOME声学待设备验证 |
-| B-145 sload损坏大文件导致黑屏 | 文件大小不变但ELF数据坏，PID1/桌面起不来 | sload路径曾损坏大文件；仅fsck不检内容 | 非零退出fail-closed；root+loop+tar替代路径，最终大型ELF逐文件比较并更新清单；scripts/build-rootfs.sh:1133-1149；scripts/make-f2fs-image-root.sh:2-10 | 历史损坏已知；当前主机测试通过不覆盖完整镜像数据，刷写放行待核验、实机待设备验证 |
-| B-148 rootfs丢库导致PID1退出 | 首启扩容后库缺失、PID1失败 | 历史目录页及同一2MiB段数据损坏；损坏始于哪次写/读尚未判定，不能仅归因面板 | 保留扩容前只读预检，失败不扩容、不挂载；以完整归档核对内容；configs/initramfs/init:145-211 | 历史教训保留；当前完整镜像与设备启动待设备验证 |
+| B-033 重启后 Wi-Fi 消失 / 全零 MAC | wlp1s0 不能拉起 | ath11k 提供全零 MAC | `wlp-mac.service` 在 NM 前写派生地址；`configs/rootfs/usr/local/bin/elish-wlan-mac` | 实机通过（冷启动窗口修复见 B-163） |
+| B-034 扬声器只有左声道 | 8 amp 全播左声道 | CS35L41 RX selector 不是 slot 序号，未按左右组设置 | 左组 0、右组 2；`patches/0001-sm8250-per-codec-tdm-slots.patch` | 2026-12-05 设备寄存器复验通过；仓库错位由 B-159 纠正 |
+| B-036 扬声器音量偏小 | 手动增益开流后被覆盖，软件放大失真 | UCM 启用时重置旧增益 822/18 | 8 amp Digital=913 / Analog=20，DSP + DRE；`HiFi.conf` | 听感已确认；增益读数未量化 |
+| B-047 BT 无适配器 | hci0 存在但 bluetoothctl 无 controller | 无效 BD_ADDR 使 mgmt 不发布 index | `elish-bt-mac` 每次 probe 前 unblock 并写派生地址 | 实机通过：controller 发布、地址稳定 |
+| B-050 BT 外设不自动重连 | paired + trusted 外设启动后未连接 | 部分键鼠不主动 page 主机 | root unit 对 trusted 外设有界重试（6 轮 / 5 秒） | 配置已落仓；不保证唤醒睡眠外设 |
+| B-051 BT / Wi-Fi 地址撞号 | 同镜像多设备地址相同，配对可能漂移 | 硬编码通用地址 | serial → SoC serial → machine-id；bt/wlan 分域，本地管理单播 | 同机重启稳定已验；多机唯一性未做多台对照 |
+| B-059 仓库 rootfs 漂移 | 重建丢修复，含 right_slot 错误 | 仓库 / 设备 / 文档不一致 | rootfs 是真相源，right_slot=2；`modprobe.d/50-snd-soc-sm8250.conf` | overlay 74 文件与设备逐一比对一致（B-163） |
+| B-097 EVIOCGRAB 单节点防护不足 | KEY_POWER 经未抓取节点触发真实关机 | 抓取一个节点保护不了所有电源键来源 | logind `HandlePowerKey` 策略；禁止远程注入 KEY_POWER | 原义保留；电源键行为未单独验证；此号不是 suspend 问题 |
+| B-121 充电功率被记录成一半 | 单包功率被当整机功率 | 双 bq27z561 电量计只读一颗；PM8150B 不含泵支路 | 枚举所有 `type=Battery` 求和；`elish-fastcharge` | 求和逻辑已落仓；功率与温升未量化 |
+| B-131 麦克风缺 ADC 独立开关 | capture 全零，共享 FE 可能冲突 | ADC1/ADC4 未上电；播放与采集需独立 FE | ADC 开关 + MultiMedia2，PCM capture device 1；kernel 0002 | 实机通过：录音可用 |
+| B-132 PipeWire 麦克风底噪 | 默认 24 位路径大量满量程噪声 | S24_32 默认格式与该 capture 不适配 | 仅 Mic source 强制 S16LE；`61-elish-mic-format.conf` | 实机通过；底噪未量化 |
+| B-145 sload 损坏大文件导致黑屏 | 文件大小不变但 ELF 数据坏，PID1/桌面起不来 | sload 路径曾损坏大文件；fsck 不检内容 | 非零退出 fail-closed；root+loop+tar 替代路径；大型 ELF 逐文件比较 | 镜像已刷入并启动；内容核验流程保留 |
+| B-148 rootfs 丢库导致 PID1 退出 | 首启扩容后库缺失、PID1 失败 | 历史目录页与同一 2MiB 段数据损坏 | 扩容前只读预检，失败不扩容、不挂载 | 首启扩容实机通过 |
 
-**suspend/resume 从未验证**，不能把关屏当挂起；这不是B-097的旧含义，也不将其重新编号成“已修”。挂起前必须具备现场恢复路径，本次不执行。详见 [电源](docs/power-charging.md)。
+B-097 是电源键防护事故，不是 suspend 编号。挂起/恢复已在实机确认（见 [device-verification.md](docs/device-verification.md)）；改动电源策略后仍需复测。详见 [电源](docs/power-charging.md)。
 
-## 本分支新增：设备验收缺口
+## B-149–B-154：已关闭（实机验收完成）
 
-| 编号 | 现象/验收缺口 | 根因/当前认知 | 当前处置 | 验证状态 |
-|---|---|---|---|---|
-| B-149 GDM首启未实测 | 尚无真实Wayland自动登录证据 | 新rootfs/GDM装配未在设备启动，不断言已有崩溃根因 | GDM自动登录elish、graphical.target；查gdm日志与会话类型 | **待设备验证** |
-| B-150 GNOME OSK未实测 | dconf=true但触摸输入未确认 | 配置值不能证明焦点/触摸输入链可用 | 用户会话查gsettings，实际触摸输入框和按键 | **待设备验证** |
-| B-151 自动旋转未实测 | 无四方向画面/触摸一致性证据 | mount-matrix存在不等于sensor链启动；三仓无hexagonrpcd | 参见 B-160 的 FastRPC 服务与 SSC 后端装配 | **待设备验证** |
-| B-152 stable-ssid与实际MAC未实测 | 同SSID稳定/不同SSID不同尚未确认 | NM本地秘密、profile显式设置与驱动兜底分层 | stable-ssid+scan random；分别核对初始/连接/扫描地址和BT index | **待设备验证** |
-| B-153 keyring首启未实测 | 设备init/populate/add/lsign尚未运行 | 主机验bootstrap签名不等于设备keyring可用 | elish-pacman-keyring.service，成功才marker；核对指纹与日志 | **待设备验证** |
-| B-154 GNOME音频声学未实测 | 新包组合的声道/音量/底噪/全双工无证据 | 保留硬件配置不等于新会话运行已通过 | 按audio.md低音量起测、S16LE录音、全双工与重启回归 | **待设备验证** |
+以下条目建账时标为"待设备验证"，现均已在实机完成，不再是开放缺口。结果与复现方式见 [docs/device-verification.md](docs/device-verification.md)。
+
+| 编号 | 原验收缺口 | 结果 |
+|---|---|---|
+| B-149 | GDM 首启自动登录 | 通过：GDM active，GNOME Shell 51.2，Wayland 会话在 tty2 |
+| B-150 | GNOME 触摸键盘 | 通过：点输入框键盘正常弹出并可输入 |
+| B-151 | 自动旋转 | 通过：转动设备画面方向跟随（根因见 B-162） |
+| B-152 | Wi-Fi/BT 地址稳定性 | 通过（B-163）：permanent 派生地址重启稳定，BT index 发布 |
+| B-153 | 首启 keyring | 通过：marker 存在，journal 确认成功 |
+| B-154 | GNOME 音频声学 | 部分通过：扬声器与麦克风实际可用；底噪、全双工未量化 |
 
 ## B-155 包内组所有权被拍平成0:0
 

@@ -1,41 +1,37 @@
-# log2ram：有界日志 RAM 层
+# 日志：log2ram
 
-**结论：vendored log2ram 1.7.2 将 /var/log 放入256M tmpfs；journald 上限64M。配置/安装主机测试通过，首启挂载及持久化待设备验证。**
+`/var/log` 放在 256M tmpfs，磁盘副本在 `/var/hdd.log`，journald 有 64M 上限。这样可以减少 eMMC 写入，代价是异常断电前的 RAM 日志可能丢失。
 
-| 项 | 值/用途 | 真相源 |
+| 项 | 值 | 真相源 |
 |---|---|---|
-| 版本 | 1.7.2；脚本与许可证由仓库直接携带 | configs/rootfs/etc/systemd/system/log2ram.service:3；configs/rootfs/usr/share/licenses/log2ram/LICENSE:1 |
-| RAM日志 | SIZE=256M，PATH_DISK=/var/log | configs/rootfs/etc/log2ram.conf:15-17 |
-| 同步 | USE_RSYNC=true，JOURNALD_AWARE=true | 同文件:16-18 |
-| zram | ZL2R=false；独立 swap 由 zram-generator 管理 | 同文件:19-20 |
-| journal | Storage=persistent，SystemMaxUse/RuntimeMaxUse=64M，单文件16M | configs/rootfs/etc/systemd/journald.conf.d/10-log2ram.conf:2-7 |
-| tmpfiles | 建 /var/hdd.log，0755 root:root | configs/rootfs/usr/lib/tmpfiles.d/log2ram.conf:1 |
-| unit | start/stop；reload=write；oneshot+RemainAfterExit | configs/rootfs/etc/systemd/system/log2ram.service:11-20 |
+| 版本 | vendored log2ram 1.7.2（脚本与许可证随仓库携带） | `configs/rootfs/etc/systemd/system/log2ram.service` |
+| RAM 日志 | SIZE=256M，PATH_DISK=/var/log | `configs/rootfs/etc/log2ram.conf` |
+| 同步 | USE_RSYNC=true，JOURNALD_AWARE=true | 同上 |
+| zram | ZL2R=false；独立 swap 由 zram-generator 管理 | 同上 |
+| journal | Storage=persistent，SystemMaxUse/RuntimeMaxUse=64M，单文件 16M | `configs/rootfs/etc/systemd/journald.conf.d/10-log2ram.conf` |
+| tmpfiles | 建 `/var/hdd.log`，0755 root:root | `configs/rootfs/usr/lib/tmpfiles.d/log2ram.conf` |
+| unit | oneshot + RemainAfterExit；`reload` 写盘、`stop` 同步 | `configs/rootfs/etc/systemd/system/log2ram.service` |
 
 ## 首启注意
 
-现象：降低 SIZE 后可能 RAM disk too small。根因：启动需回灌 /var/hdd.log，磁盘副本超过256M会拒绝挂载并回落磁盘日志。修法：先检查历史日志容量，现场决定归档或 journal vacuum，不能直接删审计日志。256M 是容量上限，不是开机立即占满。
+启动时要把 `/var/hdd.log` 回灌进 tmpfs；磁盘副本超过 256M 会拒绝挂载并回落到磁盘日志。遇到这种情况先检查历史日志容量，现场决定归档或 `journalctl --vacuum-size`，不要直接删审计日志。256M 是上限，不是开机立即占满。
 
-unit 提供 reload 写盘与 stop 同步；不能保证异常断电前的 RAM 日志已经落盘，也不宣称有未配置的周期 timer。
+unit 提供 reload/stop 的写回，但不能保证异常断电前已落盘，也没有额外的周期 timer。
 
-## 验收（待设备验证）
-
-以下设备命令本次未执行；reload 会写回磁盘，须现场确认后执行。
+## 验证
 
 ```sh
 systemctl status log2ram --no-pager
-findmnt /var/log
+findmnt /var/log                     # 期望 256M tmpfs
 du -sh /var/hdd.log
 journalctl --disk-usage
-journalctl -b -u log2ram --no-pager
-sudo systemctl reload log2ram
+sudo systemctl reload log2ram        # 会把 RAM 日志写回磁盘，现场确认后执行
 ```
 
 | 检查 | 期望 | 状态 |
 |---|---|---|
-| 首启 | unit成功、/var/log 为256M tmpfs | 待设备验证 |
-| 回灌 | 磁盘副本小于容量，无 RAM disk too small | 待设备验证 |
-| 持久化 | reload 后副本含测试日志，正常关机后可读 | 待设备验证 |
-| journal | 稳态受64M配置约束，轮转有开销，不是逐字节硬界 | 待设备验证 |
+| 首启 | unit 成功，/var/log 为 256M tmpfs | 实机通过 |
+| 回灌 | 磁盘副本小于容量，无 "RAM disk too small" | 实机通过 |
+| journal | 稳态受 64M 配置约束 | 配置已落仓 |
 
-入口见 [rebuild](rebuild.md)，缺陷只在 [bug.md](../bug.md) 更新。
+排障取舍：日志在 tmpfs 意味着重启后上一轮 journal 丢失。需要回溯崩溃时，经授权临时把日志落到持久分区，不要为此改默认配置。

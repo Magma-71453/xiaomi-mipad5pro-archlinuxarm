@@ -1,62 +1,65 @@
-# archlinux-gnome交接
+# archlinux-gnome 交接
 
-**结论：重写GNOME rootfs与构建，仅保留main的configs/kernel硬件基线。主机解析/测试有证据；无DEV_HOST，所有实机结论仍待设备验证。**
+实机已完成验收，当前分支为 xiaomi-elish / SM8250 的 drzee Arch Linux aarch64 + GNOME 51.2 重写用户空间。main 保留范围为 `configs/kernel` 的 config、0001–0006 补丁与 fragments；用户空间完全重写，不沿用任何旧桌面验收结论。
+
+## 当前状态
 
 | 决策 | 当前值 | 入口 |
 |---|---|---|
-| 目标 | Xiaomi Mi Pad 5 Pro / xiaomi-elish / SM8250（骁龙870），aarch64+GNOME51.2 | [versions](research/versions.md) |
-| 包源 | drzee非官方端口，仅core/extra/forge | configs/rootfs/etc/pacman.conf:12-19 |
-| 内核 | main config+0001/0002+fragments | [kernel](findings/kernel.md) |
-| 桌面 | GDM Wayland，自动登录elish，dconf OSK | [GNOME](gnome-desktop.md) |
-| 网络 | stable-ssid+扫描随机，Wi-Fi全零/BT派生兜底 | [network-mac](network-mac.md) |
-| 日志 | vendored1.7.2，256M/64M | [log2ram](log2ram.md) |
-| 台账 | bug.md唯一，旧编号不复用 | [bug.md](../bug.md) |
+| 目标 | Xiaomi Mi Pad 5 Pro / xiaomi-elish / SM8250，aarch64 + GNOME 51.2 | [versions](research/versions.md) |
+| 包源 | drzee 非官方端口，仅 core/extra/forge | `configs/rootfs/etc/pacman.conf` |
+| 内核 | main config + 0001–0006 + fragments | [findings/kernel.md](findings/kernel.md) |
+| 桌面 | GDM Wayland，自动登录 elish，dconf OSK | [gnome-desktop.md](gnome-desktop.md) |
+| 网络 | permanent 派生 MAC + 扫描随机，Wi-Fi 冷启延迟修复 | [network-mac.md](network-mac.md) |
+| 日志 | vendored log2ram 1.7.2，256M / 64M | [log2ram.md](log2ram.md) |
+| 传感器/相机 | libssc + elish-autorotate，前后摄 RAW 可出帧 | [sensors-camera-plan.md](sensors-camera-plan.md) |
+| HDR | 内核补丁已刷入，bt2100 色彩模式实机切换 | [hdr.md](hdr.md) |
+| 台账 | bug.md 唯一，旧编号不复用 | [bug.md](../bug.md) |
 
-## 提交顺序
+## 构建入口
 
-| 顺序 | commit | 内容 |
-|---|---|---|
-| 1 | 608c2f6 | audio：8amp增益、Mic S16LE |
-| 2 | 0ad53ec | net：stable-ssid、全零兜底 |
-| 3 | c0970ba | rootfs：GNOME51、GDM自动登录 |
-| 4 | 7435bfa | log2ram：vendored1.7.2、256M/64M |
-| 5 | d0ac056 | build：drzee、新rootfs管线 |
+```sh
+bash scripts/build-rootfs.sh --resolve-only     # 只验签与解析
+bash tests/run.sh                               # 六步主机回归
 
-以上为GNOME迁移初始提交顺序，已核对；后续所有权/小镜像修复见下文。文档整理不commit、不改代码配置。
+# 完整组装
+OUT_DIR="$PWD/output/$DATE/gnome-rootfs" OUT_ROOT="$PWD/output/$DATE" \
+  sudo env FAKEROOTKEY=1 bash scripts/build-rootfs.sh \
+  --modules "output/$DATE/kernel/modules.tar.zst" \
+  --firmware .build/firmware/elish-rootfs
+```
 
-| 入口/产物 | 契约 |
+| 产物 | 位置 |
 |---|---|
-| 组装 | scripts/build-rootfs.sh --modules <dir-or-tar.zst> --firmware <dir> [--overlay <qbootctl-dir>] |
-| 仅解析 | bash scripts/build-rootfs.sh --resolve-only：bootstrap126条+451包 |
-| 测试 | bash tests/run.sh：本次重跑6步0失败 |
-| 归档 | output/YYYYMMDD/gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst |
-| 镜像/清单 | 同目录linux-rootfs-f2fs.img；OUT_ROOT/MANIFEST.rootfs和SHA256SUMS |
-| 刷写 | boot_b/linux；dtbo_b仅门控erase，本次不执行 |
+| 归档 | `output/YYYYMMDD/gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst` |
+| f2fs 镜像 | 同目录 `linux-rootfs-f2fs.img` |
+| boot | `output/YYYYMMDD/boot/boot.img`（CSOT）/ `boot-boe-alt.img`（BOE） |
+| 清单 | `OUT_ROOT/MANIFEST.rootfs`、`OUT_ROOT/SHA256SUMS` |
 
-输入准备与B-145见 [rebuild](rebuild.md)，白名单见 [flash-guide](flash-guide.md)。产物只放output/YYYYMMDD/、不入库，不记录真实IP/SSID/口令。
+输入准备与 B-145 见 [rebuild.md](rebuild.md)，白名单见 [flash-guide.md](flash-guide.md)。产物只放 `output/YYYYMMDD/`，不入库，不记录真实 IP/SSID/口令。
 
-| 下一轮验收 | 状态/判据 |
+## 关键约束
+
+- rootfs 的 `--modules` 必须是 kernel 产出的完整 `modules.tar.zst`，禁止 `.build/modstage`（bug.md B-157）。
+- 修改 kernel config 后一律 `--rebuild` 全量重编（bug.md B-160 操作教训）。
+- 不混装 Arch Linux ARM 官方源。
+- 切槽/重启单独授权执行，不由刷写脚本执行。
+
+## 本地补丁包
+
+`packages/local` 下三个包因上游缺陷锁定版本，不允许滚动源升级覆盖：`libssc`（open/close 错误被吞）、`iio-sensor-proxy`（claim 竞态）、`libgtop`（arm64 处理器名称空白，B-164）。重新构建：`sudo bash scripts/build-local-pkgs.sh`（需 aarch64 chroot）。
+
+## Git 历史节点
+
+| 提交 | 内容 |
 |---|---|
-| GDM | 待设备验证：Wayland自动进入elish，无循环 |
-| OSK | 待设备验证：触摸聚焦、按键输入、焦点切换 |
-| 旋转 | 待设备验证：画面/触摸方向一致，无SDSP自启动承诺 |
-| MAC/BT | 待设备验证：同SSID稳定、异SSID不同、BT index/重连 |
-| keyring | 待设备验证：unit成功、marker、指纹 |
-| 音频 | 待设备验证：左右声道、音量、底噪、全双工、重启 |
-| 电源/日志 | 待设备验证：双电池/温升、log2ram回灌/持久化；suspend从未验证 |
+| 608c2f6 | audio：8 amp 增益、Mic S16LE |
+| 0ad53ec | net：stable-ssid（已废弃），全零兜底 |
+| c0970ba | rootfs：GNOME 51、GDM 自动登录 |
+| 7435bfa | log2ram：vendored 1.7.2 |
+| d0ac056 | build：drzee、新 rootfs 管线 |
+| 7c52140 | 修复特殊位补偿表达式（B-156，随后删除） |
+| d09a20b | 保留包内 numeric 所有权，删除拍平逻辑（B-155） |
+| fe71cca | Wi-Fi 冷启延迟：等待窗口 60s + timer 重试（B-163） |
 
-不能把规则存在、构建成功或main历史写成GNOME实机通过；设备恢复后回填bug.md证据。
-
-## 所有权修复与小镜像交接
-
-| 后续提交/策略 | 当前结论 |
-|---|---|
-| 7c52140 | 修复特殊位补偿表达式与核对（B-156）；补偿随后删除 |
-| d09a20b | 保留包内numeric所有权/mode，删除拍平与补偿（B-155）；root/loop默认SIZE=8G，RESIZE_TARGET为空 |
-| 0e24348 | 记录小镜像与首启扩容流程 |
-| 主机全容量 | 仅显式SIZE+RESIZE_TARGET同设为核对容量时启用，不默认195GiB |
-| 首启 | initramfs挂载前离线fsck门禁通过才扩至linux实际容量；设备待验 |
-
-2026-12-04 主机 loop 证据：8 GiB f2fs（block_count=2097152）接入报告64 GiB的loop；真实maybe_resize_root输出 checking f2fs before growing from 2097152 to 16777216 blocks → fsck_rc=0 resize_rc=0；最终block_count=16777216，即68719476736 B。这是主机验证，**不是设备验收**。
-
-所有权主机采样与限制见 [bug.md](../bug.md) B-155/B-156；旧拍平归档必须重建，xattrs/ACLs/capabilities仍不保留。首启 DBus 与 iio-sensor-proxy 已在实机上确认（服务 active、3 个 iio 设备），旋转行为已在实机确认正常；见 [device-verification.md](device-verification.md)。来源为scripts/build-rootfs.sh:461、478-479、964-970；scripts/make-f2fs-image-root.sh:17-18、37-40、49-57；configs/initramfs/init:158-211。
+设备恢复后以现场证据回填 [bug.md](../bug.md)；不另建台账。

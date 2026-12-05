@@ -1,36 +1,58 @@
-# GNOME 51 桌面与首启
+# GNOME 桌面与首启
 
-**结论：archlinux-gnome 使用 GDM Wayland + GNOME。** 实机已确认 GDM active、`default.target=graphical.target`、GNOME Shell 51.2 会话在 tty2 运行，详见 [device-verification.md](device-verification.md)。触摸键盘弹出、自动旋转与 GDM greeter 也已在实机确认正常。
+GDM（Wayland）+ GNOME 51.2，自动登录 `elish`。实机已确认 GDM active、会话在 tty2、greeter 可登录、触摸键盘与自动旋转正常，见 [device-verification.md](device-verification.md)。
 
-| 项目 | 当前配置 | 真相源 |
+| 项目 | 配置 | 真相源 |
 |---|---|---|
-| GDM | WaylandEnable=true；自动登录 elish | configs/rootfs/etc/gdm/custom.conf:1-4 |
-| 默认 target | graphical.target；display-manager.service 指向 GDM | scripts/build-rootfs.sh:811-814 |
-| OSK | screen-keyboard-enabled=true | configs/rootfs/etc/dconf/db/local.d/00-elish:1-2 |
-| dconf | 用户 profile + system:local；构建编译数据库 | configs/rootfs/etc/dconf/profile/user:1-2；scripts/build-rootfs.sh:915-916 |
-| 用户附加组 | wheel,audio,video,input,render | scripts/build-rootfs.sh:620 |
-| 会话/应用 | gnome-shell、gnome-session、gdm、控制中心、文件管理器、portal | configs/rootfs/packages.list:4-11 |
-| 音频/传感器 | PipeWire、WirePlumber、iio-sensor-proxy | configs/rootfs/packages.list:12-17、27 |
+| GDM | WaylandEnable=true，自动登录 elish | `configs/rootfs/etc/gdm/custom.conf` |
+| 默认 target | graphical.target，display-manager 指向 GDM | `scripts/build-rootfs.sh`（apply_systemd） |
+| OSK | screen-keyboard-enabled=true | `configs/rootfs/etc/dconf/db/local.d/00-elish` |
+| dconf | 用户 profile + system:local，构建时 dconf update | `configs/rootfs/etc/dconf/profile/user` |
+| 用户 | elish，附加 wheel/audio/video/input/render，免密 sudo | `scripts/build-rootfs.sh`（apply_users） |
+| 应用 | shell/session/控制中心/Nautilus/portal/扩展应用 | `configs/rootfs/packages.list` |
+| 音频/传感器 | PipeWire、WirePlumber、iio-sensor-proxy | 同上 |
 
-包版本见 [versions](research/versions.md)。自定义 ELISH_USER 时必须核对静态 AutomaticLogin=elish，不假定它自动跟随；自动登录不是锁屏安全策略。首启必须自行管理凭据，真实口令不入库。
+包版本见 [research/versions.md](research/versions.md)。自定义 `ELISH_USER` 时必须同步核对静态 `AutomaticLogin=elish`，不假定自动跟随。自动登录不是锁屏安全策略，首启自行管理凭据。
 
-## 验收命令（待设备验证）
+## 确认桌面正常
 
-以下命令本分支未在设备执行，不能作已通过证据。gsettings 在 elish 的 GNOME 会话运行，不用 root 的 dconf 数据库替代。
+命令在 elish 的 GNOME 会话内运行；不要用 root 的 dconf 数据库代替用户会话。
 
 ```sh
 systemctl status gdm --no-pager
-journalctl -b -u gdm --no-pager
 loginctl list-sessions
-gsettings get org.gnome.desktop.a11y.applications screen-keyboard-enabled
-monitor-sensor
+gsettings get org.gnome.desktop.a11y.applications screen-keyboard-enabled   # 期望 true
+gsettings get org.gnome.mutter experimental-features
 ```
 
-| 场景 | 通过判据 | 状态 |
-|---|---|---|
-| 冷开机 | 自动进入 elish，Wayland 会话，无循环崩溃 | 待设备验证 |
-| OSK | 触摸聚焦后可见，按键实际输入，焦点切换正常 | 待设备验证 |
-| 旋转 | 四方向画面与触摸同步，传感器读数正确 | 待设备验证 |
-| portal | 文件选择器与授权对话框可交互 | 待设备验证 |
+| 场景 | 通过判据 |
+|---|---|
+| 冷开机 | 自动进入 elish，Wayland 会话，无循环崩溃 |
+| OSK | 触摸聚焦后可见，按键实际输入，焦点切换正常 |
+| 旋转 | 四方向画面与触摸同步（自动旋转实现见下） |
+| portal | 文件选择器与授权对话框可交互 |
 
-旋转使用 configs/rootfs/usr/lib/udev/rules.d/81-libssc-xiaomi-elish.rules:1-2 的 accelerometer mount-matrix。三仓无 hexagonrpcd；仅保留 configs/rootfs/usr/share/hexagonrpcd/hexagonrpcd-sdsp.conf:1-2，**没有 SDSP 自启动承诺**。规则存在不证明旋转通过。唯一缺陷台账见 [bug.md](../bug.md)。
+## 自动旋转
+
+加速度计数据经 libssc 进入用户态，由 `elish-autorotate.service`（用户级，`graphical-session.target`）判定方向后调用 `elish-rotate`。iio-sensor-proxy 的 claim 竞态与 udev 挂载矩阵已在本地补丁包中修复（bug.md B-162）。
+
+```sh
+systemctl --user status elish-autorotate
+elish-accel-status          # DSP 样本、设备系换算、面板 transform
+elish-rotate left|normal|right|inverted|status
+elish-accel-status --invert-y    # 制造倒置读数，验证旋转真的响应
+```
+
+快捷键 `<Control><Alt>r` 绑定手动旋转（系统级 dconf：`configs/rootfs/etc/dconf/db/local.d/10-elish-rotate`）。
+
+## 本地补丁包
+
+三个包因上游缺陷使用 `packages/local` 构建，`/etc/pacman.conf` 里 `IgnorePkg` 锁定，避免滚动源升级覆盖：
+
+| 包 | 原因 |
+|---|---|
+| libssc | open/close 失败时错误被吞，调用方无法定位 |
+| iio-sensor-proxy | claim 早于发现完成的竞态；需 `-Dssc-support=enabled` |
+| libgtop | arm64 的 /proc/cpuinfo 无 model name，GNOME「关于」页处理器空白（bug.md B-164） |
+
+重新构建：`sudo bash scripts/build-local-pkgs.sh`（需 aarch64 chroot）。
