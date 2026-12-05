@@ -203,13 +203,12 @@ fetch_base() {
     trap 'gpgconf --homedir "$gpgdir" --kill all; rm -rf -- "$gpgdir"' EXIT
     gpg --batch --no-autostart --homedir "$gpgdir" --import "$DRZEE_KEY" &&
       gpg --batch --no-autostart --homedir "$gpgdir" --status-fd=1 --verify "$BASE_TARBALL.sig" "$BASE_TARBALL" |
-      awk -v fpr="$DRZEE_FINGERPRINT" '$2=="VALIDSIG" && ($3==fpr || $NF==fpr){ok=1} END{exit !ok}'
+      awk -v fpr="$DRZEE_FINGERPRINT" '$2=="VALIDSIG" && ($3==fpr || $NF==fpr){ok=1} END{exit !ok}' &&
+      gpg --batch --no-options --no-autostart --no-default-keyring --homedir "$gpgdir" --show-keys --with-colons "$DRZEE_KEY" |
+      awk -F: -v fpr="$DRZEE_FINGERPRINT" '$1=="pub"{n++; primary=1} $1=="fpr" && primary{found=($10==fpr);primary=0} END{exit !(n==1 && found)}'
   ) 2>>"$LOG"; then
-    die "bootstrap signature verification failed (see $LOG)"
+    die "bootstrap signature or public key verification failed (see $LOG)"
   fi
-  gpg --batch --no-options --no-autostart --no-default-keyring --show-keys --with-colons "$DRZEE_KEY" 2>>"$LOG" |
-    awk -F: -v fpr="$DRZEE_FINGERPRINT" '$1=="pub"{n++; primary=1} $1=="fpr" && primary{found=($10==fpr);primary=0} END{exit !(n==1 && found)}' ||
-    die "unexpected drzee public key"
   BASE_SHA=$(sha256sum < "$BASE_TARBALL" | cut -d' ' -f1)
   log "bootstrap signature verified: $DRZEE_FINGERPRINT; sha256=$BASE_SHA; bytes=$(stat -c %s "$BASE_TARBALL")"
 }
