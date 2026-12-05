@@ -2,7 +2,7 @@
 
 适用 Xiaomi Mi Pad 5 Pro（xiaomi-elish，SM8250 / 骁龙 870），远端默认分支 `main`（本地开发分支名 `archlinux-gnome`）。除明确标注设备侧外，命令在仓库根目录的 Bash 执行。
 
-> **设备当前不可达，未执行任何设备操作。** GDM 实机启动、触摸 OSK、自动旋转、音频声学、Wi-Fi/BT 实际 MAC、首启 keyring 均**待设备验证**。首次刷 linux 会清空已有系统，维护已有设备不要重刷 rootfs。
+> 实机已验证的项（GDM→GNOME、面板与背光、色彩模式切换、Wi-Fi/BT 与派生 MAC、PipeWire 通路、日志 tmpfs 与 fstrim、首启 keyring、触摸键盘开关）见 [docs/device-verification.md](docs/device-verification.md)；触摸键盘弹出、音频听感、自动旋转、greeter、挂起恢复仍未验收。首次刷 linux 会清空已有系统，维护已有设备不要重刷 rootfs。
 
 ## 1. 前置条件与刷写白名单
 
@@ -180,7 +180,7 @@ fastboot --set-active=b
 fastboot reboot
 ```
 
-## 7. 首启 GDM、Wi-Fi 与 MAC（全部待设备验证）
+## 7. 首启 GDM、Wi-Fi 与 MAC
 
 构建器 enable gdm、display-manager 指向 gdm、default.target 指向 graphical.target。custom.conf 配置 AutomaticLoginEnable=true、AutomaticLogin=elish、WaylandEnable=true。elish 附加 wheel/audio/video/input/render，有免密 sudo。/etc/dconf/db/local.d/00-elish 启用 screen-keyboard-enabled，构建器 dconf update，使用 GNOME 内置 OSK。
 
@@ -228,7 +228,7 @@ ssh "elish@${DEV_HOST:?}"
 - elish-fastcharge 单元/脚本控制 bq2597x，经 rootfs overlay 的 multi-user.target.wants 静态链接启用；apply_systemd 显式列表未重复列出。实际快充依赖 bq2597x 与电源 sysfs，实机行为待验证。双电池需读取所有 type=Battery 并求和，PM8150B 单支电流不含电荷泵通路。
 - log2ram 1.7.2：256M tmpfs 挂 /var/log，磁盘副本 /var/hdd.log；journald persistent，SystemMaxUse/RuntimeMaxUse=64M、单文件 16M。旧磁盘副本超过 SIZE 会拒绝启动，先检查容量。fstrim.timer 必须 mask，历史 trim 可卡死重启。
 
-## 9. 故障排查（设备命令全部待验证）
+## 9. 故障排查（设备命令）
 
 | 现象 | 先检查 | 边界 |
 |---|---|---|

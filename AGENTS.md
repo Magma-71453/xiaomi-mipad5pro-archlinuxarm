@@ -4,7 +4,7 @@
 
 为 Xiaomi Mi Pad 5 Pro（xiaomi-elish，SM8250 / 骁龙 870）构建 Arch Linux aarch64 + GNOME 平板系统。archlinux-gnome 仅保留 main 的 configs/kernel（config、0001/0002、fragments），用户空间重写为 **drzee core/extra/forge → GNOME → GDM Wayland 自动登录 elish**。
 
-**当前设备不可达、没有 DEV_HOST。** GDM 实机启动、触摸 OSK、自动旋转、音频声学、Wi-Fi/BT 实际 MAC、首启 keyring 均**待设备验证**。主机回归不证明硬件可用。
+**设备已实机验证过一批项目**：GDM→GNOME 51.2、面板与背光、色彩模式切换、Wi-Fi/BT 与派生 MAC、PipeWire 通路、日志 tmpfs 与 fstrim mask、首启 keyring、触摸键盘开关，命令与结果见 [docs/device-verification.md](docs/device-verification.md)。**仍未验收**：触摸键盘弹出、音频听感、自动旋转行为、GDM greeter、挂起恢复、性能续航。主机回归不证明硬件可用。地址不进仓库，用 `<device-ip>`。
 
 niri、tablet-shell、wvkbd 已移除；不提供 FEX-Emu、Waydroid。docs 与 bug.md 的旧桌面记录仅是历史材料，不是恢复旧方案的指令。
 
@@ -95,9 +95,9 @@ git diff --stat
 
 六步为静态 shell/Python、drzee resolver、boot build/verify、flash 安全、hygiene、initramfs mock。resolve-only 访问滚动包源，不构建镜像。明确输出属于本轮还是历史。
 
-### 设备侧：全部待验证
+### 设备侧
 
-只在获准且可达后于设备控制台执行：
+已在实机执行并通过的项见 [docs/device-verification.md](docs/device-verification.md)。下列命令用于复测与补验，获准且设备可达时在设备控制台执行：
 
 ```sh
 systemctl status gdm elish-pacman-keyring NetworkManager wlp-mac --no-pager

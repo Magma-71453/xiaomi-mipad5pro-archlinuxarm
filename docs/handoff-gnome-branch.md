@@ -59,4 +59,4 @@
 
 协调者提供的2026-12-04主机loop证据：8 GiB f2fs（block_count=2097152）接入报告64 GiB的loop；真实maybe_resize_root输出 checking f2fs before growing from 2097152 to 16777216 blocks → fsck_rc=0 resize_rc=0；最终block_count=16777216，即68719476736 B。这是主机验证，**不是设备验收**，本轮文档执行者未重跑loop。
 
-所有权主机采样与限制见 [bug.md](../bug.md) B-155/B-156；旧拍平归档必须重建，xattrs/ACLs/capabilities仍不保留。首启DBus、iio-sensor-proxy与旋转均待设备验证。来源为scripts/build-rootfs.sh:461、478-479、964-970；scripts/make-f2fs-image-root.sh:17-18、37-40、49-57；configs/initramfs/init:158-211。
+所有权主机采样与限制见 [bug.md](../bug.md) B-155/B-156；旧拍平归档必须重建，xattrs/ACLs/capabilities仍不保留。首启 DBus 与 iio-sensor-proxy 已在实机上确认（服务 active、3 个 iio 设备），旋转行为仍未验收；见 [device-verification.md](device-verification.md)。来源为scripts/build-rootfs.sh:461、478-479、964-970；scripts/make-f2fs-image-root.sh:17-18、37-40、49-57；configs/initramfs/init:158-211。

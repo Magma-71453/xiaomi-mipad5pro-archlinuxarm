@@ -2,7 +2,7 @@
 
 **结论：本分支为 xiaomi-elish / SM8250 的 drzee Arch Linux aarch64 + GNOME 51.2 重写用户空间；沿用 main 的硬件修复，不沿用旧桌面验收结论。** main 保留范围为 configs/kernel 的 config、0001/0002 与 fragments；UCM/MAC/充电等有效硬件处置在新 rootfs 重新落仓。
 
-当前设备不可达、无 DEV_HOST。**GDM、OSK、旋转、实际 MAC、首启 keyring、音频声学全部待设备验证**。主机 bootstrap 验签/解析与六步测试不等于实机可用。旧台账压缩为仍有效的风险与修复索引，完整旧记录可从 Git 历史查阅；不复制3348行旧文、不复用旧编号。旧最大 B-148，新增从 B-149 起。本文是唯一状态源，docs/research/known-issues.md 仅索引。
+实机已验收的项目（GDM→GNOME 51.2、面板与背光、色彩模式切换、Wi-Fi/BT 与派生 MAC、PipeWire 通路、日志 tmpfs 与 fstrim、首启 keyring、触摸键盘开关、iio-sensor-proxy）记录在 [docs/device-verification.md](docs/device-verification.md)；**仍未验收**：触摸键盘实际弹出、音频听感、自动旋转行为、GDM greeter、挂起恢复、性能续航。主机 bootstrap 验签/解析与六步测试不等于未验项已通过。旧台账压缩为仍有效的风险与修复索引，完整旧记录可从 Git 历史查阅；不复制3348行旧文、不复用旧编号。旧最大 B-148，新增从 B-149 起。本文是唯一状态源，docs/research/known-issues.md 仅索引。
 
 ## 状态口径
 

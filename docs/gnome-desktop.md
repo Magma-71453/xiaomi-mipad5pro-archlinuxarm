@@ -1,6 +1,6 @@
 # GNOME 51 桌面与首启
 
-**结论：archlinux-gnome 使用 GDM Wayland + GNOME；配置已落仓，真实登录、触摸 OSK 与自动旋转均待设备验证。** 设备不可达，解析成功不等于桌面已启动。
+**结论：archlinux-gnome 使用 GDM Wayland + GNOME。** 实机已确认 GDM active、`default.target=graphical.target`、GNOME Shell 51.2 会话在 tty2 运行，详见 [device-verification.md](device-verification.md)。触摸键盘弹出、自动旋转行为与 GDM greeter 仍未验收，配置解析成功不等于这些项已通过。
 
 | 项目 | 当前配置 | 真相源 |
 |---|---|---|

@@ -2,7 +2,11 @@
 
 为 **Xiaomi Mi Pad 5 Pro（xiaomi-elish，SM8250 / 骁龙 870）** 构建 Arch Linux aarch64 + GNOME 平板系统。
 
-> 默认分支 `main` 就是 GNOME 移植线（本地开发时叫 `archlinux-gnome`）。设备不可达：GDM 启动、触摸键盘、自动旋转、音频声学、Wi-Fi/BT 实际 MAC、首启 keyring **均待设备验证**。主机测试通过不代表实机可用。首次安装清空 linux 分区，日常维护不要重刷 rootfs。
+> 默认分支 `main` 就是 GNOME 移植线（本地开发时叫 `archlinux-gnome`）。
+>
+> **实机已验证**：GDM 启动到 GNOME 51.2、面板识别与背光、`default`/`bt2100` 色彩模式切换、Wi-Fi 与蓝牙（设备派生 MAC）、PipeWire 通路、`/var/log` tmpfs 与 fstrim mask、首启 keyring、触摸键盘开关。逐项命令与结果见 [docs/device-verification.md](docs/device-verification.md)。
+>
+> **仍待验收**：触摸键盘实际弹出、音频听感、自动旋转行为、GDM greeter、挂起恢复、性能续航。首次安装清空 linux 分区，日常维护不要重刷 rootfs。
 
 ```sh
 git clone git@github.com:Magma-71453/xiaomi-mipad5pro-archlinuxarm.git

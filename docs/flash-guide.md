@@ -28,6 +28,6 @@ tests为6步、0失败；刷写测试为mock。脚本默认dry-run，不执行fa
 | 2 | 镜像大型ELF与归档/构建树内容比对 | B-145：fsck不证明无损 |
 | 3 | 最终MANIFEST/SHA256SUMS一致；先审dry-run | 替换镜像须重算哈希 |
 | 4 | 人工确认、可恢复条件下仅做白名单操作 | tar.zst不能直接flash |
-| 5 | 首启GDM/keyring/网络/音频/日志 | 全部待设备验证 |
+| 5 | 首启 GDM/keyring/网络/音频/日志 | GDM、keyring、网络、日志已在实机确认；音频通路在位，听感未验收（见 [device-verification.md](device-verification.md)） |
 
 B-145与root挂载替代入口见 [rebuild](rebuild.md)。本轮不切槽、不读写分区；真实放行后在 [bug.md](../bug.md) 回填证据。
