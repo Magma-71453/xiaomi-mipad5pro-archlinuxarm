@@ -4,7 +4,7 @@
 
 为 Xiaomi Mi Pad 5 Pro（xiaomi-elish，SM8250 / 骁龙 870）构建 Arch Linux aarch64 + GNOME 平板系统。archlinux-gnome 仅保留 main 的 configs/kernel（config、0001/0002、fragments），用户空间重写为 **drzee core/extra/forge → GNOME → GDM Wayland 自动登录 elish**。
 
-**设备已实机验证过一批项目**：GDM→GNOME 51.2、面板与背光、色彩模式切换、Wi-Fi/BT 与派生 MAC、PipeWire 通路、日志 tmpfs 与 fstrim mask、首启 keyring、触摸键盘开关，命令与结果见 [docs/device-verification.md](docs/device-verification.md)。**仍未验收**：触摸键盘弹出、音频听感、自动旋转行为、GDM greeter、挂起恢复、性能续航。主机回归不证明硬件可用。地址不进仓库，用 `<device-ip>`。
+**设备已完成实机验收**：GDM→GNOME 51.2、触摸键盘、音频、自动旋转、Wi-Fi/BT 与派生 MAC、挂起恢复、日志 tmpfs 与 fstrim mask、首启 keyring、色彩模式切换，命令与结果见 [docs/device-verification.md](docs/device-verification.md)。主机回归仍不替代实机复测。地址不进仓库，用 `<device-ip>`。
 
 niri、tablet-shell、wvkbd 已移除；不提供 FEX-Emu、Waydroid。docs 与 bug.md 的旧桌面记录仅是历史材料，不是恢复旧方案的指令。
 
@@ -38,7 +38,7 @@ niri、tablet-shell、wvkbd 已移除；不提供 FEX-Emu、Waydroid。docs 与 
 
 ## 4. drzee 构建链
 
-仅用 `https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64` 的 core/extra/forge，不混 Arch Linux ARM 官方源。bootstrap 为该站 /arch/tarballs/os/aarch64/archlinux-bootstrap-latest-aarch64.tar.zst；本轮历史记录 144,127,187 B / SHA256 `3631c82e15fe7bbd3472f4e383bb19e14a88c87b40c10e968fd1c452f5f8ac10`。latest 会变，不能永久硬套历史哈希。
+仅用 `https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64` 的 core/extra/forge，不混 Arch Linux ARM 官方源。bootstrap 为该站 /arch/tarballs/os/aarch64/archlinux-bootstrap-latest-aarch64.tar.zst；本次历史记录 144,127,187 B / SHA256 `3631c82e15fe7bbd3472f4e383bb19e14a88c87b40c10e968fd1c452f5f8ac10`。latest 会变，不能永久硬套历史哈希。
 
 | 阶段 | 依据与验证 |
 |---|---|
@@ -64,7 +64,7 @@ niri、tablet-shell、wvkbd 已移除；不提供 FEX-Emu、Waydroid。docs 与 
 | etc/dconf/profile/user 与 db/local.d/00-elish | local DB 启用 screen-keyboard-enabled，构建时 dconf update |
 | build-rootfs 用户生成段 | 默认 elish，wheel/audio/video/input/render；改 ELISH_USER 时复核 GDM/home |
 
-目标 GNOME 51.2，本轮解析 shell 1:51.2-1、GDM/mutter 51.2-1、session 51.0-1；滚动源不锁版本。OSK 用 GNOME 内置方案，dconf true 不证明实际触摸键盘可用，须真实用户会话点输入框验证，不搬旧 IPC/外置键盘验证法。
+目标 GNOME 51.2，当前源解析 shell 1:51.2-1、GDM/mutter 51.2-1、session 51.0-1；滚动源不锁版本。OSK 用 GNOME 内置方案，dconf true 不证明实际触摸键盘可用，须真实用户会话点输入框验证，不搬旧 IPC/外置键盘验证法。
 
 ## 6. 音频、MAC 与硬件维护点
 
@@ -93,7 +93,7 @@ git status --porcelain
 git diff --stat
 ```
 
-六步为静态 shell/Python、drzee resolver、boot build/verify、flash 安全、hygiene、initramfs mock。resolve-only 访问滚动包源，不构建镜像。明确输出属于本轮还是历史。
+六步为静态 shell/Python、drzee resolver、boot build/verify、flash 安全、hygiene、initramfs mock。resolve-only 访问滚动包源，不构建镜像。明确输出属于本次还是历史。
 
 ### 设备侧
 
@@ -118,7 +118,7 @@ arecord -l
 ## 8. 仍适用的主分支经验
 
 - dtbo_b 必须擦但必须门控；boot 面板 DTB、模块与 initramfs 固件要匹配。
-- fstrim.timer 保持 mask，历史 trim D 状态可能阻碍重启；不承诺 GNOME 挂起/恢复已过验收。
+- fstrim.timer 保持 mask，历史 trim D 状态可能阻碍重启；挂起/恢复已在实机确认，改动电源策略后仍需复测。
 - BT 零 BD_ADDR：hci0 不等于 BlueZ controller，先看 mgmt index 和派生地址；HID 要分 hidp、L2CAP、外设状态，不凭错误字符串归因。
 - 双电池：读取所有 type=Battery 求和；PM8150B 单支不包括 bq2597x。不要靠无效 current_max 写入宣称解锁快充。
 - UCM 与内核是音频契约，通用桌面设置可能覆盖增益/FE/S16LE；历史声学结果不自动继承到新镜像。

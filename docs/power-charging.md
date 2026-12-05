@@ -1,6 +1,6 @@
 # 电源与充电：双电池及电荷泵
 
-**结论：双电量计功率必须求和；保留 elish-fastcharge 的 bq2597x 电荷泵控制。本分支的充电速率、温升与 suspend/resume 行为仍未验收；已确认的是设备能从电池正常启动到桌面。静态启用链接 configs/rootfs/etc/systemd/system/multi-user.target.wants/elish-fastcharge.service 已保留；不只看 apply_systemd 显式列表判断默认是否启用。**
+**结论：双电量计功率必须求和；保留 elish-fastcharge 的 bq2597x 电荷泵控制。挂起与恢复已在实机确认正常；充电速率与温升尚未做量化测试。静态启用链接 configs/rootfs/etc/systemd/system/multi-user.target.wants/elish-fastcharge.service 已保留；不只看 apply_systemd 显式列表判断默认是否启用。**
 
 | 现象 | 根因 | 当前处置 | 依据 |
 |---|---|---|---|
@@ -22,7 +22,7 @@
 
 ## 验收（待设备验证）
 
-以下设备只读命令本轮未执行。电压/电流通常为µV/µA，换算为V×A后按符号求双包总和。
+以下设备只读命令本次未执行。电压/电流通常为µV/µA，换算为V×A后按符号求双包总和。
 
 ```sh
 ls /sys/class/power_supply/

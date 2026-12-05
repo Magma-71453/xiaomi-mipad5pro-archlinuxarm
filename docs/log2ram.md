@@ -20,7 +20,7 @@ unit 提供 reload 写盘与 stop 同步；不能保证异常断电前的 RAM �
 
 ## 验收（待设备验证）
 
-以下设备命令本轮未执行；reload 会写回磁盘，须现场确认后执行。
+以下设备命令本次未执行；reload 会写回磁盘，须现场确认后执行。
 
 ```sh
 systemctl status log2ram --no-pager

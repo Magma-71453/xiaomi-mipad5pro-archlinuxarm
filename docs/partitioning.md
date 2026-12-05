@@ -23,6 +23,6 @@ initramfs按/dev/disk/by-partlabel/linux查找；无udev时扫描sysfs PARTNAME�
 | 数据 | 关键ELF与归档一致，不仅fsck成功 |
 | 清单 | 最终哈希、字节数写MANIFEST/SHA256SUMS |
 
-本轮未操作设备。见 [flash-guide](flash-guide.md)、[flash-layout](research/flash-layout.md)。
+本次未操作设备。见 [flash-guide](flash-guide.md)、[flash-layout](research/flash-layout.md)。
 
 首启initramfs离线fsck门禁通过后才扩至linux实际容量（configs/initramfs/init:158-211），设备侧待设备验证。主机全容量需显式SIZE/RESIZE_TARGET同时设置目标实测容量；不能固定假设195GiB。

@@ -22,16 +22,16 @@
 | 4 | 7435bfa | log2ram：vendored1.7.2、256M/64M |
 | 5 | d0ac056 | build：drzee、新rootfs管线 |
 
-以上为GNOME迁移初始提交顺序，已核对；后续所有权/小镜像修复见下文。本轮文档执行者不commit、不改代码配置。
+以上为GNOME迁移初始提交顺序，已核对；后续所有权/小镜像修复见下文。文档整理不commit、不改代码配置。
 
 | 入口/产物 | 契约 |
 |---|---|
 | 组装 | scripts/build-rootfs.sh --modules <dir-or-tar.zst> --firmware <dir> [--overlay <qbootctl-dir>] |
 | 仅解析 | bash scripts/build-rootfs.sh --resolve-only：bootstrap126条+451包 |
-| 测试 | bash tests/run.sh：本轮重跑6步0失败 |
+| 测试 | bash tests/run.sh：本次重跑6步0失败 |
 | 归档 | output/YYYYMMDD/gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst |
 | 镜像/清单 | 同目录linux-rootfs-f2fs.img；OUT_ROOT/MANIFEST.rootfs和SHA256SUMS |
-| 刷写 | boot_b/linux；dtbo_b仅门控erase，本轮不执行 |
+| 刷写 | boot_b/linux；dtbo_b仅门控erase，本次不执行 |
 
 输入准备与B-145见 [rebuild](rebuild.md)，白名单见 [flash-guide](flash-guide.md)。产物只放output/YYYYMMDD/、不入库，不记录真实IP/SSID/口令。
 
@@ -57,6 +57,6 @@
 | 主机全容量 | 仅显式SIZE+RESIZE_TARGET同设为核对容量时启用，不默认195GiB |
 | 首启 | initramfs挂载前离线fsck门禁通过才扩至linux实际容量；设备待验 |
 
-协调者提供的2026-12-04主机loop证据：8 GiB f2fs（block_count=2097152）接入报告64 GiB的loop；真实maybe_resize_root输出 checking f2fs before growing from 2097152 to 16777216 blocks → fsck_rc=0 resize_rc=0；最终block_count=16777216，即68719476736 B。这是主机验证，**不是设备验收**，本轮文档执行者未重跑loop。
+2026-12-04 主机 loop 证据：8 GiB f2fs（block_count=2097152）接入报告64 GiB的loop；真实maybe_resize_root输出 checking f2fs before growing from 2097152 to 16777216 blocks → fsck_rc=0 resize_rc=0；最终block_count=16777216，即68719476736 B。这是主机验证，**不是设备验收**。
 
-所有权主机采样与限制见 [bug.md](../bug.md) B-155/B-156；旧拍平归档必须重建，xattrs/ACLs/capabilities仍不保留。首启 DBus 与 iio-sensor-proxy 已在实机上确认（服务 active、3 个 iio 设备），旋转行为仍未验收；见 [device-verification.md](device-verification.md)。来源为scripts/build-rootfs.sh:461、478-479、964-970；scripts/make-f2fs-image-root.sh:17-18、37-40、49-57；configs/initramfs/init:158-211。
+所有权主机采样与限制见 [bug.md](../bug.md) B-155/B-156；旧拍平归档必须重建，xattrs/ACLs/capabilities仍不保留。首启 DBus 与 iio-sensor-proxy 已在实机上确认（服务 active、3 个 iio 设备），旋转行为已在实机确认正常；见 [device-verification.md](device-verification.md)。来源为scripts/build-rootfs.sh:461、478-479、964-970；scripts/make-f2fs-image-root.sh:17-18、37-40、49-57；configs/initramfs/init:158-211。

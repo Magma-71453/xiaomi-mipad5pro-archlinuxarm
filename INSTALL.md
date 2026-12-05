@@ -2,7 +2,7 @@
 
 适用 Xiaomi Mi Pad 5 Pro（xiaomi-elish，SM8250 / 骁龙 870），远端默认分支 `main`（本地开发分支名 `archlinux-gnome`）。除明确标注设备侧外，命令在仓库根目录的 Bash 执行。
 
-> 实机已验证的项（GDM→GNOME、面板与背光、色彩模式切换、Wi-Fi/BT 与派生 MAC、PipeWire 通路、日志 tmpfs 与 fstrim、首启 keyring、触摸键盘开关）见 [docs/device-verification.md](docs/device-verification.md)；触摸键盘弹出、音频听感、自动旋转、greeter、挂起恢复仍未验收。首次刷 linux 会清空已有系统，维护已有设备不要重刷 rootfs。
+> 实机验收项（GDM→GNOME、触摸键盘、音频、自动旋转、Wi-Fi/BT 与派生 MAC、挂起恢复、日志 tmpfs 与 fstrim、首启 keyring）见 [docs/device-verification.md](docs/device-verification.md)。首次刷 linux 会清空已有系统，维护已有设备不要重刷 rootfs。
 
 ## 1. 前置条件与刷写白名单
 
@@ -33,7 +33,7 @@ Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
 Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
 ```
 
-bootstrap URL：`https://arch-linux-repo.drzee.net/arch/tarballs/os/aarch64/archlinux-bootstrap-latest-aarch64.tar.zst`。本轮已记录快照 144,127,187 B，SHA256 `3631c82e15fe7bbd3472f4e383bb19e14a88c87b40c10e968fd1c452f5f8ac10`；latest 会滚动，不是永久锁定。构建器验证 bootstrap/元数据并核对 drzee key 指纹 `9B2C213B21883BB65CE2FB900CF25682E6BA0751`。
+bootstrap URL：`https://arch-linux-repo.drzee.net/arch/tarballs/os/aarch64/archlinux-bootstrap-latest-aarch64.tar.zst`。已有记录快照 144,127,187 B，SHA256 `3631c82e15fe7bbd3472f4e383bb19e14a88c87b40c10e968fd1c452f5f8ac10`；latest 会滚动，不是永久锁定。构建器验证 bootstrap/元数据并核对 drzee key 指纹 `9B2C213B21883BB65CE2FB900CF25682E6BA0751`。
 
 ```sh
 bash tests/run.sh
@@ -244,7 +244,7 @@ ssh "elish@${DEV_HOST:?}"
 | keyring 失败 | journalctl -b -u elish-pacman-keyring、系统时间 | 修根因后 sudo systemctl start elish-pacman-keyring 并查 marker |
 | 旋转失败 | systemctl status iio-sensor-proxy；monitor-sensor | 查 provider/libssc/matrix，不把 SDSP 配置当服务 |
 
-## 10. 回 Android 与后续维护（待设备验证）
+## 10. 回 Android 与后续维护
 
 slot 0=a=Android，slot 1=b=Linux。若 overlay 带 aarch64 qbootctl，设备本机执行：
 

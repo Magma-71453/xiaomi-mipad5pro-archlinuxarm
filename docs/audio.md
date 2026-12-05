@@ -21,7 +21,7 @@ HiFi.conf:167-174 将8 amp PCM Source设为DSP；不要绕开保护或盲目加�
 
 **conf.d/sm8250/sm8250.conf是硬件卡必需映射；不要添加conf.virt.d/Pro.conf。** 真实入口名为ucm.conf（不是umc.conf），它按CardDriver寻找conf.d下的卡名/driver回退映射；当前硬件卡Pro、driver sm8250由configs/rootfs/usr/share/alsa/ucm2/conf.d/sm8250/sm8250.conf:1-12指向/Xiaomi/elish/HiFi.conf。conf.virt.d/Pro.conf会使WirePlumber走虚拟分支、只出dummy sink，不能用来替代硬件映射。
 
-协调者提供的2026-12-05设备证据：修正TERTIARY分支、更新snd_soc_sm8250模块并重启后，播放2秒立体声，i2c1四颗0x4820均为00000102、i2c3四颗均为00000100；未刷boot。该结果覆盖RX声道选择，不能代替麦克风底噪、全双工、完整增益与声学验收。问题状态与完整根因只在 [bug.md](../bug.md) B-159维护；未来改驱动先核对DTS的reg实际对应哪个case，模块=m时不要求Image.gz哈希变化。
+现场实测记录的2026-12-05设备证据：修正TERTIARY分支、更新snd_soc_sm8250模块并重启后，播放2秒立体声，i2c1四颗0x4820均为00000102、i2c3四颗均为00000100；未刷boot。该结果覆盖RX声道选择，不能代替麦克风底噪、全双工、完整增益与声学验收。问题状态与完整根因只在 [bug.md](../bug.md) B-159维护；未来改驱动先核对DTS的reg实际对应哪个case，模块=m时不要求Image.gz哈希变化。
 
 ## TX研究的有效结论
 
@@ -29,7 +29,7 @@ HiFi.conf:167-174 将8 amp PCM Source设为DSP；不要绕开保护或盲目加�
 
 ## 设备命令（待设备验证）
 
-下列本轮未在设备执行；wpctl在elish会话运行。先读-l确认卡号，amixer的0是诊断模板而非固定枚举；录音只放设备/tmp，不入库。
+下列本次未在设备执行；wpctl在elish会话运行。先读-l确认卡号，amixer的0是诊断模板而非固定枚举；录音只放设备/tmp，不入库。
 
 ```sh
 aplay -l

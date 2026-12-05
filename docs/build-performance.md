@@ -12,6 +12,6 @@
 | 包格式 | .pkg.tar.zst | 同文件:171 |
 | Fortran/Rust | 分文件参数 | configs/rootfs/etc/makepkg.conf.d/fortran.conf:1；configs/rootfs/etc/makepkg.conf.d/rust.conf:1 |
 
-这是设备端构包参数，不是宿主内核命令或GNOME帧率承诺。长时构包需现场确认温度/内存/双包功率，本轮无设备性能测试。不提供已移除线程放置服务的操作。
+这是设备端构包参数，不是宿主内核命令或GNOME帧率承诺。长时构包需现场确认温度/内存/双包功率，本次无设备性能测试。不提供已移除线程放置服务的操作。
 
 见 [rebuild](rebuild.md)、[power-charging](power-charging.md)。

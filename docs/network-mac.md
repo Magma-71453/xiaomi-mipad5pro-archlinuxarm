@@ -15,7 +15,7 @@
 
 ## 验收（待设备验证）
 
-以下设备命令本轮未执行；采集到的真实 SSID、对端地址、凭据不得发布。
+以下设备命令本次未执行；采集到的真实 SSID、对端地址、凭据不得发布。
 
 ```sh
 systemctl status wlp-mac elish-bt-mac elish-bt-autoconnect --no-pager

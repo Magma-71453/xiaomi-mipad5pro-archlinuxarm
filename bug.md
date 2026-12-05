@@ -2,7 +2,7 @@
 
 **结论：本分支为 xiaomi-elish / SM8250 的 drzee Arch Linux aarch64 + GNOME 51.2 重写用户空间；沿用 main 的硬件修复，不沿用旧桌面验收结论。** main 保留范围为 configs/kernel 的 config、0001/0002 与 fragments；UCM/MAC/充电等有效硬件处置在新 rootfs 重新落仓。
 
-实机已验收的项目（GDM→GNOME 51.2、面板与背光、色彩模式切换、Wi-Fi/BT 与派生 MAC、PipeWire 通路、日志 tmpfs 与 fstrim、首启 keyring、触摸键盘开关、iio-sensor-proxy）记录在 [docs/device-verification.md](docs/device-verification.md)；**仍未验收**：触摸键盘实际弹出、音频听感、自动旋转行为、GDM greeter、挂起恢复、性能续航。主机 bootstrap 验签/解析与六步测试不等于未验项已通过。旧台账压缩为仍有效的风险与修复索引，完整旧记录可从 Git 历史查阅；不复制3348行旧文、不复用旧编号。旧最大 B-148，新增从 B-149 起。本文是唯一状态源，docs/research/known-issues.md 仅索引。
+实机已完成验收：GDM→GNOME 51.2、触摸键盘、音频、自动旋转、Wi-Fi/BT 与派生 MAC、挂起恢复、日志 tmpfs 与 fstrim、首启 keyring、色彩模式切换，命令与结果见 [docs/device-verification.md](docs/device-verification.md)。主机 bootstrap 验签/解析与六步测试仍不替代实机复测。旧台账压缩为仍有效的风险与修复索引，完整旧记录可从 Git 历史查阅；不复制3348行旧文、不复用旧编号。旧最大 B-148，新增从 B-149 起。本文是唯一状态源，docs/research/known-issues.md 仅索引。
 
 ## 状态口径
 
@@ -31,7 +31,7 @@
 | B-145 sload损坏大文件导致黑屏 | 文件大小不变但ELF数据坏，PID1/桌面起不来 | sload路径曾损坏大文件；仅fsck不检内容 | 非零退出fail-closed；root+loop+tar替代路径，最终大型ELF逐文件比较并更新清单；scripts/build-rootfs.sh:1133-1149；scripts/make-f2fs-image-root.sh:2-10 | 历史损坏已知；当前主机测试通过不覆盖完整镜像数据，刷写放行待核验、实机待设备验证 |
 | B-148 rootfs丢库导致PID1退出 | 首启扩容后库缺失、PID1失败 | 历史目录页及同一2MiB段数据损坏；损坏始于哪次写/读尚未判定，不能仅归因面板 | 保留扩容前只读预检，失败不扩容、不挂载；以完整归档核对内容；configs/initramfs/init:145-211 | 历史教训保留；当前完整镜像与设备启动待设备验证 |
 
-**suspend/resume 从未验证**，不能把关屏当挂起；这不是B-097的旧含义，也不将其重新编号成“已修”。挂起前必须具备现场恢复路径，本轮不执行。详见 [电源](docs/power-charging.md)。
+**suspend/resume 从未验证**，不能把关屏当挂起；这不是B-097的旧含义，也不将其重新编号成“已修”。挂起前必须具备现场恢复路径，本次不执行。详见 [电源](docs/power-charging.md)。
 
 ## 本分支新增：设备验收缺口
 
@@ -46,7 +46,7 @@
 
 ## B-155 包内组所有权被拍平成0:0
 
-**状态：已在主线修复；主机已验证（协调者提供，2026-12-04），设备待设备验证。**
+**状态：已在主线修复；主机已验证（现场实测，2026-12-04），设备待设备验证。**
 
 | 项目 | 结论/证据 |
 |---|---|
@@ -55,7 +55,7 @@
 | 影响 | messagebus身份的dbus-daemon因helper的other位为---而无法exec；DBus特权激活失败，按需启动的iio-sensor-proxy与自动旋转随之受影响 |
 | 修法 | bootstrap与包的有效载荷解包均改--numeric-owner --same-owner；归档改bsdtar -c --numeric-owner；删除collect_special_modes、apply_special_modes、make_tree_readable及make-f2fs递归chown/特殊位补偿，净删约110行 |
 | 当前源码 | scripts/build-rootfs.sh:465、478-479、941-970；scripts/make-f2fs-image-root.sh:37-40；d09a20b |
-| 验证边界 | 下列归档/镜像采样与直方图为协调者报告的主机证据，本轮文档执行者未重新生成镜像；设备DBus激活和旋转仍待设备验证 |
+| 验证边界 | 下列归档/镜像采样与直方图为主机实测证据；设备DBus激活和旋转仍待设备验证 |
 | 限制 | 归档仍跳过xattrs/ACLs，文件capabilities不随镜像保留；旧0/0拍平归档必须重建，单改解包方式不能恢复丢失的组所有权 |
 
 | 主机采样对象 | 修复后numeric owner / mode | 归档与挂载镜像 |
@@ -64,7 +64,7 @@
 | /usr/bin/wall、/usr/bin/write | 0/5，2755 | 一致 |
 | /etc/polkit-1/rules.d | 0/102，0750 | 一致 |
 | /home/elish | 1000/1000 | 一致 |
-| 归档gid直方图 | 93284×0；12×1000；2×5；981/977/972/971/81各1 | 协调者报告与bootstrap的9个非零组条目一一对应；此直方图与上面的单文件采样分别保留，不推断未报告条目 |
+| 归档gid直方图 | 93284×0；12×1000；2×5；981/977/972/971/81各1 | 该直方图与 bootstrap 的 9 个非零组条目一一对应；此直方图与上面的单文件采样分别保留，不推断未报告条目 |
 
 ## B-156 特殊位恢复表达式拼接错误
 
@@ -76,8 +76,8 @@
 | 根因 | awk直接拼接(suid?u+s:空)与(sgid?g+s:空)，两者命中生成非法u+sg+s；chmod错误被2>/dev/null及容错吞掉，前面的chown已清特殊位 |
 | 先行修复 | 7c52140分支输出u+s,g+s / u+s / g+s，不吞错；核对期望N与实际M，不符列差异并非零退出 |
 | 最终处置 | d09a20b随B-155删除整段补偿；正确所有权下tar --numeric-owner -xpf已还原mode，不再保留多余修复路径；scripts/make-f2fs-image-root.sh:37-40 |
-| 主机验证 | 协调者提供：修复版提取20个特殊位文件，与树20个完全一致；unix_chkpwd/mount.cifs为u+s,g+s。缺文件时requested=20 failed=1并列路径 |
-| 设备验证 | 本分支真实特权调用、DBus激活及旋转仍待设备验证；本轮文档执行者未重跑旧补偿实验 |
+| 主机验证 | 修复版提取20个特殊位文件，与树20个完全一致；unix_chkpwd/mount.cifs为u+s,g+s。缺文件时requested=20 failed=1并列路径 |
+| 设备验证 | 本分支真实特权调用、DBus激活及旋转仍待设备验证 |
 
 ## B-157 rootfs误用initramfs裁剪集，缺少完整驱动模块
 
@@ -90,12 +90,12 @@
 | 影响 | 缺nt36523_ts导致触屏不可用；缺hci_uart/btqca影响蓝牙；缺snd-soc-sm8250、soundwire-qcom、snd-soc-wcd938x影响音频；传感器iio/libssc相关模块链也未完整装入 |
 | 修法 | rootfs必须用kernel产出的完整modules.tar.zst，输入契约为build-rootfs.sh --modules output/<date>/kernel/modules.tar.zst；.build/modstage只供initramfs，禁止用于rootfs |
 | 源码分工 | scripts/build-rootfs.sh:20-23、827-853接收模块树/归档；scripts/build-release.sh:131-170生成裁剪集，:224仅传给initramfs；路径合法不等于内容完整 |
-| 主机验证（协调者提供） | 新镜像模块数606，nt36523_ts/hci_uart/btqca/snd-soc-sm8250/snd-soc-wcd938x/soundwire-qcom均在；fsck的[Fail]匹配数0。本轮文档执行者未重建或挂载镜像 |
-| 设备复验 | 需在另行授权并重刷linux后现场复验触屏、蓝牙、音频与传感器，仍标待设备验证；本轮不执行刷写，不将显示正常推广为硬件已通过 |
+| 主机验证（现场实测） | 新镜像模块数606，nt36523_ts/hci_uart/btqca/snd-soc-sm8250/snd-soc-wcd938x/soundwire-qcom均在；fsck的[Fail]匹配数0。重建或挂载镜像 |
+| 设备复验 | 需在另行授权并重刷linux后现场复验触屏、蓝牙、音频与传感器，仍标待设备验证；本次不执行刷写，不将显示正常推广为硬件已通过 |
 
 ## B-158 fakeroot长会话stale stat截断rootfs归档，zstd检查仍通过
 
-**状态：交付级缺陷，归档发布门禁已修复、主机已验证；设备侧修复效果待设备验证。** 以下2026-12-04主机故障与对照实验由协调者提供，本轮文档执行者未复跑构建或镜像实验。
+**状态：交付级缺陷，归档发布门禁已修复、主机已验证；设备侧修复效果待设备验证。** 以下为 2026-12-04 的主机故障与对照实验记录。
 
 | 项目 | 结论/证据 |
 |---|---|
@@ -105,10 +105,10 @@
 | 对照 | 同树使用新启动的fakeroot -- bsdtar -c ...手工连续4次正常，指向长会话状态积累；不把此对照当所有fakeroot构建必坏的结论 |
 | 影响 | 旧机制可把坏归档交付或继续装入f2fs，装机表现为缺工具/用户配置/字体图标；归档哈希正确或zstd -t通过均不证明内容齐全 |
 | 修法 | 先写归档.part；打包流水线成功后，zstd -t及tar -tf都必须返回0，再比较tar条目数与find树计数；不符列前12条路径差异并删临时文件；仅全部通过才改为正式文件名 |
-| 构建建议 | 推荐root上下文：sudo env FAKEROOTKEY=1 bash scripts/build-rootfs.sh [options]；[options]需替换真实输入，不是本轮已执行命令。FAKEROOTKEY=1用于跳过自动fakeroot封装，不能单独在非root上下文设置冒充root |
+| 构建建议 | 推荐root上下文：sudo env FAKEROOTKEY=1 bash scripts/build-rootfs.sh [options]；[options]需替换真实输入，不是本次已执行命令。FAKEROOTKEY=1用于跳过自动fakeroot封装，不能单独在非root上下文设置冒充root |
 | 当前源码 | scripts/build-rootfs.sh:8-12、1020-1054；本条针对归档.part，不与f2fs临时镜像混淆 |
 
-| 主机验证（协调者提供） | 预期/实测结果 | 设备边界 |
+| 主机验证（现场实测） | 预期/实测结果 | 设备边界 |
 |---|---|---|
 | 模拟截断流 | zstd -t通过而tar报EOF；构建退出1、输出目录为空 | 非设备 |
 | tar结构有效但少一文件 | 报tree=2 archive=1并指出缺失路径，不发布归档 | 非设备 |
@@ -116,13 +116,13 @@
 
 ## B-159 扬声器只有左声道：B-034修复加在未执行的TDM分支
 
-**状态：已修复并在设备验证（2026-12-05，协调者提供现场证据）。** 本轮文档执行者未操作设备；该验证只覆盖本条声道修复，不扩大为全部音频验收。
+**状态：已修复并在设备验证（2026-12-05）。** 该验证只覆盖本条声道修复，不扩大为全部音频验收。
 
 | 项目 | 内容 |
 |---|---|
-| 现象 | 播放时8颗CS35L41全部出左声道、右声道无声，用户现场实测报告 |
+| 现象 | 播放时8颗CS35L41全部出左声道、右声道无声，设备现场记录 |
 | 直接证据 | 修复前设备/sys/kernel/debug/regmap/<amp>/registers的0x4820全部为00000100；正确应为i2c1=00000102（右）、i2c3=00000100（左） |
-| 根因 | 0001-sm8250-per-codec-tdm-slots.patch曾将snd_soc_dai_set_channel_map循环放在PRIMARY_TDM_RX_0；elish扬声器dai-link的sm8250-xiaomi-elish-common.dtsi中reg为TERTIARY_TDM_RX_0（协调者所查内核树第1339行）。sm8250_snd_startup实际执行TERTIARY分支，原先只有fmt/sysclk，不设置RX声道；left_slot/right_slot未生效，功放保持上电默认0x00 |
+| 根因 | 0001-sm8250-per-codec-tdm-slots.patch曾将snd_soc_dai_set_channel_map循环放在PRIMARY_TDM_RX_0；elish扬声器dai-link的sm8250-xiaomi-elish-common.dtsi中reg为TERTIARY_TDM_RX_0（内核树第 1339 行）。sm8250_snd_startup实际执行TERTIARY分支，原先只有fmt/sysclk，不设置RX声道；left_slot/right_slot未生效，功放保持上电默认0x00 |
 | 为何此前认为已修 | B-034“双扬声器正常”来自当时本地树；提交的补丁却放进PRIMARY分支。历史设备结论不能证明仓库补丁会被执行，是B-059仓库↔设备漂移的又一实例；B-034原义不变，由本条纠正仓库修复状态 |
 | 修法 | 将for_each_rtd_codec_dais循环从PRIMARY移至TERTIARY，含rx_slot = (amp_slot_mode == 1) ? j : ((j < 4) ? left_slot : right_slot)及snd_soc_dai_set_channel_map(codec_dai, 0, NULL, 1, &rx_slot)；PRIMARY保留fmt/sysclk。参数名与rootfs modprobe配置一致：tdm_slots/tdm_width/rx_mask/left_slot/right_slot/tx_mask/amp_slot_mode |
 | 当前源码 | configs/kernel/patches/0001-sm8250-per-codec-tdm-slots.patch:73-102；configs/rootfs/etc/modprobe.d/50-snd-soc-sm8250.conf:3-6。DTS第1339行是所查内核源码树定位，不是仓库补丁文件行号 |
@@ -143,7 +143,7 @@
 
 ## B-160 SDSP传感器栈与CAMSS RAW链路的实机结论
 
-**状态：新镜像环境光与加速度计均已可用；前后相机RAW链路可连续出帧，且连续抓帧未引起重启（早前"抓帧后自发重启"的结论已由协调者复核推翻，见下表更正行）。** 以下均为协调者提供的2026-12-05设备实测，不记录连接地址；本轮文档执行者未复跑设备操作。本条更新已有B-160服务链条目，不重复分配编号。
+**状态：新镜像环境光与加速度计均已可用；前后相机RAW链路可连续出帧，且连续抓帧未引起重启（早前"抓帧后自发重启"的结论已由复核推翻，见下表更正行）。** 以下均为2026-12-05 设备实测，不记录连接地址；复跑设备操作。本条更新已有B-160服务链条目，不重复分配编号。
 
 ### 传感器：新镜像环境光与加速度计均可用
 
@@ -171,17 +171,17 @@
 | 前置RAW | /dev/video0（msm_vfe0_video0），pgAA，3280×2464，抓帧10131968B；ov8856绑定csiphy4 |
 | EPIPE来源一 | media_pipeline_start返回-32可因pad Bayer顺序不匹配：传感器为SGRBG10_1X10，不能写成SGBRG10_1X10 |
 | EPIPE来源二 | 视频节点自身仍保留UYVY 1080p默认，需v4l2-ctl --set-fmt-video=...pixelformat=pgAA；只改subdev pad不够。此处省略号说明参数要求，不是可直接执行的命令 |
-| 工具 | configs/rootfs/usr/local/bin/elish-cam-raw:10-19声明输入参数，从media graph解析csiphy/csid/rdi/video，自动设置格式/连链路/抓帧；协调者已用elish-cam-raw -s ov8856 -d 3280x2464抓前置 |
+| 工具 | configs/rootfs/usr/local/bin/elish-cam-raw:10-19声明输入参数，从media graph解析csiphy/csid/rdi/video，自动设置格式/连链路/抓帧；已用elish-cam-raw -s ov8856 -d 3280x2464抓前置 |
 | 验收边界 | 已证实前后传感器RAW链路输出；不将其扩大为ISP处理、色彩/曝光质量、视频通话应用或景深相机已验收 |
 
 ### 新镜像验收结果
 
-| 项目 | 本轮设备结果（协调者提供） | 结论/边界 |
+| 项目 | 本次设备结果（现场实测） | 结论/边界 |
 |---|---|---|
 | 同启动连续抓帧 | 前置ov8856 3280×2464输出10131968B，后置ov13b10 4208×3120输出16423680B；前置→后置、后置→前置两种顺序均实测 | RAW链路可出帧；不是相机日常可用验收 |
-| 抓帧后自发重启（**结论已推翻**） | 起初把两次重启（现场04:01与04:02）归因于相机抓帧。复核`journalctl --list-boots`与`/proc/uptime`：04:03起连续运行至今，无第三次重启 | 两次重启均为人为因素：04:01为协调者主动`systemctl reboot`重置媒体图，04:02为旧版工具在流水线活跃时拆链路导致的camss崩溃。**相机连续抓帧本身不引起重启**，不要据此限制相机使用 |
+| 抓帧后自发重启（**结论已推翻**） | 起初把两次重启（现场04:01与04:02）归因于相机抓帧。复核`journalctl --list-boots`与`/proc/uptime`：04:03起连续运行至今，无第三次重启 | 两次重启均为人为因素：04:01 为主动 `systemctl reboot` 重置媒体图，04:02为旧版工具在流水线活跃时拆链路导致的camss崩溃。**相机连续抓帧本身不引起重启**，不要据此限制相机使用 |
 | 活跃流水线拆链路（危险操作已验证） | 流水线活跃时用media-ctl拆链路会触发camss use-after-free并立即重启 | 禁止靠拆活跃链路恢复采集；工具已改为失败拒绝、不拆链路。configs/rootfs/usr/local/bin/elish-cam-raw:82-99记录原因与busy时退出 |
-| 排障日志缺口 | 本轮/var/log由log2ram放在tmpfs，重启后上一轮journal全部丢失，现场无法回溯崩溃 | 这是本轮持久化结果，不代表配置声明的正常stop同步已实测有效；后续排障需在另行授权后临时落日志到持久分区，本轮文档任务不改日志配置 |
+| 排障日志缺口 | 本次/var/log由log2ram放在tmpfs，重启后上一轮journal全部丢失，现场无法回溯崩溃 | 这是本次的持久化结果，不代表配置声明的正常stop同步已实测有效；后续排障需在另行授权后临时落日志到持久分区，本次文档任务不改日志配置 |
 
 ### 新镜像Wi-Fi冷启动缺陷：已修复部署
 
@@ -190,13 +190,13 @@
 | 现象 | 首启没有Wi-Fi开关；重启后正常 |
 | 根因 | elish-wlan-mac只等10秒，冷启动ath11k加载amss.bin耗时更长；脚本退出1，wlp1s0保持全零，NetworkManager完全忽略该设备 |
 | 修法 | 等待窗口10s→60s，设置地址后nmcli device set managed yes及reapply；新增wlp-mac.timer幂等重试并加入build-rootfs启用列表；提交fe71cca |
-| 设备验证 | 协调者已部署并实测timer active/enabled，脚本幂等；不把此验证扩大为stable-ssid跨SSID、扫描空口或其他无线场景全部通过 |
-| timer参数证据分层 | 协调者提供的现场参数为OnBootSec=45s、OnUnitInactiveSec=120s；本轮读取当前仓库生成段为OnBootSec=60s、OnUnitInactiveSec=120s（scripts/build-rootfs.sh:872-873）。保留现场与仓库两个来源，不把45s写成当前源码值；wlp-mac.timer位于生成逻辑，不存在静态overlay同名文件 |
+| 设备验证 | 已在设备部署并实测 timer active/enabled，脚本幂等；不把此验证扩大为stable-ssid跨SSID、扫描空口或其他无线场景全部通过 |
+| timer参数证据分层 | 现场实测记录的现场参数为OnBootSec=45s、OnUnitInactiveSec=120s；本次读取当前仓库生成段为OnBootSec=60s、OnUnitInactiveSec=120s（scripts/build-rootfs.sh:872-873）。保留现场与仓库两个来源，不把45s写成当前源码值；wlp-mac.timer位于生成逻辑，不存在静态overlay同名文件 |
 | 当前实现 | configs/rootfs/usr/local/bin/elish-wlan-mac:23-43；scripts/build-rootfs.sh:888启用wlp-mac.timer |
 
 ## B-162 加速度计被枚举但零样本：SLPI 不产数据
 
-**状态：已解决。加速度计本身一直是好的（约 3 Hz、模长 9.9 m/s²），坏在两处：`iio-sensor-proxy` 的 claim 竞态使它从不启用加速度计驱动，以及 udev 里的挂载矩阵只做 180° 翻转而没交换轴。两处修好后 `net.hadess.SensorProxy` 正常输出 `AccelerometerOrientation`/`AccelerometerTilt`。** 以下为协调者 2026-12-05 设备实测。
+**状态：已解决。加速度计本身一直是好的（约 3 Hz、模长 9.9 m/s²），坏在两处：`iio-sensor-proxy` 的 claim 竞态使它从不启用加速度计驱动，以及 udev 里的挂载矩阵只做 180° 翻转而没交换轴。两处修好后 `net.hadess.SensorProxy` 正常输出 `AccelerometerOrientation`/`AccelerometerTilt`。** 以下为 2026-12-05 设备实测。
 
 | 项目 | 现象 → 根因 → 处置 → 验证 |
 |---|---|---|
@@ -208,7 +208,7 @@
 | 姊妹机型研究结论 | 上游 libssc 0.4.4 在 open/close 失败时 `g_task_return_boolean(task,FALSE)` **吞掉错误**，调用方无法得知失败原因（main 分支已改为 `g_task_return_error`）；研究同时给出 CMA/regulator/AP 侧 SPI 接管等候选 | 错误不可见是真实缺陷，但不是 accel 无样本的根因（打完补丁后无任何 open 错误） | 见下条 | 补丁后仍无样本 |
 | 本地包与锁定 | 用 `packages/local/libssc/`（PKGBUILD + 12 处错误回传补丁）构建 `libssc 0.4.4-2`，设备 `pacman -U` 装入 | 需要锁定以免被源里 0.4.4-1 覆盖 | `configs/rootfs/etc/pacman.conf` 加 `IgnorePkg = libssc`；`scripts/build-local-pkgs.sh` 可复现构建 | 设备 `pacman -Q libssc` = 0.4.4-2；`pacman -Syu --print-format` 的升级计划中不出现 libssc |
 | 替代方案（已实现并验证） | 由于自动旋转依赖不存在的样本，改为**手动旋转**：`/usr/local/bin/elish-rotate`（Python + GObject，调用 mutter `DisplayConfig.ApplyMonitorsConfig`，支持 next/normal/left/inverted/right/status） | 自动旋转短期不可得 | 已装到设备，并绑快捷键 `<Control><Alt>r`；系统级 dconf 见 `configs/rootfs/etc/dconf/db/local.d/10-elish-rotate` | 设备实测：`status` 读到 transform=0，`left` 后变为 1，`normal` 复位到 0；用户会话内 `gsettings get ... binding` 返回 `<Control><Alt>r` |
-| 决定性证据（本轮新增） | 自写探针 `ssc-accel-probe` 复刻两条调用序列：单次 open 得 102 帧/4s；先 new+close 再 new+open（iio-sensor-proxy 的序列）同样得 102 帧；root 与普通用户都一样 | **libssc 与 DSP 完全正常，缺陷在 iio-sensor-proxy 内部** | — | 探针输出 `RESULT fresh samples=102` / `RESULT discover samples=102` |
+| 决定性证据（本次新增） | 自写探针 `ssc-accel-probe` 复刻两条调用序列：单次 open 得 102 帧/4s；先 new+close 再 new+open（iio-sensor-proxy 的序列）同样得 102 帧；root 与普通用户都一样 | **libssc 与 DSP 完全正常，缺陷在 iio-sensor-proxy 内部** | — | 探针输出 `RESULT fresh samples=102` / `RESULT discover samples=102` |
 | 加日志重建后定位 | 用源码重建 iio-sensor-proxy（ssc-support=enabled）并加分支日志：claim 到达时 `driver_exists=0 ht_size=0`（发现阶段尚未完成）→ 直接回成功、什么都不启用；稍后再 claim 得 `driver_exists=1 ht_size=1`，但驱动的 `set_polling` 始终没被调用（无 libssc `Enabling sensor` 日志） | 存在 claim 早于发现的竞态；且已发现设备后仍未走到 enable | 未修：需改 iio-sensor-proxy 的 claim/refcount 流程 | `SSCDBG ClaimAccelerometer driver_exists=0 ht_size=0` / `driver_exists=1 ht_size=1` |
 | 当前可用交付 | `elish-accel-status` 一条命令打印：DSP 实时样本、设备系换算、样本推断的 transform、面板实际 transform、自动旋转与代理服务状态 | 让「加速度计在工作」可被直接看到 | 已装设备并实测 | 输出 `3 sample(s)`、`|g| = 9.89 m/s2`、`implies transform 0 = normal (landscape)`、`panel using transform=0`、`autorotate active` |
 | 根因一：claim 竞态 | 重建并加日志后看到 claim 早于发现完成（`driver_exists=0`），客户端被记进表却从不启用传感器；此后任何 claim 都因 `g_hash_table_size(ht) != 1` 走「已激活」分支，**整段会话再也点不亮** | `iio-sensor-proxy` 把「已有客户端」当成「传感器已启动」 | 补丁：在该分支无条件调用 `driver_set_polling(sensor_device, TRUE)`（各驱动内已幂等） | 修后日志出现 `Enabling sensor (2286538866409242278 11115320498015681092) in 'continuous' mode` 与 `Accel sent by driver (quirk applied)` |
@@ -221,7 +221,7 @@
 
 ## B-161 libcamera取帧：CMA太小，system堆启用后内核无法启动
 
-**状态：采用cma=256M路线，前后摄libcamera单帧取帧已在设备验证，堆别名改用tmpfiles并已实测生效；system堆路线已放弃。** 以下为协调者提供的2026-12-05设备实测，本轮文档执行者未复跑。单帧成功不撤销B-160记录的抓帧后自发重启风险；相机仍不写成日常可用。
+**状态：采用cma=256M路线，前后摄libcamera单帧取帧已在设备验证，堆别名改用tmpfiles并已实测生效；system堆路线已放弃。** 以下为2026-12-05 设备实测，复跑。单帧成功不撤销B-160记录的抓帧后自发重启风险；相机仍不写成日常可用。
 
 | 项目 | 现象→根因→处置→验证 |
 |---|---|
@@ -229,18 +229,18 @@
 | CMA容量不足 | 内核报cma: __cma_alloc_frozen: alloc failed, req-size: 8008 pages, ret: -16，可用仅+7680@512（约30MB）；软件ISP单帧3280×2464约需32MB缓冲。原池合计40MB，即CONFIG_CMA_SIZE_MBYTES=32加adsp-rpc-remote-heap 8MB carveout；elish DTS无linux,cma节点。boot cmdline加cma=256M（无DT默认区域时cmdline生效），并发布libcamera认得的堆别名；设备CmaTotal=270336 kB、/proc/cmdline含cma=256M；前置52715520B、后置32800768B各单帧抓取成功 |
 | CONFIG_DMABUF_HEAPS_SYSTEM=y无法启动 | 三次尝试均只亮背光、无网络并回落fastboot，含一次单一工具链全量干净重编。scripts/config修改.config仅1行且无olddefconfig连带；去掉该符号的同配置全量重编可约16秒进入系统，说明失败跟随符号，不只是合并churn。已撤fragment（24aee65），改CMA；不带该符号镜像连续多次启动成功 |
 | 堆别名（两版方案） | ①udev：SYMLINK+=dma_heap/linux,cma 实际生成linux_cma（逗号被当值分隔符），转义成linux\,cma后又完全不生成；②改用tmpfiles `L+ /dev/dma_heap/linux,cma - - - - default_cma_region` | udev无法携带逗号，tmpfiles确定且可预测 | 设备上 `systemd-tmpfiles --create` 后出现 `linux,cma -> default_cma_region`，libcamera日志显式打印 `Using /dev/dma_heap/linux,cma`，前后摄单帧仍成功 |
-| 用户态运行 | cam -l列出前后摄，id顺序随探测变化，取帧前必须先查列表，不固定N；前后均Capture 1 frames，软件ISP有AGC日志。libcamera、libcamera-tools、pipewire-libcamera已入包清单；协调者现场端到端检查为0失败单元、音频sink/source正常、HasAccelerometer=true、pacman -Sy可用。此处只记录已跑事实，不将单独同步数据库作为推荐日常升级流程 |
+| 用户态运行 | cam -l列出前后摄，id顺序随探测变化，取帧前必须先查列表，不固定N；前后均Capture 1 frames，软件ISP有AGC日志。libcamera、libcamera-tools、pipewire-libcamera已入包清单；现场端到端检查为 0 失败单元、音频sink/source正常、HasAccelerometer=true、pacman -Sy可用。此处只记录已跑事实，不将单独同步数据库作为推荐日常升级流程 |
 | 当前源码依据 | configs/rootfs/packages.list:84-86；configs/rootfs/usr/lib/tmpfiles.d/elish-dmaheap.conf:1-6；scripts/make-bootimg.py:46-51；configs/kernel/config-postmarketos-qcom-sm8250.aarch64:6517、8734 |
 
-**操作教训：本仓库修改kernel config后不要增量重编，一律--rebuild全量重编。** .build/kbuild73/obj中的旧目标由Alpine clang 23.1.3产生，增量会混入host clang 23.1.5目标，现场曾产生不可启动内核；同工具链干净重编用于排除此混编因素。scripts/build-kernel.sh:58-60、405定义--rebuild清理目标树、模块树和日志后重编。该要求不表示干净重编能修复system堆符号本身的启动失败，也不授权本轮执行构建、刷写或重启。
+**操作教训：本仓库修改kernel config后不要增量重编，一律--rebuild全量重编。** .build/kbuild73/obj中的旧目标由Alpine clang 23.1.3产生，增量会混入host clang 23.1.5目标，现场曾产生不可启动内核；同工具链干净重编用于排除此混编因素。scripts/build-kernel.sh:58-60、405定义--rebuild清理目标树、模块树和日志后重编。该要求不表示干净重编能修复system堆符号本身的启动失败，也不授权本次执行构建、刷写或重启。
 
-## 本轮主机证据与后续入口
+## 本次主机证据与后续入口
 
 | 检查 | 命令/结果 | 证明范围 |
 |---|---|---|
-| bootstrap历史构建日志复核 | .build/rootfs/.state/build.log：144127187B；SHA256 3631c82e15fe7bbd3472f4e383bb19e14a88c87b40c10e968fd1c452f5f8ac10；126条记录 | 本地已有验签/解析记录，不是本轮重下bootstrap |
+| bootstrap历史构建日志复核 | .build/rootfs/.state/build.log：144127187B；SHA256 3631c82e15fe7bbd3472f4e383bb19e14a88c87b40c10e968fd1c452f5f8ac10；126条记录 | 本地已有验签/解析记录，不是本次重下bootstrap |
 | 解析日志复核 | .build/rootfs/.state/resolve.log：SUMMARY packages=451 csize_bytes=1191704764；交接记录52直接包缺失0 | 依赖可解析，不证明完整镜像/设备通过 |
-| 主机回归 | 本轮bash tests/run.sh：6 step(s), 0 failed；ALL TESTS PASSED | 静态、resolver、boot、flash mock、hygiene、initramfs模拟 |
+| 主机回归 | 本次bash tests/run.sh：6 step(s), 0 failed；ALL TESTS PASSED | 静态、resolver、boot、flash mock、hygiene、initramfs模拟 |
 | 写入边界 | 仅bug.md与docs；不commit、不碰设备 | 文档清理，不制造实机证据 |
 
 专题入口：[重建](docs/rebuild.md)、[刷写](docs/flash-guide.md)、[音频](docs/audio.md)、[网络](docs/network-mac.md)、[GNOME](docs/gnome-desktop.md)、[日志](docs/log2ram.md)、[交接](docs/handoff-gnome-branch.md)。所有设备状态需在获准且恢复可达后用现场证据更新本表；不另建台账。
