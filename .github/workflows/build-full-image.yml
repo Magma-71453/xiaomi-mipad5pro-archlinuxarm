@@ -44,12 +44,18 @@ on:
         required: false
         default: "8589934592"
         type: string
+      reuse_boot_run_id:
+        description: "可选：复用同仓库已有成功的 build-full-image run ID 的 boot stage artifact（留空则从头编译 kernel+boot）"
+        required: false
+        default: ""
+        type: string
   push:
     tags:
       - "v*"
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: build-full-image-${{ github.ref }}
@@ -61,6 +67,7 @@ jobs:
   # ===========================================================================
   build-boot:
     name: build-boot (kernel + initramfs + boot.img)
+    if: ${{ inputs.reuse_boot_run_id == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     outputs:
@@ -198,8 +205,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: elish-boot-stage-${{ env.OUTPUT_DATE }}
-          # 单目录上传：artifact 根 = output/<date>/，Job 2 用同一 relative path 还原。
-          path: output/${{ env.OUTPUT_DATE }}/
+          # 排除未打包的 kernel/headers/ 散文件树（已打包为 linux-headers-*.tar.zst），减小上传体积与时间。
+          path: |
+            output/${{ env.OUTPUT_DATE }}/
+            !output/${{ env.OUTPUT_DATE }}/kernel/headers/**
           if-no-files-found: error
           retention-days: 7
 
@@ -209,21 +218,28 @@ jobs:
   build-rootfs-and-image:
     name: build-rootfs-and-image (rootfs + f2fs img)
     needs: build-boot
+    if: ${{ always() && (needs.build-boot.result == 'success' || (needs.build-boot.result == 'skipped' && inputs.reuse_boot_run_id != '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      OUTPUT_DATE: ${{ needs.build-boot.outputs.output_date }}
+      UPSTREAM_OUTPUT_DATE: ${{ needs.build-boot.outputs.output_date }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
       - name: Resolve build parameters
         env:
+          INPUT_OUTPUT_DATE: ${{ inputs.output_date }}
           INPUT_F2FS_SIZE: ${{ inputs.f2fs_size }}
+          INPUT_REUSE_RUN_ID: ${{ inputs.reuse_boot_run_id }}
         run: |
           set -euo pipefail
-          if ! printf '%s' "$OUTPUT_DATE" | grep -Eq '^[0-9]{8}$'; then
-            echo "上游 build-boot 没有传出合法 output_date: [$OUTPUT_DATE]" >&2
+          date_value="${UPSTREAM_OUTPUT_DATE:-}"
+          if [ -z "$date_value" ]; then
+            date_value="${INPUT_OUTPUT_DATE:-$(date -u +%Y%m%d)}"
+          fi
+          if ! printf '%s' "$date_value" | grep -Eq '^[0-9]{8}$'; then
+            echo "output_date 必须是 YYYYMMDD，收到: [$date_value]" >&2
             exit 1
           fi
           size_value="${INPUT_F2FS_SIZE:-8589934592}"
@@ -231,8 +247,13 @@ jobs:
             echo "f2fs_size 必须是正整数（字节），收到: $size_value" >&2
             exit 1
           fi
+          if [ -n "$INPUT_REUSE_RUN_ID" ] && ! printf '%s' "$INPUT_REUSE_RUN_ID" | grep -Eq '^[0-9]+$'; then
+            echo "reuse_boot_run_id 必须是数字 run ID，收到: $INPUT_REUSE_RUN_ID" >&2
+            exit 1
+          fi
+          printf 'OUTPUT_DATE=%s\n' "$date_value" >> "$GITHUB_ENV"
           printf 'F2FS_SIZE=%s\n' "$size_value" >> "$GITHUB_ENV"
-          echo "output_date=$OUTPUT_DATE f2fs_size=$size_value ($((size_value / 1073741824)) GiB)"
+          echo "output_date=$date_value f2fs_size=$size_value ($((size_value / 1073741824)) GiB) reuse_boot_run_id=${INPUT_REUSE_RUN_ID:-none}"
 
       - name: Free disk space
         run: |
@@ -271,16 +292,26 @@ jobs:
           df -h /
 
       - name: Download boot stage tree from Job 1
+        if: ${{ inputs.reuse_boot_run_id == '' }}
         # 最新大版本经 gh api 实查为 v8（actions/download-artifact v8.0.2），见任务报告。
         uses: actions/download-artifact@v8
         with:
-          name: elish-boot-stage-${{ needs.build-boot.outputs.output_date }}
-          path: output/${{ needs.build-boot.outputs.output_date }}
+          name: elish-boot-stage-${{ env.OUTPUT_DATE }}
+          path: output/${{ env.OUTPUT_DATE }}
+
+      - name: Download boot stage tree from reused run
+        if: ${{ inputs.reuse_boot_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: elish-boot-stage-${{ env.OUTPUT_DATE }}
+          path: output/${{ env.OUTPUT_DATE }}
+          run-id: ${{ inputs.reuse_boot_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check the downloaded boot artifacts
         run: |
           set -euo pipefail
-          ls -lR "output/$OUTPUT_DATE" | head -40
+          find "output/$OUTPUT_DATE" -maxdepth 3 -not -path "*/kernel/headers/*" -ls
           for f in "output/$OUTPUT_DATE/kernel/modules.tar.zst" \
                    "output/$OUTPUT_DATE/boot/initramfs.cpio.gz" \
                    "output/$OUTPUT_DATE/boot/boot.img" \
@@ -466,47 +497,47 @@ jobs:
       - name: Upload boot deliverables
         uses: actions/upload-artifact@v7
         with:
-          name: elish-flashable-boot-${{ needs.build-boot.outputs.output_date }}
+          name: elish-flashable-boot-${{ env.OUTPUT_DATE }}
           if-no-files-found: error
           retention-days: 14
           path: |
-            output/${{ needs.build-boot.outputs.output_date }}/boot/boot.img
-            output/${{ needs.build-boot.outputs.output_date }}/boot/boot-boe-alt.img
-            output/${{ needs.build-boot.outputs.output_date }}/boot/initramfs.cpio.gz
-            output/${{ needs.build-boot.outputs.output_date }}/kernel/Image.gz
-            output/${{ needs.build-boot.outputs.output_date }}/kernel/dtbs/qcom/*.dtb
-            output/${{ needs.build-boot.outputs.output_date }}/kernel/modules.tar.zst
-            output/${{ needs.build-boot.outputs.output_date }}/kernel/config-*
-            output/${{ needs.build-boot.outputs.output_date }}/kernel/linux-headers-*.tar.zst
-            output/${{ needs.build-boot.outputs.output_date }}/kernel/SHA256SUMS
-            output/${{ needs.build-boot.outputs.output_date }}/MANIFEST
-            output/${{ needs.build-boot.outputs.output_date }}/MANIFEST.kernel
-            output/${{ needs.build-boot.outputs.output_date }}/MANIFEST.rootfs
-            output/${{ needs.build-boot.outputs.output_date }}/SHA256SUMS
-            output/${{ needs.build-boot.outputs.output_date }}/SHA256SUMS.release
-            output/${{ needs.build-boot.outputs.output_date }}/INSTALL.md
+            output/${{ env.OUTPUT_DATE }}/boot/boot.img
+            output/${{ env.OUTPUT_DATE }}/boot/boot-boe-alt.img
+            output/${{ env.OUTPUT_DATE }}/boot/initramfs.cpio.gz
+            output/${{ env.OUTPUT_DATE }}/kernel/Image.gz
+            output/${{ env.OUTPUT_DATE }}/kernel/dtbs/qcom/*.dtb
+            output/${{ env.OUTPUT_DATE }}/kernel/modules.tar.zst
+            output/${{ env.OUTPUT_DATE }}/kernel/config-*
+            output/${{ env.OUTPUT_DATE }}/kernel/linux-headers-*.tar.zst
+            output/${{ env.OUTPUT_DATE }}/kernel/SHA256SUMS
+            output/${{ env.OUTPUT_DATE }}/MANIFEST
+            output/${{ env.OUTPUT_DATE }}/MANIFEST.kernel
+            output/${{ env.OUTPUT_DATE }}/MANIFEST.rootfs
+            output/${{ env.OUTPUT_DATE }}/SHA256SUMS
+            output/${{ env.OUTPUT_DATE }}/SHA256SUMS.release
+            output/${{ env.OUTPUT_DATE }}/INSTALL.md
 
       - name: Upload rootfs deliverables
         uses: actions/upload-artifact@v7
         with:
-          name: elish-flashable-rootfs-${{ needs.build-boot.outputs.output_date }}
+          name: elish-flashable-rootfs-${{ env.OUTPUT_DATE }}
           if-no-files-found: error
           retention-days: 14
           path: |
-            output/${{ needs.build-boot.outputs.output_date }}/gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst
-            output/${{ needs.build-boot.outputs.output_date }}/gnome-rootfs/linux-rootfs-f2fs.img.zst
-            output/${{ needs.build-boot.outputs.output_date }}/MANIFEST
-            output/${{ needs.build-boot.outputs.output_date }}/MANIFEST.rootfs
-            output/${{ needs.build-boot.outputs.output_date }}/SHA256SUMS
-            output/${{ needs.build-boot.outputs.output_date }}/SHA256SUMS.release
-            output/${{ needs.build-boot.outputs.output_date }}/INSTALL.md
-            output/${{ needs.build-boot.outputs.output_date }}/RELEASE-NOTES.md
+            output/${{ env.OUTPUT_DATE }}/gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst
+            output/${{ env.OUTPUT_DATE }}/gnome-rootfs/linux-rootfs-f2fs.img.zst
+            output/${{ env.OUTPUT_DATE }}/MANIFEST
+            output/${{ env.OUTPUT_DATE }}/MANIFEST.rootfs
+            output/${{ env.OUTPUT_DATE }}/SHA256SUMS
+            output/${{ env.OUTPUT_DATE }}/SHA256SUMS.release
+            output/${{ env.OUTPUT_DATE }}/INSTALL.md
+            output/${{ env.OUTPUT_DATE }}/RELEASE-NOTES.md
 
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: elish-full-image-logs-${{ needs.build-boot.outputs.output_date }}
+          name: elish-full-image-logs-${{ env.OUTPUT_DATE }}
           if-no-files-found: warn
           retention-days: 7
           path: |
