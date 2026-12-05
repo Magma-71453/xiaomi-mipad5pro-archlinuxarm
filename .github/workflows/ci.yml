@@ -40,7 +40,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install host test dependencies
         run: |
@@ -49,7 +49,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends cpio zstd libarchive-tools
 
       - name: Cache pinned static busybox
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build/tools/busybox-static
           # 版本与 sha256 固定在 scripts/fetch-busybox-static.sh:14-16；文件损坏时脚本按
@@ -70,7 +70,7 @@ jobs:
     continue-on-error: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install resolver dependencies
         run: |

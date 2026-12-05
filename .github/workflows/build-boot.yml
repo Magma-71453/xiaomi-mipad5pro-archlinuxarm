@@ -56,7 +56,7 @@ jobs:
     timeout-minutes: 360
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Resolve build parameters
         env:
@@ -131,7 +131,7 @@ jobs:
           dtc --version
 
       - name: Cache kernel source archive
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build/dl
           # 源码 URL / sha512 固定在 scripts/build-kernel.sh:24-29，脚本变动即换缓存；
@@ -139,14 +139,14 @@ jobs:
           key: kernel-src-${{ runner.os }}-${{ hashFiles('scripts/build-kernel.sh') }}
 
       - name: Cache GPU firmware
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build/firmware/elish-gpu
           # 每个文件按 sha256 校验（scripts/fetch-gpu-firmware.sh:75），缓存只省下载。
           key: gpu-firmware-${{ runner.os }}-${{ hashFiles('scripts/fetch-gpu-firmware.sh') }}
 
       - name: Cache pinned static busybox
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build/tools/busybox-static
           key: busybox-static-${{ runner.os }}-1.38.0-3ubuntu5
@@ -212,7 +212,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload boot artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: elish-boot-${{ env.OUTPUT_DATE }}
           if-no-files-found: error
@@ -233,7 +233,7 @@ jobs:
 
       - name: Upload verification logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: elish-boot-logs-${{ env.OUTPUT_DATE }}
           if-no-files-found: warn
