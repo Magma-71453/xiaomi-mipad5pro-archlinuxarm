@@ -10,6 +10,8 @@
 #   来源：
 #     qcom/a650_gmu.bin、qcom/a650_sqe.fw
 #       linux-firmware（kernel.org cgit，二进制原文件）
+#       备选源：官方 GitLab 镜像 kernel-firmware/linux-firmware，同一份内容、同一 sha256
+#       （git.kernel.org 从部分 CI 出口不可达，见下方 --connect-timeout / --max-time）
 #     qcom/sm8250/xiaomi/elish/a650_zap.mbn
 #       lujianhua/xiaomi-elish-firmware（elish 内核维护者的设备固件镜像）
 #
@@ -53,14 +55,20 @@ fi
 
 commit=51e9ac8cd91d88de43fb016530b9421a2713467a
 linux_fw=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/qcom
+# git.kernel.org cgit 从部分 CI 出口（含 GitHub Actions 的 Azure 节点）连不上，实测
+# curl 28 超时 136 s 后失败。这里补一个官方 GitLab 镜像作为备选源；两个源都是同一份
+# linux-firmware 20260916 内容，落盘前一律按下面的 sha256 固定值校验，源本身不被信任。
+linux_fw_mirror=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260916/qcom
+# 条目格式: 相对路径 | 候选 URL（';' 分隔，按顺序尝试） | sha256
 files=(
-  "qcom/a650_gmu.bin|$linux_fw/a650_gmu.bin?h=20260916|df79fa8482fcc7587bb239b9c9e2b24bce4729893b990fe3f82b30da8175b01c"
-  "qcom/a650_sqe.fw|$linux_fw/a650_sqe.fw?h=20260916|c863ceac3a823af215205d7803776bfdc68098c2c2a5d2fd05b4aa77cd336b4b"
+  "qcom/a650_gmu.bin|$linux_fw/a650_gmu.bin?h=20260916;$linux_fw_mirror/a650_gmu.bin|df79fa8482fcc7587bb239b9c9e2b24bce4729893b990fe3f82b30da8175b01c"
+  "qcom/a650_sqe.fw|$linux_fw/a650_sqe.fw?h=20260916;$linux_fw_mirror/a650_sqe.fw|c863ceac3a823af215205d7803776bfdc68098c2c2a5d2fd05b4aa77cd336b4b"
   "qcom/sm8250/xiaomi/elish/a650_zap.mbn|https://raw.githubusercontent.com/lujianhua/xiaomi-elish-firmware/$commit/sm8250/a650_zap.mbn|eafea874e09a0f3a12050d34590ba6c9b787cdee1c9df2fefa468c740dc8e2ad"
 )
 
-fetch() {
-    local dest=$1 url=$2 want=$3 got
+fetch() { # $1=dest  $2=候选 URL 列表（';' 分隔）  $3=sha256
+    local dest=$1 urls=$2 want=$3 got url
+    local -a candidates=()
     if [ "$FORCE" -eq 0 ] && [ -s "$dest" ]; then
         got=$(sha256sum "$dest" | cut -d' ' -f1)
         if [ "$got" = "$want" ]; then
@@ -69,11 +77,25 @@ fetch() {
         fi
     fi
     mkdir -p "$(dirname "$dest")"
-    log "下载 $url"
-    curl -fL --retry 3 --retry-delay 3 -o "$tmp/download" "$url" || die "下载失败: $url"
-    got=$(sha256sum "$tmp/download" | cut -d' ' -f1)
-    [ "$got" = "$want" ] || die "sha256 不匹配: $dest got=$got want=$want"
-    mv "$tmp/download" "$dest"
+    IFS=';' read -r -a candidates <<< "$urls"
+    for url in "${candidates[@]}"; do
+        [ -n "$url" ] || continue
+        log "下载 $url"
+        # --connect-timeout/--max-time: 不可达的源要快速放弃并换下一个，而不是卡满整个 job。
+        if ! curl -fL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 120 \
+                -o "$tmp/download" "$url"; then
+            log "源不可用，尝试下一个: $url"
+            continue
+        fi
+        got=$(sha256sum "$tmp/download" | cut -d' ' -f1)
+        if [ "$got" != "$want" ]; then
+            log "sha256 不匹配（got=$got want=$want），尝试下一个: $url"
+            continue
+        fi
+        mv "$tmp/download" "$dest"
+        return 0
+    done
+    die "所有候选源都失败: $dest (want sha256 $want)"
 }
 
 tmp=$(mktemp -d)

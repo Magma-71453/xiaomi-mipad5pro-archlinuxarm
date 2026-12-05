@@ -1,0 +1,516 @@
+# =============================================================================
+# build-full-image.yml — 纯 GitHub Actions 产出完整可刷入 elish 的交付包
+#
+#   两个独立 Job、两台独立 hosted ubuntu-24.04，各自清理磁盘，避免单机爆盘：
+#     Job 1 build-boot           kernel -> initramfs -> boot.img x2（与 build-boot.yml 同链路）
+#     Job 2 build-rootfs-and-image  rootfs tar.zst -> f2fs img（root+loop）-> 汇总/上传
+#
+#   Job 2 走 build-rootfs.sh --tar-only + scripts/make-f2fs-image-root.sh：
+#   sload.f2fs 会写坏大文件（scripts/build-rootfs.sh:1450-1462 注释 / bug.md B-145），
+#   hosted runner 有 root 与 loop，直接用脚本自带的 root+loop 路径。
+#
+#   scripts/build-rootfs.sh 的两个 opt-in 参数（本次新增，向后兼容）：
+#     --tar-only        只出 tar.zst + MANIFEST.rootfs/SHA256SUMS，跳过 f2fs 镜像阶段
+#     --skip-local-pkgs 保留 drzee 源里的 packages/local 上游包，跳过 chroot makepkg
+#                       （scripts/build-local-pkgs.sh:12,15 需要 .build/aarch64-chroot）
+#
+# 依赖核对（逐条对应源文件，无猜测）:
+#   scripts/build-rootfs.sh:1647  curl bsdtar gzip gpg gpgconf sha256sum python3
+#   scripts/build-rootfs.sh:1659  systemd-sysusers tar zstd unzstd mke2fs e2fsck dumpe2fs
+#                                 debugfs openssl truncate realpath install cmp
+#   scripts/build-rootfs.sh:1105  readelf
+#   scripts/build-rootfs.sh:1036  depmod（install_modules）
+#   scripts/make-f2fs-image-root.sh:18  SIZE 默认 8589934592
+#   scripts/make-f2fs-image-root.sh:19-20,24  .build/tools/f2fs-tools 不存在时回落到 apt 的 mkfs.f2fs
+#   scripts/make-f2fs-image-root.sh:32-48     truncate / mkfs.f2fs / loop mount / tar / dd
+# =============================================================================
+name: build-full-image
+
+on:
+  workflow_dispatch:
+    inputs:
+      output_date:
+        description: "output/<YYYYMMDD> 目录名，留空 = UTC 今天"
+        required: false
+        default: ""
+        type: string
+      jobs:
+        description: "内核并行度（不超过 runner vCPU，默认 4）"
+        required: false
+        default: "4"
+        type: string
+      f2fs_size:
+        description: "f2fs 镜像字节数（默认 8589934592 = 8 GiB，首启由 initramfs 扩到分区末尾）"
+        required: false
+        default: "8589934592"
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-full-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ===========================================================================
+  # Job 1 — boot 侧（kernel + initramfs + 两份面板 boot.img）
+  # ===========================================================================
+  build-boot:
+    name: build-boot (kernel + initramfs + boot.img)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    outputs:
+      output_date: ${{ steps.params.outputs.output_date }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve build parameters
+        id: params
+        env:
+          INPUT_OUTPUT_DATE: ${{ inputs.output_date }}
+          INPUT_JOBS: ${{ inputs.jobs }}
+        run: |
+          set -euo pipefail
+          date_value="${INPUT_OUTPUT_DATE:-}"
+          if [ -z "$date_value" ]; then
+            date_value="$(date -u +%Y%m%d)"
+          fi
+          if ! printf '%s' "$date_value" | grep -Eq '^[0-9]{8}$'; then
+            echo "output_date 必须是 YYYYMMDD，收到: $date_value" >&2
+            exit 1
+          fi
+          vcpu="$(nproc)"
+          jobs_value="${INPUT_JOBS:-4}"
+          if ! printf '%s' "$jobs_value" | grep -Eq '^[0-9]+$'; then
+            echo "jobs 必须是正整数，收到: $jobs_value" >&2
+            exit 1
+          fi
+          if [ "$jobs_value" -lt 1 ] || [ "$jobs_value" -gt "$vcpu" ]; then
+            echo "jobs=$jobs_value 超出 1..$vcpu（runner vCPU），按 $vcpu 执行" >&2
+            jobs_value="$vcpu"
+          fi
+          printf 'OUTPUT_DATE=%s\n' "$date_value" >> "$GITHUB_ENV"
+          printf 'JOBS=%s\n' "$jobs_value" >> "$GITHUB_ENV"
+          printf 'output_date=%s\n' "$date_value" >> "$GITHUB_OUTPUT"
+          echo "output_date=$date_value jobs=$jobs_value (vCPU=$vcpu)"
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h /
+
+      - name: Install kernel / initramfs / bootimg dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc clang lld llvm flex bison make dwarves device-tree-compiler \
+            libelf-dev libssl-dev openssl libncurses-dev \
+            patch cpio zstd gzip libarchive-tools python3 perl curl
+
+      - name: Verify toolchain is complete
+        run: |
+          set -euo pipefail
+          clang_bin="$(dirname "$(readlink -f "$(command -v clang)")")"
+          if ! command -v llvm-nm >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
+            echo "$clang_bin" >> "$GITHUB_PATH"
+            export PATH="$clang_bin:$PATH"
+            echo "PATH += $clang_bin"
+          fi
+          missing=""
+          for tool in clang ld.lld llvm-ar llvm-nm llvm-objcopy bc dtc flex bison \
+                      make perl pahole python3 curl bsdtar cpio zstd gzip patch; do
+            command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+          done
+          if [ -n "$missing" ]; then
+            echo "缺少构建工具:$missing" >&2
+            exit 1
+          fi
+          clang --version | head -1
+          ld.lld --version | head -1
+
+      - name: Cache kernel source archive
+        uses: actions/cache@v6
+        with:
+          path: .build/dl
+          key: kernel-src-${{ runner.os }}-${{ hashFiles('scripts/build-kernel.sh') }}
+
+      - name: Cache GPU firmware
+        uses: actions/cache@v6
+        with:
+          path: .build/firmware/elish-gpu
+          key: gpu-firmware-${{ runner.os }}-${{ hashFiles('scripts/fetch-gpu-firmware.sh') }}
+
+      - name: Cache pinned static busybox
+        uses: actions/cache@v6
+        with:
+          path: .build/tools/busybox-static
+          key: busybox-static-${{ runner.os }}-1.38.0-3ubuntu5
+
+      - name: Build kernel (LLVM=1, out-of-tree)
+        timeout-minutes: 300
+        run: |
+          set -euo pipefail
+          ROOT_DIR="$GITHUB_WORKSPACE" \
+          REPO_DIR="$GITHUB_WORKSPACE" \
+          BUILD_DIR="$GITHUB_WORKSPACE/.build/kbuild" \
+          DL_DIR="$GITHUB_WORKSPACE/.build/dl" \
+          OUT_DIR="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/kernel" \
+          MANIFEST="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/MANIFEST.kernel" \
+          JOBS="$JOBS" \
+            bash scripts/build-kernel.sh
+
+      - name: Fetch GPU firmware for initramfs
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-gpu-firmware.sh --out "$GITHUB_WORKSPACE/.build/firmware/elish-gpu"
+
+      - name: Fetch pinned static busybox
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-busybox-static.sh --dest "$GITHUB_WORKSPACE/.build/tools/busybox-static"
+
+      - name: Build initramfs + both boot.img variants + MANIFEST
+        timeout-minutes: 60
+        run: |
+          set -euo pipefail
+          bash scripts/build-release.sh --date "$OUTPUT_DATE" --skip-kernel --no-publish --jobs "$JOBS"
+
+      - name: Verify boot images
+        run: |
+          set -euo pipefail
+          for img in boot.img boot-boe-alt.img; do
+            log="$RUNNER_TEMP/${img}.verify.log"
+            python3 scripts/make-bootimg.py --verify --input "output/$OUTPUT_DATE/boot/$img" > "$log"
+            grep -qx 'verify.status = OK' "$log"
+            echo "$img: verify.status = OK"
+          done
+
+      - name: Upload boot stage tree for Job 2
+        uses: actions/upload-artifact@v7
+        with:
+          name: elish-boot-stage-${{ env.OUTPUT_DATE }}
+          # 单目录上传：artifact 根 = output/<date>/，Job 2 用同一 relative path 还原。
+          path: output/${{ env.OUTPUT_DATE }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  # ===========================================================================
+  # Job 2 — rootfs tar.zst + f2fs 根镜像 + 汇总上传（独立 runner / 独立磁盘）
+  # ===========================================================================
+  build-rootfs-and-image:
+    name: build-rootfs-and-image (rootfs + f2fs img)
+    needs: build-boot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      OUTPUT_DATE: ${{ needs.build-boot.outputs.output_date }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve build parameters
+        env:
+          INPUT_F2FS_SIZE: ${{ inputs.f2fs_size }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$OUTPUT_DATE" | grep -Eq '^[0-9]{8}$'; then
+            echo "上游 build-boot 没有传出合法 output_date: [$OUTPUT_DATE]" >&2
+            exit 1
+          fi
+          size_value="${INPUT_F2FS_SIZE:-8589934592}"
+          if ! printf '%s' "$size_value" | grep -Eq '^[0-9]+$' || [ "$size_value" -lt 1 ]; then
+            echo "f2fs_size 必须是正整数（字节），收到: $size_value" >&2
+            exit 1
+          fi
+          printf 'F2FS_SIZE=%s\n' "$size_value" >> "$GITHUB_ENV"
+          echo "output_date=$OUTPUT_DATE f2fs_size=$size_value ($((size_value / 1073741824)) GiB)"
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h /
+
+      - name: Install rootfs / f2fs dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libarchive-tools zstd gnupg e2fsprogs f2fs-tools qemu-user-static kmod \
+            systemd openssl python3 curl tar gzip coreutils diffutils binutils \
+            util-linux ca-certificates
+
+      - name: Verify rootfs / loop tooling
+        run: |
+          set -euo pipefail
+          missing=""
+          for tool in curl bsdtar gzip gpg gpgconf sha256sum python3 systemd-sysusers \
+                      tar zstd unzstd mke2fs e2fsck dumpe2fs debugfs openssl truncate \
+                      realpath install cmp readelf depmod qemu-aarch64-static \
+                      mkfs.f2fs fsck.f2fs dump.f2fs f2fslabel mount umount losetup dd; do
+            command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+          done
+          if [ -n "$missing" ]; then
+            echo "缺少 rootfs/f2fs 工具:$missing" >&2
+            exit 1
+          fi
+          sudo modprobe f2fs || echo "modprobe f2fs unavailable; relying on autoload at mount time"
+          grep -qw f2fs /proc/filesystems || echo "f2fs not listed in /proc/filesystems yet (autoload on first mount)"
+          ls /dev/loop* || echo "no /dev/loop* node yet (losetup -f will allocate one)"
+          df -h /
+
+      - name: Download boot stage tree from Job 1
+        # 最新大版本经 gh api 实查为 v8（actions/download-artifact v8.0.2），见任务报告。
+        uses: actions/download-artifact@v8
+        with:
+          name: elish-boot-stage-${{ needs.build-boot.outputs.output_date }}
+          path: output/${{ needs.build-boot.outputs.output_date }}
+
+      - name: Check the downloaded boot artifacts
+        run: |
+          set -euo pipefail
+          ls -lR "output/$OUTPUT_DATE" | head -40
+          for f in "output/$OUTPUT_DATE/kernel/modules.tar.zst" \
+                   "output/$OUTPUT_DATE/boot/initramfs.cpio.gz" \
+                   "output/$OUTPUT_DATE/boot/boot.img" \
+                   "output/$OUTPUT_DATE/boot/boot-boe-alt.img" \
+                   "output/$OUTPUT_DATE/INSTALL.md"; do
+            [ -f "$f" ] || { echo "missing boot artifact: $f" >&2; exit 1; }
+          done
+          mapfile -t hdrs < <(find "output/$OUTPUT_DATE/kernel" -maxdepth 1 -name 'linux-headers-*.tar.zst' -type f)
+          if [ "${#hdrs[@]}" -ne 1 ]; then
+            echo "expected exactly one linux-headers archive, found ${#hdrs[@]}" >&2
+            exit 1
+          fi
+          printf 'HEADERS_TAR=%s\n' "${hdrs[0]}" >> "$GITHUB_ENV"
+          echo "headers: ${hdrs[0]}"
+          df -h /
+
+      - name: Fetch full device firmware overlay
+        # --rootfs-out 的完整设备叠加树给 rootfs；GPU 小树给 initramfs（两棵树不混用）。
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-gpu-firmware.sh \
+            --out "$GITHUB_WORKSPACE/.build/firmware/elish-gpu" \
+            --rootfs-out "$GITHUB_WORKSPACE/.build/firmware/elish-rootfs"
+          df -h /
+
+      - name: Build GNOME rootfs archive (tar-only, no local pkgs)
+        # INSTALL.md:60-66 的推荐形态：root + FAKEROOTKEY，避免 fakeroot 长会话截断。
+        # --tar-only 跳过 sload.f2fs 镜像；--skip-local-pkgs 跳过需要 aarch64 chroot 的 makepkg。
+        timeout-minutes: 150
+        run: |
+          set -euo pipefail
+          sudo env FAKEROOTKEY=1 \
+            OUT_DIR="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/gnome-rootfs" \
+            OUT_ROOT="$GITHUB_WORKSPACE/output/$OUTPUT_DATE" \
+            bash scripts/build-rootfs.sh \
+              --modules "output/$OUTPUT_DATE/kernel/modules.tar.zst" \
+              --headers "$HEADERS_TAR" \
+              --firmware "$GITHUB_WORKSPACE/.build/firmware/elish-rootfs" \
+              --tar-only \
+              --skip-local-pkgs \
+              --jobs 8
+
+      - name: Reclaim disk before the f2fs image
+        # 树/包/下载缓存在 tar.zst 之后就没用了；8 GiB 镜像需要空间。
+        run: |
+          set -euo pipefail
+          sudo rm -rf "$GITHUB_WORKSPACE/.build/rootfs/tree" \
+                          "$GITHUB_WORKSPACE/.build/pkg" \
+                          "$GITHUB_WORKSPACE/.build/dl"
+          sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/output/$OUTPUT_DATE" "$GITHUB_WORKSPACE/.build"
+          du -sh "output/$OUTPUT_DATE/gnome-rootfs" 2>/dev/null || true
+          df -h /
+
+      - name: Build f2fs root image (root + loop)
+        timeout-minutes: 60
+        run: |
+          set -euo pipefail
+          sudo env OUTPUT_DATE="$OUTPUT_DATE" SIZE="$F2FS_SIZE" \
+            bash scripts/make-f2fs-image-root.sh
+          sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/output/$OUTPUT_DATE/gnome-rootfs"
+          img="output/$OUTPUT_DATE/gnome-rootfs/linux-rootfs-f2fs.img"
+          [ -f "$img" ] || { echo "missing $img" >&2; exit 1; }
+          apparent=$(stat -c %s "$img")
+          [ "$apparent" = "$F2FS_SIZE" ] || { echo "image apparent size $apparent != F2FS_SIZE $F2FS_SIZE" >&2; exit 1; }
+          echo "image apparent size: $apparent bytes ($((apparent / 1073741824)) GiB)"
+          df -h /
+
+      - name: Verify the f2fs image read-only
+        # 只读纪律：fsck.f2fs -l / dump.f2fs 会重写 superblock
+        # （scripts/build-rootfs.sh:1506-1514 明确记录），因此只在稀疏副本上跑；
+        # 交付镜像本身只用 od 读字节。make-f2fs-image-root.sh:47-48 把两个 superblock
+        # 的 log_sectorsize/log_sectors_per_block 写成 12/0（4096 字节扇区）。
+        run: |
+          set -euo pipefail
+          img="output/$OUTPUT_DATE/gnome-rootfs/linux-rootfs-f2fs.img"
+          magic=$(od -An -tx1 -j1024 -N4 "$img" | tr -d ' \n')
+          lss=$(od -An -tu4 -j1032 -N4 "$img" | tr -d ' \n')
+          lspb=$(od -An -tu4 -j1036 -N4 "$img" | tr -d ' \n')
+          echo "superblock magic bytes@1024=$magic log_sectorsize@1032=$lss log_sectors_per_block@1036=$lspb"
+          [ "$magic" = "1020f5f2" ] || { echo "f2fs magic mismatch: $magic (expected f2fs 0xF2F52010 little-endian)" >&2; exit 1; }
+          [ "$lss" = "12" ] || { echo "log_sectorsize=$lss (expected 12 after the make-f2fs-image-root.sh patch)" >&2; exit 1; }
+          [ "$lspb" = "0" ] || { echo "log_sectors_per_block=$lspb (expected 0, the documented 12/0 patch)" >&2; exit 1; }
+
+          probe="$RUNNER_TEMP/f2fs-probe.img"
+          cp --sparse=always "$img" "$probe"
+          fsck.f2fs -l "$probe" > "$RUNNER_TEMP/fsck-l.out" 2>&1 || true
+          dump.f2fs "$probe" > "$RUNNER_TEMP/dump-f2fs.out" 2>&1 || true
+          f2fslabel "$probe" > "$RUNNER_TEMP/f2fslabel.out" 2>&1 || true
+          rm -f "$probe"
+          echo '--- fsck.f2fs -l (on a copy; informational) ---'
+          grep -E '^magic|^log_blocksize|^block_count|Filesystem volume name' "$RUNNER_TEMP/fsck-l.out" || true
+          grep -q '^magic: *4076150800' "$RUNNER_TEMP/fsck-l.out" \
+            || { echo "fsck.f2fs -l on the copy did not report the f2fs magic" >&2; exit 1; }
+          echo '--- dump.f2fs features ---'
+          grep -E 'superblock features|total FS sectors' "$RUNNER_TEMP/dump-f2fs.out" || true
+          df -h /
+
+      - name: Compress the f2fs image and drop the raw file
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          rd="output/$OUTPUT_DATE/gnome-rootfs"
+          img="$rd/linux-rootfs-f2fs.img"
+          zst="$img.zst"
+          sha_before=$(sha256sum "$img" | cut -d' ' -f1)
+          zstd -q -T0 -3 -f -o "$zst" "$img"
+          [ -s "$zst" ] || { echo "zstd produced an empty $zst" >&2; exit 1; }
+          zstd -t -- "$zst"
+          [ "$(stat -c %s "$zst")" -lt "$(stat -c %s "$img")" ] \
+            || { echo "compressed image is not smaller than the raw one" >&2; exit 1; }
+          printf 'F2FS_IMG_SHA256=%s\n' "$sha_before" >> "$GITHUB_ENV"
+          echo "raw=$(stat -c %s "$img") zst=$(stat -c %s "$zst") sha256(img)=$sha_before"
+          rm -f "$img"
+          df -h /
+
+      - name: Write MANIFEST.rootfs and collect the aggregate MANIFEST
+        # MANIFEST.rootfs 按 INSTALL.md:88-102 的分项清单规则重写（同时覆盖压缩后的镜像）。
+        # 随后 collect-manifest.sh 汇总（:93-103），再做 sha256sum -c。
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          python3 - "$OUTPUT_DATE" <<'PY'
+          import hashlib, sys, time
+          from pathlib import Path
+          root = Path("output") / sys.argv[1] / "gnome-rootfs"
+          rows = ["# MANIFEST.rootfs — 由 build-full-image.yml 在 f2fs 镜像压缩后重新核验；目标 linux",
+                  "# 文件名 | 目标分区 | SHA256 | 构建时间 | 大小(bytes)"]
+          for name in ("ArchLinux-aarch64-elish-gnome-rootfs.tar.zst",
+                       "linux-rootfs-f2fs.img.zst",
+                       "linux-rootfs-f2fs.img"):
+              p = root / name
+              if not p.is_file():
+                  continue
+              h = hashlib.file_digest(p.open("rb"), "sha256").hexdigest()
+              rows.append(f"gnome-rootfs/{name} | linux | {h} | "
+                          f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} | {p.stat().st_size}")
+          (root.parent / "MANIFEST.rootfs").write_text("\n".join(rows) + "\n")
+          PY
+          cat "output/$OUTPUT_DATE/MANIFEST.rootfs"
+          bash scripts/collect-manifest.sh --date "$OUTPUT_DATE"
+          ( cd "output/$OUTPUT_DATE" && sha256sum -c SHA256SUMS )
+
+      - name: Write SHA256SUMS.release and the job summary
+        run: |
+          set -euo pipefail
+          out="output/$OUTPUT_DATE"
+          hdr=$(find "$out/kernel" -maxdepth 1 -name 'linux-headers-*.tar.zst' -type f | head -1)
+          files=(
+            "$out/boot/boot.img"
+            "$out/boot/boot-boe-alt.img"
+            "$out/boot/initramfs.cpio.gz"
+            "$out/kernel/Image.gz"
+            "$out/kernel/modules.tar.zst"
+            "$hdr"
+            "$out/gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst"
+            "$out/gnome-rootfs/linux-rootfs-f2fs.img.zst"
+            "$out/MANIFEST"
+            "$out/MANIFEST.kernel"
+            "$out/MANIFEST.rootfs"
+            "$out/SHA256SUMS"
+            "$out/INSTALL.md"
+          )
+          for f in "${files[@]}"; do
+            [ -f "$f" ] || { echo "missing deliverable: $f" >&2; exit 1; }
+          done
+          ( cd "$out" && sha256sum "${files[@]#$out/}" > SHA256SUMS.release )
+          ( cd "$out" && sha256sum -c SHA256SUMS.release )
+          {
+            echo "## elish 完整可刷入交付包 ($OUTPUT_DATE)"
+            echo
+            echo "| 文件 | 大小 (bytes) | SHA256 (前 16 位) |"
+            echo "|---|---|---|"
+            for f in "${files[@]}"; do
+              rel="${f#$out/}"
+              printf '| %s | %s | %s |\n' "$rel" "$(stat -c %s "$f")" "$(sha256sum "$f" | cut -c1-16)"
+            done
+            echo
+            echo "f2fs 镜像由 scripts/make-f2fs-image-root.sh 的 root+loop 路径生成，superblock 已 patch 为 12/0；"
+            echo "未压缩的 linux-rootfs-f2fs.img 在压缩校验后被删除，故 aggregate MANIFEST 对它记为尚未构建。"
+          } >> "$GITHUB_STEP_SUMMARY"
+          df -h /
+
+      - name: Upload boot deliverables
+        uses: actions/upload-artifact@v7
+        with:
+          name: elish-flashable-boot-${{ needs.build-boot.outputs.output_date }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            output/${{ needs.build-boot.outputs.output_date }}/boot/boot.img
+            output/${{ needs.build-boot.outputs.output_date }}/boot/boot-boe-alt.img
+            output/${{ needs.build-boot.outputs.output_date }}/boot/initramfs.cpio.gz
+            output/${{ needs.build-boot.outputs.output_date }}/kernel/Image.gz
+            output/${{ needs.build-boot.outputs.output_date }}/kernel/dtbs/qcom/*.dtb
+            output/${{ needs.build-boot.outputs.output_date }}/kernel/modules.tar.zst
+            output/${{ needs.build-boot.outputs.output_date }}/kernel/config-*
+            output/${{ needs.build-boot.outputs.output_date }}/kernel/linux-headers-*.tar.zst
+            output/${{ needs.build-boot.outputs.output_date }}/kernel/SHA256SUMS
+            output/${{ needs.build-boot.outputs.output_date }}/MANIFEST
+            output/${{ needs.build-boot.outputs.output_date }}/MANIFEST.kernel
+            output/${{ needs.build-boot.outputs.output_date }}/MANIFEST.rootfs
+            output/${{ needs.build-boot.outputs.output_date }}/SHA256SUMS
+            output/${{ needs.build-boot.outputs.output_date }}/SHA256SUMS.release
+            output/${{ needs.build-boot.outputs.output_date }}/INSTALL.md
+
+      - name: Upload rootfs deliverables
+        uses: actions/upload-artifact@v7
+        with:
+          name: elish-flashable-rootfs-${{ needs.build-boot.outputs.output_date }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            output/${{ needs.build-boot.outputs.output_date }}/gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst
+            output/${{ needs.build-boot.outputs.output_date }}/gnome-rootfs/linux-rootfs-f2fs.img.zst
+            output/${{ needs.build-boot.outputs.output_date }}/MANIFEST
+            output/${{ needs.build-boot.outputs.output_date }}/MANIFEST.rootfs
+            output/${{ needs.build-boot.outputs.output_date }}/SHA256SUMS
+            output/${{ needs.build-boot.outputs.output_date }}/SHA256SUMS.release
+            output/${{ needs.build-boot.outputs.output_date }}/INSTALL.md
+            output/${{ needs.build-boot.outputs.output_date }}/RELEASE-NOTES.md
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: elish-full-image-logs-${{ needs.build-boot.outputs.output_date }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            .build/rootfs/.state/*.out
+            .build/rootfs/.state/build.log
+            .build/logs/*.log
+

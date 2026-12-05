@@ -35,6 +35,12 @@
 #                    9/512 if a mount reports a sector size mismatch)
 #   --jobs N         parallel package downloads (default 8)
 #   --resolve-only   verify the bootstrap and resolve packages without building an image
+#   --tar-only       only produce ArchLinux-aarch64-elish-gnome-rootfs.tar.zst plus
+#                    MANIFEST.rootfs / SHA256SUMS; skip fetch_f2fs_tools and the
+#                    sload.f2fs image stage (build the image with
+#                    scripts/make-f2fs-image-root.sh on a root+loop capable host)
+#   --skip-local-pkgs  keep the drzee repo versions of packages/local entries: skip the
+#                    .build/aarch64-chroot makepkg build (scripts/build-local-pkgs.sh)
 #   --clean          remove the assembler work tree and rebuild from scratch
 #   -h, --help       show this help
 #
@@ -110,6 +116,8 @@ JOBS=""
 [ -n "$JOBS" ] || JOBS=8
 DO_CLEAN=0
 RESOLVE_ONLY=0
+TAR_ONLY=0
+SKIP_LOCAL_PKGS=0
 
 # ---------------------------------------------------------------- arg parsing
 ORIG_ARGS=("$@")
@@ -124,6 +132,8 @@ while [ $# -gt 0 ]; do
     --also-ext4)      ALSO_EXT4=1; shift ;;
     --f2fs-sector-size) F2FS_SECTOR_SIZE=$2; shift 2 ;;
     --resolve-only)   RESOLVE_ONLY=1; shift ;;
+    --tar-only)       TAR_ONLY=1; shift ;;
+    --skip-local-pkgs) SKIP_LOCAL_PKGS=1; shift ;;
     --clean)          DO_CLEAN=1; shift ;;
     -h|--help)        sed -n '2,/^# Exit status/p' "$SCRIPT_PATH"; exit 0 ;;
     *)                echo "unknown argument: $1" >&2; exit 2 ;;
@@ -1219,6 +1229,12 @@ install_local_packages() {
   local dir=$REPO_ROOT/packages/local out=$BUILD_ROOT/local-pkgs pkg name old
   [ -d "$dir" ] || return 0
   banner "stage: install locally patched packages"
+  if [ "$SKIP_LOCAL_PKGS" -eq 1 ]; then
+    # 干净的 CI runner 没有 .build/aarch64-chroot，makepkg 无法运行
+    # （scripts/build-local-pkgs.sh:15 会直接退出），因此保留 drzee 源里的上游包。
+    log "--skip-local-pkgs: keeping the drzee repo versions of packages/local ($(cd "$dir" && ls -d */ 2>/dev/null | tr -d / | tr '\n' ' '))"
+    return 0
+  fi
   if ! compgen -G "$out/*.pkg.tar.*" >/dev/null; then
     mkdir -p "$out"
     OUT="$out" bash "$SCRIPT_DIR/build-local-pkgs.sh" || die "could not build the local packages"
@@ -1665,7 +1681,12 @@ main() {
   log "target image size: $IMG_SIZE ; f2fs sector size: $F2FS_SECTOR_SIZE ; also-ext4: $ALSO_EXT4"
 
   fetch_qemu
-  fetch_f2fs_tools
+  if [ "$TAR_ONLY" -eq 1 ]; then
+    log "--tar-only: skipping f2fs-tools fetch and the sload.f2fs image stage"
+    if [ "$ALSO_EXT4" -eq 1 ]; then warn "--tar-only: --also-ext4 is ignored (no raw image is produced)"; fi
+  else
+    fetch_f2fs_tools
+  fi
 
   download_packages
   extract_base
@@ -1674,6 +1695,14 @@ main() {
   customise
   make_tarball
   write_manifest "$TARBALL"
+  if [ "$TAR_ONLY" -eq 1 ]; then
+    banner "build-rootfs.sh finished (--tar-only: no f2fs image)"
+    log "archive:    $TARBALL"
+    log "manifest:   $MANIFEST"
+    log "checksums:  $OUT_ROOT/SHA256SUMS"
+    log "f2fs image: not built; run scripts/make-f2fs-image-root.sh on a root+loop host with OUT_DIR=$OUT_DIR"
+    return
+  fi
   make_image_f2fs
   verify_f2fs
   mv -- "$F2FS_IMG" "${F2FS_IMG%.part}"
