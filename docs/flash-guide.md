@@ -94,14 +94,25 @@ Treat it as harmless only if every chunk is sent and written with `OKAY` and the
 command exits successfully. A missing chunk, `FAILED` or nonzero status is not success.
 Do not repeat the erase or flash to diagnose a slot, reboot or filesystem error.
 
+Use a known-good USB data cable and port before flashing. If a partition write succeeds
+and the next command errors or behaves oddly, suspect the cable/link first and keep the
+output; do not read it as a slot or device limitation, and do not repeat the writes to
+diagnose it.
+
 **Select the boot slot separately.** The target for Linux is `b`; the write to `boot_b`
-does not make it active. Check `fastboot getvar current-slot` if supported. If a change
-is needed, use only the device’s supported slot selector with separate authorization;
-verify `b` before authorizing a reboot. If the slot is unknown or selection fails,
-stop without rebooting. In the [Dec 12 CSOT run](device-verification.md#boot-chain-acceptance-csot-unit-2026-12-12),
-`fastboot set_active b` was unsupported *after* three successful writes, so `&& fastboot
-reboot` did not run. A physical restart reached Linux on that tablet only; this is not
-a workaround for another tablet or evidence for BOE.
+does not make it active. Check `fastboot getvar current-slot`. If a change is needed,
+select the slot with separate authorization: `fastboot set_active <slot>` (or
+`fastboot --set-active=<slot>`) from the bootloader, or `/usr/local/bin/qbootctl -s 0|1`
+from Linux (see [Back to Android](#back-to-android)). Verify `b` before authorizing a
+reboot. If the slot is unknown or selection fails, stop without rebooting and keep the
+output. In the [Dec 12 CSOT run](device-verification.md#boot-chain-acceptance-csot-unit-2026-12-12),
+the `dtbo_b` erase and all three flashes succeeded. The next command in the chain,
+`fastboot set_active b`, failed at the host, so `fastboot reboot` never ran; the
+maintainer restarted the unit by hand and it booted Linux from slot `b`. The failure
+was a host-side USB cable/link fault, not a device limitation: slot `a`/`b` selection
+and reboots work normally on this tablet. The physical restart is what was done at that
+moment, not a recovery procedure; the run covers that unit and image only and is no
+evidence for BOE or another tablet.
 
 ## ESP images
 
@@ -142,6 +153,6 @@ transcript first, and use the established recovery path rather than guessing a s
 Confirm Android is intact on slot `a`. On this layout `a` uses its own `dtbo_a`; do not
 restore `dtbo_b` or rewrite Android. From Linux the installed aarch64 slot selector is
 `/usr/local/bin/qbootctl` (`sudo /usr/local/bin/qbootctl -s 0` selects Android on this
-layout). From the bootloader use only a selector supported by that unit. Check the
-result and verify the selected slot before a separately authorized reboot. If you cannot
-establish the slot, stop.
+layout). From the bootloader use `fastboot set_active a` (or `fastboot --set-active=a`).
+Check the result and verify the selected slot before a separately authorized reboot. If
+you cannot establish the slot, stop.

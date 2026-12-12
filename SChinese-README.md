@@ -43,10 +43,14 @@ Android 的 `userdata`；写入 `linux` 会覆盖其整个文件系统。
 3. 在主机仓库根目录按[首次安装步骤](docs/flash-guide.md#first-installation)操作：
    核验所选构建（CI 产物必须来自同一次完整镜像构建），解压并校验原始镜像，再核对预演。
    只允许擦除 `dtbo_b`，只写入 `boot_b`、`esp` 和 `linux`。
-4. 切槽与重启要分开确认。12 月 12 日这台 CSOT 三个分区均写入成功（`linux` 分八块），
-   但不支持 `fastboot set_active b`，所以 `&&` 后的重启没有执行。手动物理重启后进入 Linux
-   **仅是这台设备的结果**。不要推断其他设备的槽位，不要重复刷写。任何一步报错都应停止，
-   保存输出并用设备支持的方式核对槽位。
+4. 切槽与重启要分开确认。12 月 12 日这台 CSOT 的 `dtbo_b` 擦除和三个分区写入均成功
+   （`linux` 分八块）。链式命令中的下一条 `fastboot set_active b` 在主机侧失败，所以
+   `fastboot reboot` 没有执行；维护者手动物理重启后，设备从槽位 `b` 启动 Linux。
+   这次失败是主机侧 USB 线材/连接故障，不是设备限制：这台平板的 `a`/`b` 槽位切换与
+   重启都正常。该次运行**仅适用于这台设备和这个镜像**；不要据此推断其他平板的槽位或
+   BOE 面板，也不要重复刷写。使用确认良好的数据线和端口；任何一步报错都应停止并保存
+   输出。用 `fastboot getvar current-slot` 核对槽位，用 `fastboot set_active <slot>`
+   切槽（在 Linux 中：`/usr/local/bin/qbootctl -s 0|1`）。
 
 返回 Android 前先确认槽 `a` 上的 Android 完好，再参见[返回 Android](docs/flash-guide.md#back-to-android)。不需要刷写镜像。
 

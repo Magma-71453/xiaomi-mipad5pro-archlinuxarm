@@ -48,10 +48,16 @@ writing `linux` replaces its entire filesystem.
    run if downloaded), decompress and check the raw image, and inspect the dry-run.
    Only `dtbo_b` is erased; only `boot_b`, `esp` and `linux` are flashed.
 4. Treat slot selection and reboot as separate decisions. On the Dec 12 CSOT unit,
-   all three flashes succeeded (eight `linux` chunks), but `fastboot set_active b`
-   was unsupported, so the chained reboot did not run. A physical restart reached
-   Linux **on that unit only**. Do not infer another tablet’s slot or repeat a flash.
-   Stop on any error; keep the output and check the slot using a supported method.
+   the `dtbo_b` erase and all three flashes succeeded (eight `linux` chunks). The next
+   command in the chain, `fastboot set_active b`, failed at the host, so
+   `fastboot reboot` never ran; the maintainer restarted the unit by hand and it booted
+   Linux from slot `b`. The failure was a host-side USB cable/link fault, not a device
+   limitation: slot `a`/`b` selection and reboots work normally on this tablet. That
+   run covers **that unit and image only**; do not infer another tablet’s slot or the
+   BOE panel from it, and do not repeat a flash. Use a known-good cable and port; stop
+   on any error and keep the output. Check the slot with `fastboot getvar current-slot`
+   and select it with `fastboot set_active <slot>` (from Linux:
+   `/usr/local/bin/qbootctl -s 0|1`).
 
 To return to Android, confirm slot `a` contains the intact Android installation and
 follow [Back to Android](docs/flash-guide.md#back-to-android). No image write is needed.

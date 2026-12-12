@@ -82,11 +82,14 @@ written successfully. `Invalid sparse file format at header magic` was not fatal
 this run; do not disregard it without a verified raw image, every chunk `OKAY` and
 a successful flash exit status.
 
-Only **after** those writes, `fastboot set_active b` reported unsupported. Because the
-commands were joined by `&&`, `fastboot reboot` was never executed. The maintainer
-physically restarted this tablet and it booted Linux. This does not show that the
-command switched slots, that another unit is already on `b`, or that a physical
-restart is a general recovery procedure. Do not repeat the writes.
+Only **after** those writes, the next command in the chain, `fastboot set_active b`,
+failed at the host. Because the commands were joined by `&&`, `fastboot reboot` was
+never executed. The maintainer physically restarted this tablet and it booted Linux
+from slot `b`. The failure was a host-side USB cable/link fault, not a device
+limitation: slot `a`/`b` selection and reboots work normally on this tablet. That
+statement rests on the maintainer's current confirmation, not on this run. This run
+does not show that the command switched slots or that another unit is already on `b`,
+and the physical restart is not a recovery procedure. Do not repeat the writes.
 
 Evidence limits of this acceptance:
 
