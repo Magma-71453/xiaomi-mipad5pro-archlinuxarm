@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# mkinitcpio install hook: firmware the display path needs before the real root
+# is mounted.
+#
+# The kernel probes msm and the ADSP/GPU zap shader long before /usr exists, so
+# these files have to be inside the initramfs. The previous hand-built busybox
+# initramfs copied the complete fetched firmware tree for exactly this reason
+# (scripts/build-initramfs.sh); the list below is the set that tree actually
+# contained plus everything under qcom/sm8250/xiaomi/elish/. A missing file is
+# reported instead of silently producing a black panel with nothing on the
+# console.
+
+build() {
+    local fw dir
+
+    for fw in \
+        /usr/lib/firmware/qcom/a650_gmu.bin \
+        /usr/lib/firmware/qcom/a650_sqe.fw; do
+        if [[ -f $fw ]]; then
+            add_file "$fw"
+        else
+            warning "elish firmware file is missing: %s" "$fw"
+        fi
+    done
+
+    dir=/usr/lib/firmware/qcom/sm8250/xiaomi/elish
+    if [[ -d $dir ]]; then
+        for fw in "$dir"/*; do
+            [[ -f $fw ]] && add_file "$fw"
+        done
+    else
+        # build-rootfs.sh already refuses to build a rootfs without
+        # a650_zap.mbn here; warn so a hand-built tree fails visibly.
+        warning "elish firmware directory is missing: %s" "$dir"
+    fi
+}
+
+help() {
+    cat <<HELPEOF
+This hook adds the Qualcomm display/GPU firmware (qcom/a650_gmu.bin,
+qcom/a650_sqe.fw and qcom/sm8250/xiaomi/elish/*) to the initramfs. The elish
+panel and the ADSP zap shader are brought up before the root filesystem is
+mounted, so these files must not live on the root filesystem only.
+HELPEOF
+}
+
+# vim: set ft=sh ts=4 sw=4 et:

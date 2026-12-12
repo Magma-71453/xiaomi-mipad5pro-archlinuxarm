@@ -1,0 +1,32 @@
+--- a/lib/rsa/rsa-sign.c
++++ b/lib/rsa/rsa-sign.c
+@@ -21,6 +21,29 @@
+ #include <openssl/evp.h>
+ #include <openssl/engine.h>
+ 
++#include <openssl/opensslv.h>
++
++#if OPENSSL_VERSION_MAJOR >= 4
++/*
++ * OpenSSL 4 removed the ENGINE API.  mkimage only needs it for PKCS#11
++ * signing (-K engine:...), which this build never does, but rsa-sign.c calls
++ * it unconditionally, so the host tools fail to link against a current
++ * libcrypto.  Map the calls to stubs: everything compiles, and asking for an
++ * engine fails in rsa_engine_init() with "Engine ... isn't available" instead
++ * of at link time.
++ */
++#define ENGINE_load_builtin_engines()			do { } while (0)
++#define ENGINE_by_id(id)				NULL
++#define ENGINE_init(e)					0
++#define ENGINE_set_default_RSA(e)			0
++#define ENGINE_ctrl_cmd_string(e, cmd, arg, opt)	0
++#define ENGINE_finish(e)				do { } while (0)
++#define ENGINE_free(e)					do { } while (0)
++#define ENGINE_get_id(e)				NULL
++#define ENGINE_load_public_key(e, key, ui, cb)		0
++#define ENGINE_load_private_key(e, key, ui, cb)		0
++#endif
++
+ static int rsa_err(const char *msg)
+ {
+ 	unsigned long sslErr = ERR_get_error();

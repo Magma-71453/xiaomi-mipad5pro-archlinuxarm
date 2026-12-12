@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# mkinitcpio install hook: first-boot f2fs grow (B-173, fail-closed).
+#
+# The runtime script (hooks/elish-f2fs-resize) needs the f2fs tools before the
+# root filesystem is mounted: resize.f2fs can only grow an offline filesystem,
+# which is exactly the moment this hook runs.
+
+build() {
+    local applet
+
+    add_binary fsck.f2fs
+    add_binary resize.f2fs
+
+    # awk, od and sync are busybox applets that the base hook installs. Only add
+    # a real binary when the applet is missing, otherwise add_binary would
+    # replace the busybox symlink with gawk/coreutils and pull in their libs for
+    # no reason.
+    for applet in awk od sync; do
+        if ! /usr/lib/initcpio/busybox --list | grep -qx "$applet"; then
+            add_binary "$applet"
+        fi
+    done
+
+    add_runscript
+}
+
+help() {
+    cat <<HELPEOF
+This hook grows the f2fs root filesystem to the size of PARTLABEL=linux on the
+first boot. It runs before anything mounts the root filesystem and is
+fail-closed: fsck.f2fs --dry-run has to pass an explicit output gate, and any
+doubt stops the boot without mounting the partition (B-173).
+HELPEOF
+}
+
+# vim: set ft=sh ts=4 sw=4 et:
