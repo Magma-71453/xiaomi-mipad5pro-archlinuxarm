@@ -21,6 +21,9 @@
 #     behind) is rejected with a [FSCK] [Fail] report, i.e. the reproduce-not-
 #     guess version of the field report;
 #   * the sector-size contract (log 12/0 for 4096-byte sectors) is enforced;
+#   * the release gate (build-release.sh --gate-image) accepts the raw image,
+#     rejects 512-byte sectors, decompresses a .zst before judging it and refuses
+#     a sidecar that does not describe those unpacked bytes;
 #   * flash-elish.sh refuses such an image during preflight.
 #
 # It needs f2fs-tools (mkfs.f2fs, fsck.f2fs, sload.f2fs). When they are absent
@@ -280,6 +283,70 @@ else
             t_ok "host resize sequence (fsck -fp -> resize -F -> fsck -fp -> 12/0 -> gate) ends in a gated image"
         fi
     fi
+fi
+
+# 7. The release gate: build-release.sh --gate-image is what stands between a
+#    built image and a published asset. It must accept the raw image, enforce the
+#    4096-byte sector contract, decompress a .zst before judging it (the .zst
+#    digest proves nothing about the unpacked bytes, B-173) and refuse a sidecar
+#    that does not describe those bytes.
+REL=$WORK/release
+RELIMG=$REL/linux-rootfs-f2fs.img
+mkdir -p "$REL" "$WORK/release-build"
+cp --sparse=always "$IMG" "$RELIMG"
+release_gate() {
+    bash "$REPO/scripts/build-release.sh" --gate-image "$1" \
+        --probe-dir "$WORK" --build-dir "$WORK/release-build" 2>&1
+}
+want_sha=$(sha256sum "$RELIMG" | cut -d' ' -f1)
+if out=$(release_gate "$RELIMG") && [ "$(printf '%s\n' "$out" | tail -1)" = "$want_sha" ]; then
+    t_ok "release gate accepts the raw image and prints the unpacked digest"
+else
+    t_bad "release gate rejected a clean raw image or printed the wrong digest"
+    printf '%s\n' "$out" | tail -8 | sed 's/^/    /'
+fi
+
+printf '\x09\x00\x00\x00\x03\x00\x00\x00' | dd of="$RELIMG" bs=1 seek=1032 conv=notrunc status=none
+if out=$(release_gate "$RELIMG"); then
+    t_bad "release gate accepted an image whose superblock says 512-byte sectors"
+else
+    if printf '%s\n' "$out" | grep -q 'log_sectorsize'; then
+        t_ok "release gate enforces the 4096-byte sector contract"
+    else
+        t_bad "release gate rejected the 512-sector image without a log_sectorsize message"
+        printf '%s\n' "$out" | tail -8 | sed 's/^/    /'
+    fi
+fi
+
+# Restore the 12/0 superblock words, then publish it the way CI does: only the
+# .zst plus a sidecar that names the unpacked image.
+cp --sparse=always "$IMG" "$RELIMG"
+zstd -q -3 -f -o "$RELIMG.zst" "$RELIMG"
+printf '%s  linux-rootfs-f2fs.img\n' "$want_sha" > "$RELIMG.sha256"
+rm -f -- "$RELIMG"
+if out=$(release_gate "$RELIMG.zst") && printf '%s\n' "$out" | grep -q 'decompressing'; then
+    t_ok "release gate decompresses the .zst and accepts the unpacked bytes"
+else
+    t_bad "release gate rejected the clean .img.zst"
+    printf '%s\n' "$out" | tail -8 | sed 's/^/    /'
+fi
+printf 'deadbeef  linux-rootfs-f2fs.img\n' > "$RELIMG.sha256"
+if out=$(release_gate "$RELIMG.zst"); then
+    t_bad "release gate accepted a sidecar that does not describe the unpacked image"
+else
+    if printf '%s\n' "$out" | grep -q 'does not match the bytes'; then
+        t_ok "release gate rejects a stale/foreign .sha256 sidecar"
+    else
+        t_bad "release gate rejected the bad sidecar for the wrong reason"
+        printf '%s\n' "$out" | tail -8 | sed 's/^/    /'
+    fi
+fi
+printf '%s  linux-rootfs-f2fs.img\n' "$want_sha" > "$RELIMG.sha256"
+truncate -s $(( $(stat -c %s "$RELIMG.zst") / 2 )) "$RELIMG.zst"
+if out=$(release_gate "$RELIMG.zst"); then
+    t_bad "release gate accepted a truncated .zst"
+else
+    t_ok "release gate rejects a truncated .zst instead of publishing it"
 fi
 
 if [ "$FAILED" -ne 0 ]; then

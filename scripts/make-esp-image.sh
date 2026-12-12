@@ -17,7 +17,10 @@
 #                     [--cmdline <string>] [--help]
 #
 # --boot-dir  directory holding vmlinuz-linux-elish (or Image),
-#             initramfs-linux-elish[-fallback].img and dtbs/qcom/*.dtb
+#             BOTH initramfs-linux-elish.img and initramfs-linux-elish-fallback.img,
+#             and dtbs/qcom/*.dtb. A missing or empty initramfs is a hard error:
+#             the loader entries point at those files, so an ESP built without
+#             them cannot boot.
 # --efi       systemd-boot aarch64 binary (BOOTAA64.EFI)
 # =============================================================================
 set -euo pipefail
@@ -26,6 +29,7 @@ STAGE="init"
 trap 'rc=$?; echo "[make-esp-image] FAILED stage=${STAGE} rc=${rc}" >&2' ERR
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="${ROOT_DIR:-$REPO_DIR}"
 MIRROR="${MIRROR:-https://geo.mirror.pkgbuild.com}"
 TOOLS_DIR="${TOOLS_DIR:-$ROOT_DIR/.build/tools}"
@@ -44,7 +48,8 @@ usage: make-esp-image.sh --boot-dir <dir> --efi <file> --out-dir <dir>
                          [--size-mib 384] [--panel both|csot|boe]
                          [--cmdline <string>] [--help]
 
-  --boot-dir   vmlinuz-linux-elish (or Image), initramfs-*.img, dtbs/qcom/*.dtb
+  --boot-dir   vmlinuz-linux-elish (or Image), initramfs-linux-elish{,-fallback}.img,
+               dtbs/qcom/*.dtb; both initramfs files are required
   --efi        systemd-boot aarch64 EFI binary (BOOTAA64.EFI)
   --out-dir    where esp-csot.img / esp-boe.img are written
   --size-mib   image size in MiB (default 384; FAT32 with 4096-byte sectors
@@ -55,7 +60,9 @@ usage: make-esp-image.sh --boot-dir <dir> --efi <file> --out-dir <dir>
   --help       this text
 
 Products: esp-<panel>.img, esp-<panel>.img.sha256 (4096-byte-sector FAT32,
-label ELISH_ESP, verified with fsck.fat -n, a BPB check and mdir).
+label ELISH_ESP, verified with fsck.fat -n, a BPB check and mdir, then
+scripts/verify-boot-payload.sh --image: EFI, default/fallback entries, both
+initramfs and the root=PARTLABEL=linux contract).
 env: ROOT_DIR MIRROR TOOLS_DIR PKG_DL_DIR
 EOF
 }
@@ -105,16 +112,17 @@ for p in csot boe; do
   DTBS+=("$d")
 done
 
-INITRD=""
-INITRD_FB=""
-for candidate in "$BOOT_DIR/initramfs-linux-elish.img" "$BOOT_DIR/initramfs-linux-elish-fallback.img"; do
-  [ -f "$candidate" ] && log "initramfs: $candidate"
+INITRD="$BOOT_DIR/initramfs-linux-elish.img"
+INITRD_FB="$BOOT_DIR/initramfs-linux-elish-fallback.img"
+missing_initrds=()
+for candidate in "$INITRD" "$INITRD_FB"; do
+  [ -s "$candidate" ] || missing_initrds+=("$candidate")
 done
-[ -f "$BOOT_DIR/initramfs-linux-elish.img" ] && INITRD="$BOOT_DIR/initramfs-linux-elish.img"
-[ -f "$BOOT_DIR/initramfs-linux-elish-fallback.img" ] && INITRD_FB="$BOOT_DIR/initramfs-linux-elish-fallback.img"
-if [ -z "$INITRD" ] || [ -z "$INITRD_FB" ]; then
-  log "WARNING: initramfs missing in $BOOT_DIR; the ESP will not boot until mkinitcpio runs"
+if [ "${#missing_initrds[@]}" -gt 0 ]; then
+  die "missing or empty initramfs: ${missing_initrds[*]} — both /boot/initramfs-linux-elish.img and /boot/initramfs-linux-elish-fallback.img are required; the loader entries point at them and an ESP without them cannot boot"
 fi
+log "initramfs: $INITRD"
+log "initramfs (fallback): $INITRD_FB"
 
 # ------------------------------------------------------------ host tools -----
 extract_pkg() { # $1=pkg file
@@ -274,7 +282,6 @@ PY
       die "$img: ${f} is missing or unreadable by mtools"
   done
   for f in /initramfs-linux-elish.img /initramfs-linux-elish-fallback.img; do
-    [ -n "${INITRD:-}" ] || continue
     mdir -i "$img" </dev/null "::${f}" >/dev/null 2>&1 ||
       die "$img: ${f} is missing or unreadable by mtools"
   done
@@ -322,6 +329,12 @@ build_one() { # $1=panel
   mcopy -o -i "$img" "$work"/loader/entries/*.conf ::/loader/entries/ || die "mcopy entries failed"
 
   verify_image "$img"
+  # One shared verifier for the packaging step and every release entry point:
+  # the entries, the AArch64 systemd-boot PE, the default entry and both
+  # initramfs files are checked from the bytes inside the image, not from the
+  # copy that was just written into $work.
+  bash "$SCRIPT_DIR/verify-boot-payload.sh" --image "$img" --size-mib "$SIZE_MIB" ||
+    die "verify-boot-payload.sh rejected $img"
   ( cd "$OUT_DIR" && sha256sum "esp-$panel.img" >"esp-$panel.img.sha256" )
   log "esp-$panel.img $(stat -c%s "$img") bytes  $(cut -d' ' -f1 "$OUT_DIR/esp-$panel.img.sha256")"
   rm -rf -- "$work"

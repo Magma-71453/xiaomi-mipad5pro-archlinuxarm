@@ -3,7 +3,10 @@
 # build-rootfs.sh — assemble a GNOME root filesystem from the drzee aarch64 port for the
 # Xiaomi Mi Pad 5 Pro (xiaomi-elish, SM8250) and pack it into
 #   (a) an archive: ArchLinux-aarch64-elish-gnome-rootfs.tar.zst
-#   (b) a raw f2fs image (4096-byte blocks) for "fastboot flash linux"
+#   (b) a raw f2fs image (4096-byte blocks) for "fastboot flash linux"; only with
+#       --with-sload. The default build leaves the image to
+#       scripts/make-f2fs-image-root.sh, because sload.f2fs corrupted large files
+#       (bug.md B-145 / docs/decisions.md D-010)
 #   (c) the boot assets in <OUT_ROOT>/boot: vmlinuz-linux-elish,
 #       initramfs-linux-elish{,-fallback}.img, dtbs/qcom/*.dtb and, when
 #       scripts/make-esp-image.sh is available, the FAT32 ESP images
@@ -12,7 +15,8 @@
 # Recommended: sudo env FAKEROOTKEY=1 bash scripts/build-rootfs.sh [options]
 # Long fakeroot sessions can return stale file metadata and truncate a tar stream.
 # Unprivileged builds still use fakeroot to preserve package ownership and modes.
-# The F2FS image may require the root fallback scripts/make-f2fs-image-root.sh.
+# The flashable f2fs image is built by scripts/make-f2fs-image-root.sh
+# (root + loop; the default build never runs sload, which corrupted large files).
 # Guest utilities run through qemu-aarch64-static on x86_64.
 #
 # Nothing is written into the git repository except the artifacts:
@@ -44,19 +48,24 @@
 #                    relative to the rootfs root
 #   --overlay DIR    copy an extra tree DIR/ into the rootfs root (device-only
 #                    runtime in addition to configs/rootfs, such as qbootctl)
-#   --size SIZE      image size, default 16G (auto-grown when the tree needs more;
-#                    the partition is ~195 GiB, grow it later with resize.f2fs)
-#   --also-ext4      additionally build an ext4 image (secondary, not default)
+#   --size SIZE      legacy sload image size, default 8G (auto-grown when the tree
+#                    needs more; the partition is ~195 GiB, grow it later with
+#                    resize.f2fs). Ignored unless --with-sload is given
+#   --also-ext4      additionally build an ext4 image (secondary; needs --with-sload)
+#   --with-sload     opt in to the legacy sload.f2fs image stage. Never use it for
+#                    delivery: sload.f2fs writes corrupted data into large files
+#                    (B-145). Build the image with scripts/make-f2fs-image-root.sh,
+#                    which uses mkfs + loop mount + tar and gates the result
 #   --f2fs-sector-size N  f2fs superblock sector size, default 4096 (use 512 or
 #                    9/512 if a mount reports a sector size mismatch)
 #   --jobs N         parallel package downloads (default 8)
 #   --resolve-only   verify the bootstrap and resolve packages without building an image
-#   --tar-only       produce ArchLinux-aarch64-elish-gnome-rootfs.tar.zst plus
-#                    MANIFEST.rootfs / SHA256SUMS and skip fetch_f2fs_tools and the
-#                    sload.f2fs image stage (build the image with
-#                    scripts/make-f2fs-image-root.sh on a root+loop capable host).
-#                    The boot assets, the initramfs and the ESP images are still
-#                    built; use --skip-esp to leave the ESP images out.
+#   --tar-only       accepted for compatibility only: the archive-only behaviour
+#                    (no sload.f2fs, no raw image) is the default. The boot assets,
+#                    the initramfs and the ESP images are still built; use
+#                    --skip-esp to leave the ESP images out, and run
+#                    scripts/make-f2fs-image-root.sh on a root+loop host for the
+#                    flashable image.
 #   --skip-local-pkgs  keep the drzee repo versions of packages/local entries: skip the
 #                    .build/aarch64-chroot makepkg build (scripts/build-local-pkgs.sh)
 #   --clean          remove the assembler work tree and rebuild from scratch
@@ -114,7 +123,7 @@ ELISH_USER=${ELISH_USER:-elish}
 ELISH_DEFAULT_PASSWORD=${ELISH_DEFAULT_PASSWORD:-elish}
 ROOT_PASSWORD=${ROOT_PASSWORD:-1234}
 IMG_SIZE=""
-[ -n "$IMG_SIZE" ] || IMG_SIZE=16G
+[ -n "$IMG_SIZE" ] || IMG_SIZE=8G
 ALSO_EXT4=0
 F2FS_SECTOR_SIZE=""
 [ -n "$F2FS_SECTOR_SIZE" ] || F2FS_SECTOR_SIZE=4096
@@ -144,7 +153,7 @@ JOBS=""
 [ -n "$JOBS" ] || JOBS=8
 DO_CLEAN=0
 RESOLVE_ONLY=0
-TAR_ONLY=0
+SLOAD_IMAGE=0
 SKIP_LOCAL_PKGS=0
 
 # ---------------------------------------------------------------- arg parsing
@@ -163,7 +172,8 @@ while [ $# -gt 0 ]; do
     --also-ext4)      ALSO_EXT4=1; shift ;;
     --f2fs-sector-size) F2FS_SECTOR_SIZE=$2; shift 2 ;;
     --resolve-only)   RESOLVE_ONLY=1; shift ;;
-    --tar-only)       TAR_ONLY=1; shift ;;
+    --tar-only)       SLOAD_IMAGE=0; shift ;;
+    --with-sload)     SLOAD_IMAGE=1; shift ;;
     --skip-local-pkgs) SKIP_LOCAL_PKGS=1; shift ;;
     --clean)          DO_CLEAN=1; shift ;;
     -h|--help)        sed -n '2,/^# Exit status/p' "$SCRIPT_PATH"; exit 0 ;;
@@ -564,15 +574,6 @@ extract_packages() {
   rm -f "$TREE/.PKGINFO" "$TREE/.BUILDINFO" "$TREE/.MTREE" "$TREE/.INSTALL"
   t1=$(date +%s)
   log "unpacked $n packages in $((t1 - t0))s"
-  {
-    echo "# Packages added on top of the drzee bootstrap by build-rootfs.sh."
-    echo "# They were unpacked with bsdtar and registered in /var/lib/pacman/local"
-    echo "# by mkdbentry.py, so 'pacman -Q' lists them and later installs do not"
-    echo "# trip over 'file exists in filesystem'."
-    echo "# name version repo"
-    awk -F'\t' '{printf "%s %s %s\n", $3, $4, $1}' "$STATE/pkgs.tsv"
-  } > "$TREE/etc/elish-packages.txt"
-  chmod 644 "$TREE/etc/elish-packages.txt"
   if [ -s "$STATE/install-scripts.txt" ]; then
     warn "$(wc -l < "$STATE/install-scripts.txt") added packages ship a .INSTALL script which is NOT executed"
   fi
@@ -762,7 +763,7 @@ apply_users() {
   root_hash=$(openssl passwd -6 -salt "$(head -c 12 /dev/urandom | base64 | tr -d '/+=' | head -c 16)" "${ROOT_PASSWORD:-1234}")
   hash=$(openssl passwd -6 -salt "$(head -c 12 /dev/urandom | base64 | tr -d '/+=' | head -c 16)" "$pass")
   log "user: $ELISH_USER (uid 1000)"
-  log "password: ${ELISH_DEFAULT_PASSWORD:+from ELISH_DEFAULT_PASSWORD}${ELISH_DEFAULT_PASSWORD:-built-in default} (not printed)"
+  log "user password configured (not printed)"
   if [ "${ROOT_PASSWORD:-1234}" = "1234" ]; then
     warn "root password is the default 1234 -- change it on the device if this image is public"
   fi
@@ -1205,6 +1206,8 @@ install_headers() (
   ln -sfnT "../../../src/$name" "$moddir/build"
   ln -sfnT "../../../src/$name" "$moddir/source"
   log "installed kernel headers: usr/src/$name"
+  bash "$SCRIPT_DIR/check-kernel-headers.sh" --headers "$TREE/usr/src/$name" --krel "$krel" \
+    || die "the headers tree at $src cannot run on the device (build-host Kbuild helpers or wrong kernelrelease)"
 )
 
 # ===================================================== linux-elish + /boot/ESP
@@ -1268,7 +1271,7 @@ _kernel_pkg_candidates() {
 
 install_kernel_packages() {
   banner "stage: linux-elish kernel package"
-  local -a pkgs=() installed=()
+  local -a pkgs=()
   local pkg name ver krel d dtb
   KERNEL_PKG_INSTALLED=0
   KERNEL_PKG_KREL=""
@@ -1294,18 +1297,11 @@ install_kernel_packages() {
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$SCRIPT_DIR/lib" python3 "$STATE/mkdbentry.py" "$pkg" "$TREE" \
       || die "could not register $name in the pacman db"
     printf '%s %s local\n' "$name" "$ver" >> "$STATE/local-pkgs.txt"
-    installed+=("$name $ver local")
     log "installed kernel package $name $ver"
     if [ "$name" = linux-elish ]; then
       KERNEL_PKG_KREL=$(bsdtar -tf "$pkg" | sed -n 's|^usr/lib/modules/\([^/]*\)/pkgbase$|\1|p' | head -1 || true)
     fi
   done
-  {
-    echo "# linux-elish kernel packages (scripts/build-kernel-pkg.sh)."
-    printf '%s\n' "${installed[@]}"
-  } >> "$TREE/etc/elish-packages.txt"
-  chmod 644 "$TREE/etc/elish-packages.txt"
-
   krel=$KERNEL_PKG_KREL
   if [ -z "$krel" ]; then
     krel=$(ls "$TREE/usr/lib/modules" 2>/dev/null | head -1 || true)
@@ -1331,6 +1327,15 @@ install_kernel_packages() {
       die "linux-elish does not ship /boot/dtbs/qcom/sm8250-xiaomi-elish-$dtb.dtb"
   done
   log "kernel $krel: vmlinuz + both elish dtbs present"
+  # A linux-elish-headers tree with build-host Kbuild helpers installs cleanly and
+  # only fails on the device's first out-of-tree module build (B-183). The package
+  # may come from an older run (build-full-image.yml reuses the boot artifact), so
+  # the tree that actually landed in the image is what gets checked.
+  if [ -e "$TREE/usr/lib/modules/$krel/build" ]; then
+    bash "$SCRIPT_DIR/check-kernel-headers.sh" --headers "$TREE/usr/lib/modules/$krel/build" \
+      --krel "$krel" \
+      || die "the installed linux-elish-headers tree cannot run on the device (build-host Kbuild helpers or wrong kernelrelease)"
+  fi
   KERNEL_PKG_INSTALLED=1
 }
 
@@ -1463,15 +1468,38 @@ install_hexagonrpcd() {
   log "installed hexagonrpcd and its runtime library from $HEXAGONRPCD_DIR"
 }
 
-# The sensor DSP needs socinfo and sensors/config from the hexagonfs; mainline
-# only exposes part of socinfo, so a copy of the firmware tree is mandatory.
+# "Complete" is defined by the runtime consumers, not by a directory existing:
+# elish-qcom-rootfs fails without socinfo/ (SNS_REG_INIT reads hw_platform and
+# the other attributes) and sensors/config, hexagonrpcd -d sdsp serves
+# dsp/sdsp/*, and the ADSP reads acdb/. An empty directory is the failure this
+# catches. Prints one line per missing requirement.
+hexagonfs_missing() { # $1=tree
+  local t=$1
+  [ -s "$t/socinfo/hw_platform" ] || printf 'socinfo/hw_platform\n'
+  compgen -G "$t/sensors/config/*.json" >/dev/null || printf 'sensors/config/*.json\n'
+  compgen -G "$t/dsp/sdsp/*.so" >/dev/null || printf 'dsp/sdsp/*.so\n'
+  [ -s "$t/acdb/adsp_avs_config.acdb" ] || printf 'acdb/adsp_avs_config.acdb\n'
+}
+
+# The sensor DSP needs that complete hexagonfs tree; install it from exactly one
+# source: the --firmware tree when it already carries one, otherwise the pinned
+# fetch-hexagonfs.sh. Never merge the two, and never ship an incomplete tree.
 install_hexagonfs() {
-  local src=$BUILD_ROOT/firmware/hexagonfs target=$TREE/usr/share/qcom/sm8250/Xiaomi/elish
+  local src=$BUILD_ROOT/firmware/hexagonfs target=$TREE/usr/share/qcom/sm8250/Xiaomi/elish missing
   [ -x "$TREE/usr/bin/hexagonrpcd" ] || return 0
-  if [ ! -d "$src" ]; then
-    bash "$REPO_ROOT/scripts/fetch-hexagonfs.sh" "$src" >/dev/null 2>&1 || { warn "hexagonfs unavailable; sensor DSP will not initialise"; return 0; }
+  if [ -z "$(hexagonfs_missing "$target")" ]; then
+    log "hexagonfs complete in the --firmware tree ($(find "$target" -type f | wc -l) files); not fetching it again"
+    return 0
   fi
-  [ -d "$src/socinfo" ] || { warn "hexagonfs lacks socinfo; skipping"; return 0; }
+  if [ -n "$(hexagonfs_missing "$src")" ]; then
+    log "cmd: fetch-hexagonfs.sh $src"
+    bash "$REPO_ROOT/scripts/fetch-hexagonfs.sh" "$src" >/dev/null 2>&1 ||
+      warn "fetch-hexagonfs.sh failed; checking $src for whatever it did write"
+  fi
+  missing=$(hexagonfs_missing "$src" | tr '\n' ' ')
+  [ -z "$missing" ] ||
+    die "hexagonfs is incomplete at $src (missing: ${missing% }); it is required by hexagonrpcd and elish-qcom-rootfs. Run scripts/fetch-hexagonfs.sh, or pass --firmware .build/firmware/elish-rootfs from fetch-gpu-firmware.sh --rootfs-out"
+  rm -rf -- "$target"
   install -d "$target"
   cp -a "$src/." "$target/"
   log "installed hexagonfs from $src ($(find "$target" -type f | wc -l) files)"
@@ -1495,7 +1523,22 @@ install_firmware() {
   cp -a "$FIRMWARE_DIR/." "$dest/"
   local zap=qcom/sm8250/xiaomi/elish/a650_zap.mbn
   [ -s "$TREE/usr/lib/firmware/$zap" ] || die "missing display firmware in /usr/lib/firmware/$zap"
-  log "installed firmware from $FIRMWARE_DIR into $dest"
+  # Fail closed if someone passed the 3-file GPU-only tree (.build/firmware/elish-gpu)
+  # instead of the full device firmware tree (--rootfs-out .build/firmware/elish-rootfs):
+  # missing novatek/cirrus/remoteproc firmware silently breaks touch, audio, Wi-Fi and sensors.
+  local req
+  for req in \
+    qcom/sm8250/xiaomi/elish/adsp.mbn \
+    qcom/sm8250/xiaomi/elish/cdsp.mbn \
+    qcom/sm8250/xiaomi/elish/slpi.mbn; do
+    [ -s "$TREE/usr/lib/firmware/$req" ] ||
+      die "missing device firmware /usr/lib/firmware/$req (pass --firmware .build/firmware/elish-rootfs from fetch-gpu-firmware.sh --rootfs-out, not the GPU-only tree)"
+  done
+  compgen -G "$TREE/usr/lib/firmware/novatek/*" >/dev/null ||
+    die "missing touchscreen firmware under /usr/lib/firmware/novatek/ (pass --firmware .build/firmware/elish-rootfs)"
+  compgen -G "$TREE/usr/lib/firmware/cirrus/*" >/dev/null ||
+    die "missing speaker DSP firmware under /usr/lib/firmware/cirrus/ (pass --firmware .build/firmware/elish-rootfs)"
+  log "installed firmware from $FIRMWARE_DIR into $dest (GPU + ADSP/CDSP/SLPI + Novatek touch + Cirrus audio verified)"
 }
 
 compile_desktop_caches() {
@@ -1578,23 +1621,44 @@ install_local_packages() {
     log "--skip-local-pkgs: keeping the drzee repo versions of packages/local ($(cd "$dir" && ls -d */ 2>/dev/null | tr -d / | tr '\n' ' '))"
     return 0
   fi
-  if ! compgen -G "$out/*.pkg.tar.*" >/dev/null; then
-    mkdir -p "$out"
+  # A cache hit needs more than "some .pkg.tar.* exists": each package must have
+  # been built from the current PKGBUILD and patches. A cache that survives a
+  # patch edit silently ships a rootfs without the fix, so the digest recorded by
+  # build-local-pkgs.sh is compared here and the stale entries are rebuilt.
+  mkdir -p "$out"
+  local stale_list=""
+  stale_list=$(bash "$SCRIPT_DIR/check-local-pkgs-cache.sh" --dir "$dir" --out "$out" \
+                 --print-stale 2>>"$LOG") || {
+    log "local package cache needs a rebuild: $(printf '%s ' $stale_list)"
+    for name in $stale_list; do
+      rm -f "$out/$name"-[0-9]*.pkg.tar.* "$out/.source-$name"
+    done
     OUT="$out" bash "$SCRIPT_DIR/build-local-pkgs.sh" || die "could not build the local packages"
-  fi
-  : > "$STATE/local-pkgs.txt"
+    bash "$SCRIPT_DIR/check-local-pkgs-cache.sh" --dir "$dir" --out "$out" >/dev/null \
+      || die "the local package cache is still incomplete after a rebuild (see the log; a PKGBUILD may ship a patch it never applies)"
+  }
   # One package per name: stale builds stay in the cache dir after a pkgrel bump.
-  local name_list pkg
+  local name_list pkg rec
   name_list=$(cd "$dir" && ls -d */ 2>/dev/null | tr -d /)
   for name in $name_list; do
-    if [ "$name" = linux-elish ]; then
+    if [ "$name" = "linux-elish" ]; then
       # Installed by install_kernel_packages(), after prune_boot(), so that
       # /boot/dtbs survives and the boot assets can be generated from it.
       log "linux-elish is handled by the --kernel-pkg stage"
       continue
     fi
-    pkg=$(_pkg_files "$out" "$name-*.pkg.tar.*" | sort -V | tail -1)
-    [ -n "$pkg" ] && [ -f "$pkg" ] || continue
+    # Install the file the provenance record names — the one
+    # check-local-pkgs-cache.sh verified with the same reader — and never fall
+    # back to a glob: an unrecorded package is not a package this stage checked.
+    . "$SCRIPT_DIR/lib/local-pkg-digest.sh"
+    rec=$(local_pkg_record "$out" "$name") ||
+      die "no usable provenance record for local package $name in $out; the cache must be rebuilt (scripts/check-local-pkgs-cache.sh says why)"
+    read -r _rec_src rec _rec_pkg <<<"$rec"
+    pkg=$out/$rec
+    # Skipping a missing package is how a rootfs ends up with the unpatched repo
+    # version and no error: fail instead.
+    [ -n "$pkg" ] && [ -f "$pkg" ] \
+      || die "no build of local package $name in $out (scripts/build-local-pkgs.sh produced nothing for it)"
     ver=$(bsdtar -xOf "$pkg" .PKGINFO | sed -n 's/^pkgver = //p')
     # The repo build of the same package is already unpacked. Remove the paths it
     # owned that this build no longer ships (3.9-1 installed the daemon under
@@ -1619,19 +1683,55 @@ install_local_packages() {
     printf '%s %s local\n' "$name" "$ver" >> "$STATE/local-pkgs.txt"
     log "installed local $name $ver"
   done
-  if [ -s "$STATE/local-pkgs.txt" ]; then
+}
+
+write_package_inventory() {
+  local inventory=$TREE/etc/elish-packages.txt
+  {
+    echo "# Packages installed on top of the drzee bootstrap."
+    echo "# name version source"
     {
-      echo "# Local builds from packages/local, installed after the repo versions."
+      awk -F'\t' '{print $3, $4, $1}' "$STATE/pkgs.tsv"
       cat "$STATE/local-pkgs.txt"
-    } >> "$TREE/etc/elish-packages.txt"
+    } | awk '{installed[$1] = $0} END {for (name in installed) print installed[name]}' | LC_ALL=C sort
+  } > "$inventory"
+  chmod 644 "$inventory"
+}
+
+# The full image and Actions use the same final-tree checks. Partial builds may
+# omit the kernel, device overlay or local packages explicitly.
+verify_rootfs_payload() {
+  local inventory=$TREE/etc/elish-packages.txt pkg file
+  if [ "$SKIP_LOCAL_PKGS" -eq 0 ]; then
+    for pkg in libssc iio-sensor-proxy libgtop; do
+      grep -Eq "^$pkg [^ ]+ local$" "$inventory" || die "missing local package: $pkg"
+    done
   fi
+  if [ "$KERNEL_PKG_INSTALLED" -eq 1 ]; then
+    grep -Eq '^linux-elish [^ ]+ local$' "$inventory" || die "missing kernel package record"
+    for file in etc/mkinitcpio.conf.d/elish.conf etc/mkinitcpio.d/linux-elish.preset \
+                usr/lib/initcpio/install/elish-firmware usr/lib/initcpio/install/elish-f2fs-resize \
+                usr/lib/initcpio/hooks/elish-f2fs-resize; do
+      [ -s "$TREE/$file" ] || die "missing /$file"
+    done
+  fi
+  if [ -n "$OVERLAY_DIR" ] && [ -n "$FIRMWARE_DIR" ] && [ -n "$KERNEL_PKG" ]; then
+    for file in usr/bin/hexagonrpcd usr/bin/schedplace usr/local/bin/qbootctl; do
+      [ -x "$TREE/$file" ] || die "missing executable /$file"
+    done
+    [ -s "$TREE/usr/lib/systemd/system/schedplace.service" ] || die "missing schedplace.service"
+  fi
+  grep -q '^rtkit ' "$inventory" || die "missing rtkit package"
+  grep -Eq '^IgnorePkg\s*=.*\blinux\b.*\blinux-headers\b' "$TREE/etc/pacman.conf" || die "missing kernel IgnorePkg guard"
+  grep -Eq '^NoExtract\s*=.*usr/share/alsa/ucm2/Xiaomi/elish/\*' "$TREE/etc/pacman.conf" || die "missing UCM2 NoExtract guard"
+  if grep -Eq '^[[:space:]]*DisableSandbox' "$TREE/etc/pacman.conf"; then die "pacman sandbox disabled"; fi
 }
 
 customise() {
   install_overlay
   install_hexagonrpcd
-  install_hexagonfs
   apply_static_configs
+  : > "$STATE/local-pkgs.txt"
   install_local_packages
   apply_locales
   apply_timezone
@@ -1640,11 +1740,13 @@ customise() {
   apply_sudoers
   prune_boot
   install_kernel_packages
+  write_package_inventory
   apply_systemd
   install_home_defaults
   install_modules
   install_headers
   install_firmware
+  install_hexagonfs
   run_ldconfig
   compile_desktop_caches
   run_locale_gen
@@ -1978,8 +2080,8 @@ verify_artifacts() {
     echo "## added packages shipping a .INSTALL script (NOT executed)"
     cat "$STATE/install-scripts.txt"
     echo
-    echo "## packages added on top of the base tarball ($(wc -l < "$STATE/pkgs.tsv"))"
-    awk -F'\t' '{printf "%s %s %s\n", $3, $4, $1}' "$STATE/pkgs.tsv"
+    echo "## packages added on top of the base tarball"
+    cat "$TREE/etc/elish-packages.txt"
   } > "$rep" 2>&1
   log "verification report: $rep"
   { grep -E '## |valid inodes|valid blocks|superblock features|log_sectorsize|total FS sectors|patch changed' "$rep" || true; } | tee -a "$LOG"
@@ -2038,11 +2140,11 @@ main() {
   log "target image size: $IMG_SIZE ; f2fs sector size: $F2FS_SECTOR_SIZE ; also-ext4: $ALSO_EXT4"
 
   fetch_qemu
-  if [ "$TAR_ONLY" -eq 1 ]; then
-    log "--tar-only: skipping f2fs-tools fetch and the sload.f2fs image stage"
-    if [ "$ALSO_EXT4" -eq 1 ]; then warn "--tar-only: --also-ext4 is ignored (no raw image is produced)"; fi
-  else
+  if [ "$SLOAD_IMAGE" -eq 1 ]; then
     fetch_f2fs_tools
+  else
+    log "default: skipping the f2fs-tools fetch and the sload.f2fs image stage (build the image with scripts/make-f2fs-image-root.sh)"
+    if [ "$ALSO_EXT4" -eq 1 ]; then warn "--also-ext4 needs --with-sload (no raw image stage is run by default)"; fi
   fi
 
   download_packages
@@ -2057,11 +2159,12 @@ main() {
   priv_archives
   restore_privileged_modes "$TREE" "${PRIV_ARCHIVE_LIST[@]}"
   verify_privileged_modes "$TREE"
+  verify_rootfs_payload
   build_boot_assets
   make_tarball
   write_manifest "$TARBALL"
-  if [ "$TAR_ONLY" -eq 1 ]; then
-    banner "build-rootfs.sh finished (--tar-only: no f2fs image)"
+  if [ "$SLOAD_IMAGE" -eq 0 ]; then
+    banner "build-rootfs.sh finished (no sload image; archive + boot + ESP only)"
     log "archive:    $TARBALL"
     log "manifest:   $MANIFEST"
     log "checksums:  $OUT_ROOT/SHA256SUMS"

@@ -75,10 +75,13 @@ prepare() {
 	cd "$srcdir/$_srcname"
 	# Patch set and fragments come from the checkout that staged this PKGBUILD;
 	# they are the same files scripts/build-kernel.sh applies on a cross host.
+	bash "$startdir/check-kernel-patches.sh" --patches "$startdir/patches" --quiet || return 1
 	for p in "$startdir"/patches/*.patch; do
 		msg2 "applying $(basename "$p")"
-		patch -p1 --forward --batch -i "$p"
+		patch -p1 --forward --batch --fuzz=0 -i "$p" || return 1
 	done
+
+	bash "$startdir/check-kernel-patches.sh" --patches "$startdir/patches" --tree "$PWD" --quiet || return 1
 
 	msg2 "merging config fragments"
 	KCONFIG_CONFIG="$srcdir/$_srcname/.config" \

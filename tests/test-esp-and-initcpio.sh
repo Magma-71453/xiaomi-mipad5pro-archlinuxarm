@@ -48,7 +48,16 @@ else
         { printf '\xd0\x0d\xfe\xed'; printf '\x00\x00\x00\x40'; head -c 56 /dev/zero; } \
             > "$WORK/boot/dtbs/qcom/sm8250-xiaomi-elish-$panel.dtb"
     done
-    head -c 131072 /dev/urandom > "$WORK/BOOTAA64.EFI"
+    # Minimal AArch64 PE that identifies as systemd-boot: make-esp-image.sh runs
+    # scripts/verify-boot-payload.sh, which checks the PE machine and the id.
+    {
+        printf 'MZ'; head -c 58 /dev/zero
+        printf '\x40\x00\x00\x00'
+        printf 'PE\x00\x00'; printf '\x64\xaa'
+        head -c 128 /dev/urandom
+        printf 'systemd-boot'
+        head -c 131072 /dev/zero
+    } > "$WORK/BOOTAA64.EFI"
 
     if [ "$esp_tools_ok" -eq 0 ]; then
         if [ "${CI:-}" = "true" ]; then
@@ -73,7 +82,9 @@ else
             assert_eq "esp-$panel.img is 384 MiB" 402653184 "$(stat -c %s "$img")"
             assert_eq "esp-$panel.img BPB bytes_per_sector is 4096" 4096 \
                 "$(od -An -tu2 -j11 -N2 -- "$img" | tr -d ' \n')"
-            if fsck.fat -n "$img" > "$WORK/fsck-$panel.log" 2>&1; then
+            # fsck.fat on a 4096-byte-sector volume prompts even with -n; without
+            # this redirect it reads the controlling tty and the suite stops.
+            if fsck.fat -n "$img" </dev/null > "$WORK/fsck-$panel.log" 2>&1; then
                 pass "esp-$panel.img passes fsck.fat -n"
             else
                 bad "esp-$panel.img fails fsck.fat -n: $(tail -2 "$WORK/fsck-$panel.log" | tr '\n' ' ')"
@@ -347,15 +358,114 @@ FAKE
         else
             pass "the mkinitcpio drop-in has no active autodetect hook"
         fi
+        if grep -v '^[[:space:]]*#' "$dropin" | grep -Eq '\b(nt36523_ts|qcom_q6v5_pas)\b'; then
+            bad "the mkinitcpio drop-in probes nt36523_ts or qcom_q6v5_pas before /usr/lib/firmware is mounted"
+        else
+            pass "nt36523_ts and qcom_q6v5_pas wait for switch_root (no -ENOENT firmware probe)"
+        fi
+        assert_contains "the drop-in still ships the early panel, msm and UFS modules" \
+            "MODULES=(panel-novatek-nt36523 msm ufs_qcom)" "$dropin"
     else
         bad "configs/rootfs/etc/mkinitcpio.conf.d/elish.conf is missing"
     fi
     if [ -f "$install_hook" ]; then
         assert_contains "the install hook ships fsck.f2fs" "add_binary fsck.f2fs" "$install_hook"
         assert_contains "the install hook ships resize.f2fs" "add_binary resize.f2fs" "$install_hook"
+        assert_contains "the install hook checks tr applet/binary" "tr" "$install_hook"
     else
         bad "configs/rootfs/usr/lib/initcpio/install/elish-f2fs-resize is missing"
     fi
+fi
+
+# =============================================================================
+# Part 3 - elish-firmware install hook: an explicit early whitelist
+# =============================================================================
+# msm is built in (CONFIG_DRM_MSM=y) and probes before switch_root, so it needs
+# a650_gmu.bin, a650_sqe.fw and a650_zap.mbn inside the initramfs (B-058). The
+# runtime payload in the same directory (adsp/cdsp/slpi/venus, 35 MB, ~15 MB
+# gzip) must stay in the rootfs: copying it here doubles the initramfs size.
+fw_hook="$REPO/configs/rootfs/usr/lib/initcpio/install/elish-firmware"
+if [ ! -f "$fw_hook" ]; then
+    bad "configs/rootfs/usr/lib/initcpio/install/elish-firmware is missing"
+else
+    early=(qcom/a650_gmu.bin qcom/a650_sqe.fw qcom/sm8250/xiaomi/elish/a650_zap.mbn)
+    runtime=(adsp.mbn cdsp.mbn slpi.mbn venus.mbn)
+    for f in "${early[@]}"; do
+        assert_contains "the firmware hook whitelists $f" "$f" "$fw_hook"
+    done
+
+    # A realistic tree: the whitelist plus the runtime payload the rootfs needs.
+    fixture="$WORK/fw-real"
+    mkdir -p "$fixture/qcom/sm8250/xiaomi/elish"
+    for f in "${early[@]}"; do head -c 4096 /dev/urandom > "$fixture/$f"; done
+    for f in "${runtime[@]}"; do head -c 65536 /dev/urandom > "$fixture/qcom/sm8250/xiaomi/elish/$f"; done
+
+    run_fw_hook() { # $1=fixture $2=added list $3=warnings list
+        local fixture=$1 added=$2 warned=$3
+        : > "$added"; : > "$warned"
+        (
+            set +u
+            add_file() { printf '%s\n' "$1" >> "$added"; }
+            warning() { shift; printf '%s\n' "$*" >> "$warned"; }
+            . "$fw_hook"
+            ELISH_FIRMWARE_ROOT=$fixture build
+        )
+    }
+    run_fw_hook "$fixture" "$WORK/fw-added" "$WORK/fw-warned"
+    assert_eq "the hook adds exactly the three early files" 3 "$(wc -l < "$WORK/fw-added")"
+    for f in "${early[@]}"; do
+        assert_contains "the hook added $f" "$f" "$WORK/fw-added"
+    done
+    for f in "${runtime[@]}"; do
+        assert_not_contains "the hook keeps runtime $f out of the initramfs" "$f" "$WORK/fw-added"
+    done
+    assert_eq "a complete firmware tree raises no warning" "" "$(cat "$WORK/fw-warned")"
+
+    # Missing early firmware is named, so a black panel is diagnosable.
+    rm -f "$fixture/qcom/sm8250/xiaomi/elish/a650_zap.mbn"
+    run_fw_hook "$fixture" "$WORK/fw-added" "$WORK/fw-warned"
+    assert_eq "an incomplete tree adds only the remaining two files" 2 "$(wc -l < "$WORK/fw-added")"
+    assert_contains "the missing zap shader is reported by name" "a650_zap.mbn" "$WORK/fw-warned"
+
+    # Against the tree fetch-gpu-firmware.sh really produces: every whitelisted
+    # path exists, and the early set stays far below the runtime payload.
+    real="$REPO/.build/firmware/elish-rootfs/usr/lib/firmware"
+    if [ -s "$real/qcom/a650_gmu.bin" ]; then
+        early_bytes=0
+        for f in "${early[@]}"; do
+            if [ -s "$real/$f" ]; then
+                pass "the fetched firmware tree provides $f"
+                early_bytes=$((early_bytes + $(stat -c %s "$real/$f")))
+            else
+                bad "the fetched firmware tree lacks $f (fetch-gpu-firmware.sh whitelist is stale)"
+            fi
+        done
+        assert_between "the early initramfs firmware stays under 1 MiB" 1 1048576 "$early_bytes"
+    else
+        printf '  SKIP whitelist size check: .build/firmware/elish-rootfs not present\n'
+    fi
+
+    # The builder must install the --firmware tree BEFORE hexagonfs (a partial
+    # copy of it used to be copied over the complete tree) and replace the
+    # target instead of merging two sources.
+    builder="$REPO/scripts/build-rootfs.sh"
+    fw_line=$(grep -n '^ *install_firmware$' "$builder" 2>/dev/null | head -1 | cut -d: -f1)
+    hx_line=$(grep -n '^ *install_hexagonfs$' "$builder" 2>/dev/null | head -1 | cut -d: -f1)
+    if [ -n "$fw_line" ] && [ -n "$hx_line" ] && [ "$hx_line" -gt "$fw_line" ]; then
+        pass "build-rootfs.sh installs hexagonfs after --firmware (the firmware copy cannot overwrite it)"
+    else
+        bad "build-rootfs.sh installs hexagonfs before --firmware (firmware=$fw_line hexagonfs=$hx_line)"
+    fi
+    assert_contains "hexagonfs is replaced wholesale, never merged with a second tree" \
+        'rm -rf -- "$target"' "$builder"
+    assert_contains "hexagonfs completeness is probed per consumer file" \
+        "socinfo/hw_platform" "$builder"
+    assert_contains "the DSP libraries hexagonrpcd serves are required" \
+        'dsp/sdsp/*.so' "$builder"
+    assert_contains "an incomplete hexagonfs stops the build instead of warning" \
+        'die "hexagonfs is incomplete at' "$builder"
+    assert_contains "the builder rejects a GPU-only firmware tree" \
+        "qcom/sm8250/xiaomi/elish/adsp.mbn" "$builder"
 fi
 
 summary "test-esp-and-initcpio"

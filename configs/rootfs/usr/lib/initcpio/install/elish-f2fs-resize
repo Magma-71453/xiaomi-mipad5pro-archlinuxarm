@@ -11,11 +11,10 @@ build() {
     add_binary fsck.f2fs
     add_binary resize.f2fs
 
-    # awk, od and sync are busybox applets that the base hook installs. Only add
-    # a real binary when the applet is missing, otherwise add_binary would
-    # replace the busybox symlink with gawk/coreutils and pull in their libs for
-    # no reason.
-    for applet in awk od sync; do
+    # awk, od, tr and sync may or may not be compiled into mkinitcpio-busybox
+    # (drzee's mkinitcpio-busybox omits od and tr). Only add the real binary
+    # when the applet is missing so we do not needlessly pull in extra libs.
+    for applet in awk od tr sync; do
         if ! /usr/lib/initcpio/busybox --list | grep -qx "$applet"; then
             add_binary "$applet"
         fi

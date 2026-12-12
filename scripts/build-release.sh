@@ -36,6 +36,8 @@
 #   --build-dir DIR   intermediate tree (default <repo>/.build)
 #   --probe-dir DIR   where check-f2fs-image.sh copies the image for --probe
 #                     (default: /var/tmp - never /tmp, which is tmpfs on Arch)
+#   --gate-image IMG  run only the first-boot f2fs gate on IMG (raw or .img.zst),
+#                     print the unpacked image digest and exit
 #   -h, --help        this text
 #
 # Environment:
@@ -44,13 +46,21 @@
 #   MODROOT=DIR       modules_install root (default $KERNEL_BUILD/modinstall)
 #   PROBE_DIR=DIR     same as --probe-dir
 #
-# --skip-kernel requires ALL of these to exist (checked up front, one error):
-#   kernel/Image, kernel/Image.gz, kernel/dtbs/qcom/sm8250-xiaomi-elish-{csot,boe}.dtb,
-#   kernel/modules.tar.zst, kernel/config-<krel>, kernel/linux-headers-*.tar.zst and
-#   <MODROOT>/lib/modules/<krel>/modules.dep
+# Kernel artifacts (checked by both paths - built or reused - and one error per
+# class before anything is packaged):
+#   kernel/Image, kernel/Image.gz, kernel/modules.tar.zst,
+#   kernel/dtbs/qcom/sm8250-xiaomi-elish-{csot,boe}.dtb  (each must exist)
+#   kernel/config-<name> (exactly one, .sha256 sidecars excluded),
+#   kernel/linux-headers-<krel>.tar.zst (exactly one, and its <krel> must match)
+#   <MODROOT>/lib/modules/<krel>/modules.dep (exactly one release, modules.dep present)
+#   kernel/elish-patchset (must match configs/kernel/patches; see
+#   scripts/check-kernel-patches.sh - a kernel built before a patch edit is refused)
+# A second config, headers archive or lib/modules release is refused instead of
+# picking one: it means stale output from another kernel is mixed in.
 #
 # Dependencies: python3 curl bsdtar zstd gzip sha256sum git tar (plus clang, lld,
 #   llvm-*, bc, dtc, flex, bison, make, perl, pahole when the kernel is compiled).
+#   The f2fs gate needs fsck.f2fs (f2fs-tools); a host without it is refused.
 #   Publishing also needs gh with `gh auth login` done.
 # =============================================================================
 set -euo pipefail
@@ -64,16 +74,49 @@ PUBLISH=1
 SKIP_KERNEL=0
 SLUG=${SLUG:-}
 PROBE_DIR=${PROBE_DIR:-/var/tmp}
+GATE_IMAGE=${GATE_IMAGE:-}
 
 OUT=$REPO/output/$DATE
 KOUT=$OUT/kernel
 BOUT=$OUT/boot
 RDIR=$OUT/gnome-rootfs
 
-usage() { sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,61p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die()   { printf 'error: %s\n' "$*" >&2; exit 1; }
 log()   { printf '[build-release] %s\n' "$*"; }
 stage() { printf '\n[build-release] ===== %s =====\n' "$*"; }
+
+# Gate the bytes that actually get published. A .zst is decompressed first: a
+# digest of the compressed file cannot prove the unpacked image, which is the
+# B-173 failure. Sets GATED_SHA to the digest of those unpacked bytes.
+gate_rootfs_image() {
+    local src=$1 img=$1 tmp="" want
+    case $src in
+        *.zst)
+            command -v zstd >/dev/null 2>&1 || die "zstd is required to gate $src"
+            tmp=$(mktemp "$PROBE_DIR/elish-f2fs-gate.XXXXXX.img") \
+                || die "cannot create a probe copy in $PROBE_DIR (pass --probe-dir with space)"
+            trap 'rm -f -- "$tmp"' EXIT
+            log "decompressing $src for the gate (the .zst digest cannot prove the unpacked bytes)"
+            zstd -q -dc -- "$src" > "$tmp" || die "zstd -d failed on $src; refusing to publish it"
+            img=$tmp
+            ;;
+    esac
+    command -v fsck.f2fs >/dev/null 2>&1 \
+        || die "fsck.f2fs is required to gate $src (install f2fs-tools); refusing to publish an image this host cannot check"
+    bash "$REPO/scripts/check-f2fs-image.sh" --expect-label linux \
+        --require-sectorsize 4096 --probe --probe-dir "$PROBE_DIR" "$img" \
+        || die "$src failed the first-boot gate (label, 4096-byte sectors or fsck); refusing to publish it"
+    GATED_SHA=$(sha256sum < "$img" | cut -d' ' -f1)
+    if [ -n "$tmp" ]; then
+        # The sidecar covers the unpacked .img, never the .zst (B-173).
+        want=$(cut -d' ' -f1 -- "${src%.zst}.sha256" 2>/dev/null | head -1)
+        [ -z "$want" ] || [ "$want" = "$GATED_SHA" ] \
+            || die "${src%.zst}.sha256 does not match the bytes inside $src; refusing to publish it"
+        rm -f -- "$tmp"
+        trap - EXIT
+    fi
+}
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -83,6 +126,7 @@ while [ $# -gt 0 ]; do
         --repo)        SLUG=${2:-}; shift 2 ;;
         --build-dir)   BUILD=${2:-}; shift 2 ;;
         --probe-dir)   PROBE_DIR=${2:-}; shift 2 ;;
+        --gate-image)  GATE_IMAGE=${2:-}; shift 2 ;;
         --no-publish)  PUBLISH=0; shift ;;
         --skip-kernel) SKIP_KERNEL=1; shift ;;
         -h|--help)     usage; exit 0 ;;
@@ -90,12 +134,24 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+if [ -n "$GATE_IMAGE" ]; then
+    [ -f "$GATE_IMAGE" ] || die "no such image: $GATE_IMAGE"
+    GATED_SHA=""
+    gate_rootfs_image "$GATE_IMAGE"
+    log "gated: $GATE_IMAGE (unpacked sha256 $GATED_SHA)"
+    printf '%s\n' "$GATED_SHA"
+    exit 0
+fi
+
 printf '%s' "$TAG" | grep -Eq '^[0-9]{2}/[0-9]{2}/[0-9]{2}$' \
     || die "release tag must be yy/mm/dd, got: $TAG"
 [ -n "$JOBS" ] || JOBS=$(( $(nproc) < 8 ? $(nproc) : 8 ))
 # The default paths are computed after --build-dir/--date/--probe-dir are parsed.
 KERNEL_BUILD=${KERNEL_BUILD:-$BUILD/kbuild}
 MODROOT=${MODROOT:-$KERNEL_BUILD/modinstall}
+# Filled in by discover_kernel_artifacts(); "unknown" only if a date ships
+# without a kernel config at all.
+KCONFIG_NAME=unknown
 DIST=$BUILD/dist
 LOGS=$BUILD/logs
 mkdir -p "$BUILD" "$LOGS" "$KOUT" "$BOUT"
@@ -126,63 +182,84 @@ fi
 log "jobs=$JOBS   output=$OUT"
 
 # ------------------------------------------------- 1) kernel (unless reused) --
-if [ "$SKIP_KERNEL" -eq 1 ]; then
-    stage "reuse the existing kernel (--skip-kernel)"
-    # Validate every input the later stages need, not just the three the old help
-    # text mentioned: kernel packages are built from MODROOT, the manifest needs
-    # modules.tar.zst and the release notes need the config file name.
+# Locate and validate the kernel artifacts the packaging, manifest and release
+# note stages consume. Existence is per literal path with -f: an array filled
+# from a glob-less word always has one element, which is how a missing DTB used
+# to pass. Every glob must match exactly one file or release directory: a second
+# config, a second linux-headers archive or a stale release under
+# lib/modules means mixed artifacts, and picking [0] would silently ship the
+# wrong kernel (the workflows require exactly one headers archive for the same
+# reason). Sets KREL and HEADERS_TAR.
+discover_kernel_artifacts() {
+    local -a cfgs=() hdrs=() mods=() missing=() ambiguous=()
+    local f
+    for f in Image Image.gz modules.tar.zst \
+             dtbs/qcom/sm8250-xiaomi-elish-csot.dtb \
+             dtbs/qcom/sm8250-xiaomi-elish-boe.dtb; do
+        [ -f "$KOUT/$f" ] || missing+=("$KOUT/$f")
+    done
     shopt -s nullglob
-    _dtbs_csot=("$KOUT"/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb)
-    _dtbs_boe=("$KOUT"/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb)
-    _cfgs=("$KOUT"/config-*)
-    _hdrs=("$KOUT"/linux-headers-*.tar.zst)
+    cfgs=("$KOUT"/config-*)
+    hdrs=("$KOUT"/linux-headers-*.tar.zst)
+    mods=("$MODROOT"/lib/modules/*)
     shopt -u nullglob
-    shopt -s nullglob
-    _mods=("$MODROOT"/lib/modules/*)
-    shopt -u nullglob
-    _krel=""
-    [ "${#_mods[@]}" -ge 1 ] && _krel=$(basename "${_mods[0]}")
-    missing=()
-    [ -f "$KOUT/Image" ]      || missing+=("$KOUT/Image")
-    [ -f "$KOUT/Image.gz" ]   || missing+=("$KOUT/Image.gz")
-    [ "${#_dtbs_csot[@]}" -eq 1 ] || missing+=("$KOUT/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb")
-    [ "${#_dtbs_boe[@]}" -eq 1 ]  || missing+=("$KOUT/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb")
-    [ -f "$KOUT/modules.tar.zst" ] || missing+=("$KOUT/modules.tar.zst")
-    [ "${#_cfgs[@]}" -ge 1 ]  || missing+=("$KOUT/config-<kernelrelease>")
-    [ "${#_hdrs[@]}" -ge 1 ]  || missing+=("$KOUT/linux-headers-<kernelrelease>.tar.zst")
-    [ -n "$_krel" ] && [ -f "$MODROOT/lib/modules/$_krel/modules.dep" ] \
-        || missing+=("$MODROOT/lib/modules/<kernelrelease>/modules.dep")
-    if [ "${#missing[@]}" -gt 0 ]; then
-        printf 'error: --skip-kernel needs artifacts that are not there:\n' >&2
-        printf '  missing: %s\n' "${missing[@]}" >&2
-        printf '  rebuild the kernel (drop --skip-kernel), or point KERNEL_BUILD/MODROOT at a complete tree.\n' >&2
+    # config-<name>.sha256 is a sidecar, not a config file.
+    local -a real_cfgs=()
+    for f in "${cfgs[@]}"; do case $f in *.sha256) continue ;; esac; real_cfgs+=("$f"); done
+    [ "${#real_cfgs[@]}" -ge 1 ] || missing+=("$KOUT/config-<kernelrelease>")
+    [ "${#hdrs[@]}" -ge 1 ]      || missing+=("$KOUT/linux-headers-<kernelrelease>.tar.zst")
+    [ "${#mods[@]}" -ge 1 ]      || missing+=("$MODROOT/lib/modules/<kernelrelease>")
+    [ "${#real_cfgs[@]}" -le 1 ] || ambiguous+=("${real_cfgs[*]}")
+    [ "${#hdrs[@]}" -le 1 ]      || ambiguous+=("${hdrs[*]}")
+    [ "${#mods[@]}" -le 1 ]      || ambiguous+=("${mods[*]}")
+    if [ "${#missing[@]}" -gt 0 ] || [ "${#ambiguous[@]}" -gt 0 ]; then
+        [ "${#missing[@]}" -eq 0 ] || {
+            printf 'error: the kernel artifacts the release needs are not there:\n' >&2
+            printf '  missing: %s\n' "${missing[@]}" >&2
+        }
+        [ "${#ambiguous[@]}" -eq 0 ] || {
+            printf 'error: more than one kernel artifact of a kind that must be unique (mixed or stale output):\n' >&2
+            printf '  found: %s\n' "${ambiguous[@]}" >&2
+        }
+        printf '  rebuild the kernel, or point KERNEL_BUILD/MODROOT at one complete tree.\n' >&2
         exit 1
     fi
+    KREL=$(basename "${mods[0]}")
+    HEADERS_TAR=${hdrs[0]}
+    KCONFIG_NAME=${real_cfgs[0]##*/config-}
+    [ "${HEADERS_TAR##*/}" = "linux-headers-$KREL.tar.zst" ] \
+        || die "$HEADERS_TAR does not belong to the modules root release $KREL (mixed artifacts)"
+    [ -f "$MODROOT/lib/modules/$KREL/modules.dep" ] \
+        || die "$MODROOT/lib/modules/$KREL/modules.dep is missing; the module tree was never installed"
+    # Same gate, same script and same point as both workflows: the release notes
+    # claim every configs/kernel/patches patch is compiled in, so an artifact that
+    # predates a patch edit (or carries no record at all) must not be packaged.
+    # This runs for a freshly compiled kernel and for --skip-kernel alike.
+    bash "$REPO/scripts/check-kernel-patches.sh" \
+        --patches "$REPO/configs/kernel/patches" \
+        --expect "$KOUT/elish-patchset" --quiet \
+        || die "$KOUT/elish-patchset does not match configs/kernel/patches: rebuild the kernel instead of reusing $KOUT"
+    log "kernel release: $KREL   config: ${real_cfgs[0]##*/}   headers: ${HEADERS_TAR##*/}"
+}
+
+if [ "$SKIP_KERNEL" -eq 1 ]; then
+    stage "reuse the existing kernel (--skip-kernel)"
+    discover_kernel_artifacts
     log "kernel tree: $KERNEL_BUILD   modules root: $MODROOT"
 else
     stage "build the kernel (LLVM=1, out-of-tree)"
     ROOT_DIR=$REPO REPO_DIR=$REPO BUILD_DIR=$KERNEL_BUILD DL_DIR=$BUILD/dl \
     OUT_DIR=$KOUT MANIFEST=$OUT/MANIFEST.kernel JOBS=$JOBS \
         bash "$REPO/scripts/build-kernel.sh"
+    discover_kernel_artifacts
 fi
-
-shopt -s nullglob
-_mods=("$MODROOT"/lib/modules/*)
-shopt -u nullglob
-KREL=""
-[ "${#_mods[@]}" -ge 1 ] && KREL=$(basename "${_mods[0]}")
 
 # --------------------------------------------- 2) linux-elish pacman packages --
 stage "build the linux-elish packages"
 [ -f "$REPO/scripts/build-kernel-pkg.sh" ] \
     || die "scripts/build-kernel-pkg.sh is missing; the release ships pacman packages, not a bare module tree"
-HEADERS_TAR=""
-shopt -s nullglob
-_hdrs=("$KOUT"/linux-headers-*.tar.zst)
-shopt -u nullglob
-[ "${#_hdrs[@]}" -ge 1 ] && HEADERS_TAR=${_hdrs[0]}
 PKG_ARGS=(--kernel-out "$KOUT" --modroot "$MODROOT" --out "$BUILD/local-pkgs" --copy-to "$KOUT")
-[ -n "$HEADERS_TAR" ] && PKG_ARGS+=(--headers-tar "$HEADERS_TAR")
+PKG_ARGS+=(--headers-tar "$HEADERS_TAR")
 bash "$REPO/scripts/build-kernel-pkg.sh" "${PKG_ARGS[@]}"
 shopt -s nullglob
 _pkgs=("$KOUT"/linux-elish-*.pkg.tar.zst)
@@ -205,50 +282,53 @@ ESP_CSOT=$BOUT/esp-csot.img
 ESP_BOE=$BOUT/esp-boe.img
 have_rootfs=0
 [ -f "$ROOTFS_TAR" ] && have_rootfs=1
+have_image=0
+ROOTFS_IMG_SHA=""
 
-if [ -f "$ROOTFS_IMG" ]; then
-    # Gate the exact bytes that get compressed and published. A first boot whose
-    # fsck gate rejects the image cannot be recovered from the device side
-    # (bug.md B-173), so a release must never ship such an image.
-    # The host fsck here is the distro's (Ubuntu 24.04 ships f2fs-tools 1.16.0,
-    # the initramfs ships 1.17.0). That is acceptable because this is a
-    # pre-flight, not the authority: CI runs the packaged 1.17.0 on the same
-    # bytes and the device runs it again before mounting. Log the version so a
-    # mismatch is visible in the build log.
+# Gate the exact bytes that get compressed and published. A first boot whose fsck
+# gate rejects the image cannot be recovered from the device side (bug.md B-173),
+# so a release must never ship such an image. A compressed-only tree is gated by
+# decompressing it (gate_rootfs_image), not by trusting the .zst digest.
+for _img in "$ROOTFS_IMG" "$ROOTFS_IMG.zst"; do
+    [ -f "$_img" ] || continue
     log "image gate: $(command -v fsck.f2fs >/dev/null 2>&1 && fsck.f2fs -V 2>&1 | head -1 || echo 'fsck.f2fs not installed')"
-    if command -v fsck.f2fs >/dev/null 2>&1; then
-        bash "$REPO/scripts/check-f2fs-image.sh" --expect-label linux --probe \
-            --probe-dir "$PROBE_DIR" "$ROOTFS_IMG" \
-            || die "$ROOTFS_IMG failed the first-boot fsck gate; refusing to publish it"
-    else
-        bash "$REPO/scripts/check-f2fs-image.sh" --expect-label linux "$ROOTFS_IMG" \
-            || die "$ROOTFS_IMG superblock and file size disagree; refusing to publish it"
-        log "WARNING: no fsck.f2fs on this host, only the superblock check ran; CI (packaged 1.17.0) or a host with f2fs-tools must run the full gate before delivery"
-    fi
-elif [ -f "$ROOTFS_IMG.zst" ]; then
-    log "WARNING: only the compressed image exists ($ROOTFS_IMG.zst); decompress it first to run the first-boot gate"
-fi
-
-for esp_img in "$ESP_CSOT" "$ESP_BOE"; do
-    [ -f "$esp_img" ] || continue
-    # The ESP image must be a FAT32 filesystem with 4 KiB logical sectors: the
-    # UFS reports 4096-byte sectors, so a 512-byte BPB is not bootable here.
-    bps=$(od -An -tu2 -j11 -N2 -- "$esp_img" 2>/dev/null | tr -d ' \n')
-    [ "$bps" = "4096" ] \
-        || die "$(basename "$esp_img"): bytes_per_sector=$bps, expected 4096 (make-esp-image.sh must use mkfs.fat -S 4096)"
-    log "$(basename "$esp_img"): $(( $(stat -c %s "$esp_img") / 1048576 )) MiB, bytes_per_sector=$bps"
+    gate_rootfs_image "$_img"
+    ROOTFS_IMG_SHA=$GATED_SHA
+    have_image=1
+    break
 done
 
 if [ "$have_rootfs" -eq 1 ] && [ ! -f "$ESP_CSOT" ] && [ ! -f "$ESP_BOE" ]; then
     die "the rootfs exists but no esp-{csot,boe}.img was built; run scripts/build-rootfs.sh (it calls make-esp-image.sh) before publishing"
 fi
+if [ "$have_rootfs" -eq 1 ] && [ "$have_image" -eq 0 ]; then
+    die "the rootfs archive exists but no linux-rootfs-f2fs.img(.zst): run scripts/make-f2fs-image-root.sh, which gates the image, before publishing"
+fi
 if [ "$have_rootfs" -eq 0 ]; then
     log "WARNING: no rootfs in $RDIR; this release ships the boot side only"
 fi
 
+# The same fail-closed verifier the workflows run. A 4K FAT32 ESP is not enough:
+# the loader entries, the AArch64 systemd-boot EFI, both initramfs images and a
+# kernel/DTB payload that is byte-identical to kernel/ must all agree, and
+# boot/u-boot.img must be the only boot_b artifact. A boot-only date (no rootfs,
+# no ESP) stays possible, but only explicitly.
+verify_args=(--release-dir "$OUT")
+if [ ! -f "$ESP_CSOT" ] && [ ! -f "$ESP_BOE" ]; then
+    verify_args+=(--allow-missing-esp)
+fi
+bash "$REPO/scripts/verify-boot-payload.sh" "${verify_args[@]}" \
+    || die "boot payload verification failed (ESP, initramfs, kernel/DTB or U-Boot); refusing to publish"
+
 # ------------------------------------- 5) manifest + release asset staging ----
 stage "collect MANIFEST / SHA256SUMS and stage release assets"
 bash "$REPO/scripts/collect-manifest.sh" --date "$DATE" | tail -5
+# The aggregate MANIFEST is what the operator flashes from: nothing but
+# boot/u-boot.img may target boot_b, and the kernel payload must stay
+# 'embedded' inside the ESP. Same check as both workflows.
+bash "$REPO/scripts/verify-boot-payload.sh" --release-dir "$OUT" \
+    --manifest "$OUT/MANIFEST" --manifest-only \
+    || die "MANIFEST maps something other than u-boot.img to boot_b; refusing to publish"
 
 rm -rf "$DIST"; mkdir -p "$DIST"
 ASSETS=()
@@ -265,16 +345,19 @@ for pkg in "$KOUT"/linux-elish-*.pkg.tar.zst; do
     stage_asset "$pkg" "$(basename "$pkg")"
 done
 stage_asset "$ROOTFS_TAR" ArchLinux-aarch64-elish-gnome-rootfs.tar.zst
-if [ -f "$ROOTFS_IMG" ]; then
-    # The decompressed image needs its own digest: the .zst checksum cannot prove
-    # that `zstd -d` produced every byte (B-173).
-    ( cd "$RDIR" && sha256sum "$(basename "$ROOTFS_IMG")" ) > "$DIST/linux-rootfs-f2fs.img.sha256"
-    log "compressing the f2fs image (GitHub caps a single release asset at 2 GiB): $ROOTFS_IMG -> $DIST/linux-rootfs-f2fs.img.zst"
-    zstd -q -T0 -3 -f -o "$DIST/linux-rootfs-f2fs.img.zst" "$ROOTFS_IMG"
-    ASSETS+=(linux-rootfs-f2fs.img.zst linux-rootfs-f2fs.img.sha256)
-elif [ -f "$ROOTFS_IMG.zst" ]; then
-    stage_asset "$ROOTFS_IMG.zst" linux-rootfs-f2fs.img.zst
-    [ -f "$ROOTFS_IMG.sha256" ] && stage_asset "$ROOTFS_IMG.sha256" linux-rootfs-f2fs.img.sha256
+if [ -n "$ROOTFS_IMG_SHA" ]; then
+    # The sidecar names the unpacked image and carries the digest of the bytes
+    # this run gated, so a stale or foreign .sha256 is never published (B-173).
+    printf '%s  linux-rootfs-f2fs.img\n' "$ROOTFS_IMG_SHA" > "$DIST/linux-rootfs-f2fs.img.sha256"
+    ASSETS+=(linux-rootfs-f2fs.img.sha256)
+    if [ -f "$ROOTFS_IMG" ]; then
+        log "compressing the f2fs image (GitHub caps a single release asset at 2 GiB): $ROOTFS_IMG -> $DIST/linux-rootfs-f2fs.img.zst"
+        zstd -q -T0 -3 -f -o "$DIST/linux-rootfs-f2fs.img.zst" "$ROOTFS_IMG"
+        ASSETS+=(linux-rootfs-f2fs.img.zst)
+    else
+        stage_asset "$ROOTFS_IMG.zst" linux-rootfs-f2fs.img.zst
+        [ -f "$DIST/linux-rootfs-f2fs.img.zst" ] || die "cannot stage $ROOTFS_IMG.zst"
+    fi
 fi
 [ -f "$OUT/MANIFEST" ] && stage_asset "$OUT/MANIFEST" MANIFEST
 stage_asset "$REPO/English-README.md" README.md
@@ -292,13 +375,10 @@ release_commit() {
     fi
     printf '%s' "$commit"
 }
-# Safe config discovery: with no kernel/config-* (rootfs-only date) `ls` fails and
-# `pipefail` would abort the release with no message (audit #5).
-shopt -s nullglob
-_cfgs=("$KOUT"/config-*)
-shopt -u nullglob
-KERNEL_TAG=unknown
-[ "${#_cfgs[@]}" -ge 1 ] && KERNEL_TAG=${_cfgs[0]##*/config-}
+# Safe config discovery: KCONFIG_NAME is set by discover_kernel_artifacts() when a
+# kernel is present and defaults to "unknown" for a date without one (the old
+# `ls | head` here could SIGPIPE under pipefail, audit #5).
+KERNEL_TAG=$KCONFIG_NAME
 REL_USER=${ELISH_USER:-elish}
 REL_PW=${ELISH_DEFAULT_PASSWORD:-elish}
 REL_ROOT_PW=${ROOT_PASSWORD:-1234}

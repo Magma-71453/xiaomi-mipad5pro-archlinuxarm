@@ -11,8 +11,11 @@ set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CHROOT=${CHROOT:-$REPO_ROOT/.build/aarch64-chroot}
 OUT=${OUT:-$REPO_ROOT/.build/local-pkgs}
+# The same digest formula the cache check uses; recorded next to the packages.
+. "$REPO_ROOT/scripts/lib/local-pkg-digest.sh"
 
 [ -d "$CHROOT" ] || { echo "error: missing aarch64 chroot at $CHROOT" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo "error: run as root: sudo bash scripts/build-local-pkgs.sh [pkgname...]" >&2; exit 1; }
 mkdir -p "$OUT"
 
 pkgs=("$@")
@@ -51,19 +54,14 @@ for name in "${pkgs[@]}"; do
     pkgver=$(sed -n "s/^pkgver=//p" "$src/PKGBUILD" | head -1)
     fetch_source "$name" "$pkgver" "$work"
 
-    unshare --mount --propagation private bash -eu -s -- "$CHROOT" "$name" <<'GUEST'
-chroot_dir=$1
-name=$2
-mount --bind /dev "$chroot_dir/dev"
-if [ -d /dev/pts ] && [ -d "$chroot_dir/dev/pts" ]; then
-    mount --bind /dev/pts "$chroot_dir/dev/pts"
-fi
-mkdir -p "$chroot_dir/proc"
-mount -t proc proc "$chroot_dir/proc"
-chroot "$chroot_dir" /bin/bash -eu -c "id -u builder >/dev/null 2>&1 || useradd -m -s /bin/bash builder"
-chroot "$chroot_dir" /bin/bash -eu -c "chown -R builder:builder /tmp/localpkg-$name"
-chroot "$chroot_dir" /usr/bin/su -s /bin/bash builder -c "cd /tmp/localpkg-$name && makepkg -f --nodeps --noconfirm"
-GUEST
+    # Minimal private /dev + /proc in an unshared namespace: no host device node
+    # is bound in and nothing is left mounted afterwards (scripts/chroot-dev.sh).
+    bash "$REPO_ROOT/scripts/chroot-dev.sh" "$CHROOT" -- /bin/bash -eu -c '
+name=$1
+id -u builder >/dev/null 2>&1 || useradd -m -s /bin/bash builder
+chown -R builder:builder "/tmp/localpkg-$name"
+exec /usr/bin/su -s /bin/bash builder -c "cd /tmp/localpkg-$name && makepkg -f --nodeps --noconfirm"
+' bash "$name"
 
     built=""
     for f in "$work"/*.pkg.tar.*; do
@@ -76,6 +74,18 @@ GUEST
     done
     [ -n "$built" ] || { echo "error: makepkg produced no package for $name" >&2; exit 1; }
     echo "built: $(basename "$built")"
+    # Provenance for the cache, binding the bytes to the sources: build-rootfs.sh
+    # only installs a package whose file and SHA256 are recorded next to the
+    # digest of the PKGBUILD + patches it was built from
+    # (scripts/check-local-pkgs-cache.sh).
+    digest=$(local_pkg_source_digest "$src")
+    pkg_sha=$(sha256sum <"$built" | cut -d' ' -f1)
+    {
+        printf 'source %s\n' "$digest"
+        printf 'file %s\n' "$(basename "$built")"
+        printf 'package %s\n' "$pkg_sha"
+    } >"$OUT/.source-$name"
+    echo "provenance: source $digest, $(basename "$built") $pkg_sha"
 
     # Install newly built libssc into the build chroot so downstream packages (iio-sensor-proxy) link against it.
     if [ "$name" = "libssc" ]; then

@@ -12,11 +12,17 @@
 #   the fragments against the disk without writing anything.
 #
 # Target column values (what the operator flashes the file to):
-#   boot_b    Android boot slot b, holding the mainline U-Boot image
+#   boot_b    Android boot slot b - the mainline U-Boot image and nothing else
 #   esp       EFI system partition image (systemd-boot + kernel + initramfs)
 #   linux     root filesystem (f2fs image or the rootfs tarball)
 #   embedded  packaged inside another artifact / consumed by the rootfs build
 #   -         source or metadata files, never flashed
+#
+# Only boot/u-boot.img may be flashed to boot_b. The kernel Image, Image.gz and
+# the panel DTBs travel inside the ESP images; flashing them to boot_b would
+# replace U-Boot with a kernel and leave the tablet unbootable. They are listed
+# as 'embedded' so the manifest never suggests otherwise (verify-boot-payload.sh
+# enforces the same rule at every release entry point).
 set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 DATE=$(date -u +%Y%m%d); CHECK_ONLY=0
@@ -36,11 +42,11 @@ ENTRIES="
 boot/u-boot.img|boot_b
 boot/esp-csot.img|esp
 boot/esp-boe.img|esp
-kernel/Image|boot_b
-kernel/Image.gz|boot_b
-kernel/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb|boot_b
-kernel/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb|boot_b
-kernel/modules.tar.zst|linux
+kernel/Image|embedded
+kernel/Image.gz|embedded
+kernel/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb|embedded
+kernel/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb|embedded
+kernel/modules.tar.zst|embedded
 gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst|linux
 "
 
@@ -54,6 +60,14 @@ _kconfigs=("$OUT"/kernel/config-*)
 shopt -u nullglob
 if [ "${#_kconfigs[@]}" -gt 0 ]; then
   ENTRIES="$ENTRIES${_kconfigs[0]#"$OUT/"}|-"$'\n'
+fi
+
+# The kernel patch-set record is what build-release.sh --skip-kernel and CI's
+# reuse_boot_run_id compare against, so the aggregate list must name it too;
+# otherwise the single artifact list silently omits a file the release ships.
+# Optional: a rootfs-only date has no kernel stage.
+if [ -f "$OUT/kernel/elish-patchset" ]; then
+  ENTRIES="$ENTRIES"$'kernel/elish-patchset|-\n'
 fi
 
 # linux-elish and linux-elish-headers are pacman packages built by build-kernel-pkg.sh.

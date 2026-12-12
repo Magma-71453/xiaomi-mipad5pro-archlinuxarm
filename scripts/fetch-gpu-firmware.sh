@@ -118,7 +118,10 @@ if [ -n "$ROOTFS_OUT" ]; then
     cp -a "$FW_DIR/qcom/"{a650_gmu.bin,a650_sqe.fw} "$fw/qcom/"
     cp -a "$src/sm8250/." "$fw/qcom/sm8250/xiaomi/elish/"
     cp -a "$src/novatek" "$src/cirrus" "$fw/"
-    cp -a "$src/hexagonfs/"{sensors,socinfo} "$dsp/"
+    # Complete hexagonfs (socinfo, sensors, dsp, acdb): build-rootfs.sh installs
+    # this tree as the single source and only falls back to fetch-hexagonfs.sh
+    # when an older cache lacks it. A sensors/socinfo-only copy is not usable.
+    cp -a "$src/hexagonfs/." "$dsp/"
     sums=$(realpath "$ROOTFS_OUT").SHA256SUMS
     (cd "$tmp/rootfs" && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > "$sums"
     cp -a "$tmp/rootfs/usr" "$ROOTFS_OUT/"

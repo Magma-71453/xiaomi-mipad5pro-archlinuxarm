@@ -42,20 +42,22 @@ SRC_DIR="${SRC_DIR:-$BUILD_DIR/src/$KERNEL_SRC_NAME}"
 OBJ_DIR="${OBJ_DIR:-$BUILD_DIR/obj}"
 MODROOT="${MODROOT:-$BUILD_DIR/modinstall}"
 TOOLS_DIR="${TOOLS_DIR:-$ROOT_DIR/.build/tools}"
-PKG_DL_DIR="${PKG_DL_DIR:-$ROOT_DIR/.build/dl/pkg}"
-OUT_DIR="${OUT_DIR:-$REPO_DIR/output/20261024/kernel}"
-MANIFEST="${MANIFEST:-$REPO_DIR/output/20261024/MANIFEST.kernel}"
+OUT_DIR="${OUT_DIR:-$REPO_DIR/output/${OUTPUT_DATE:-$(date +%Y%m%d)}/kernel}"
+MANIFEST="${MANIFEST:-$(dirname "$OUT_DIR")/MANIFEST.kernel}"
 LOG_FILE="${LOG_FILE:-$BUILD_DIR/build.log}"
 JOBS="${JOBS:-16}"
 ARCH="${ARCH:-arm64}"
 HEADERS_SYSROOT="${HEADERS_SYSROOT:-$ROOT_DIR/.build/aarch64-chroot}"
-MIRROR="${MIRROR:-https://geo.mirror.pkgbuild.com}"
 
 TARBALL="$DL_DIR/$KERNEL_SRC_NAME.tar.gz"
 REBUILD=0
 FORCE_FETCH=0
 HEADERS_ONLY=0
 KREL=""
+# aarch64 GCC version dir used to rebuild the exported Kbuild helpers on a cross
+# host; empty on a native aarch64 host, where the build's own helpers are target
+# executables already.
+HEADERS_GCC_DIR=""
 
 usage() { cat <<'EOF'
 用法: build-kernel.sh [--rebuild] [--fetch] [--headers-only] [--help]
@@ -64,7 +66,8 @@ usage() { cat <<'EOF'
   --fetch    强制重新下载源码归档
 环境变量覆盖: ROOT_DIR REPO_DIR DL_DIR BUILD_DIR SRC_DIR OBJ_DIR MODROOT TOOLS_DIR
              OUT_DIR MANIFEST JOBS ARCH KERNEL_TAG SRC_URL KERNEL_SHA512 CFG_IN FRAG_DIR PATCH_DIR
-  HEADERS_SYSROOT  aarch64 GCC sysroot for target-native Kbuild tools (default: .build/aarch64-chroot)
+  HEADERS_SYSROOT  aarch64 GCC sysroot used to rebuild the Kbuild helpers linux-elish-headers
+                   ships (default: .build/aarch64-chroot; required on an x86_64 host)
 EOF
 }
 
@@ -83,28 +86,34 @@ die()  { printf '[build-kernel] ERROR: %s\n' "$*" >&2; exit 1; }
 stage(){ STAGE="$1"; log "==== stage: $1 ===="; }
 
 # --------------------------------------------------------------- 依赖工具链 --
-# 用户级安装缺失依赖（禁止系统级安装）：下载 Arch x86_64 包并解包到 $TOOLS_DIR
-fetch_pkg() { # $1=包文件名  $2=URL 中的文件名（缺省同 $1）
-  local fname="$1" urlfname="${2:-$1}"
-  mkdir -p "$PKG_DL_DIR" "$TOOLS_DIR"
-  if [ ! -f "$PKG_DL_DIR/$fname" ]; then
-    log "fetch pkg $fname"
-    curl -fL --retry 3 --retry-delay 3 -o "$PKG_DL_DIR/$fname" \
-      "$MIRROR/extra/os/x86_64/$urlfname" || die "cannot download $fname"
-  fi
-  bsdtar -xf "$PKG_DL_DIR/$fname" -C "$TOOLS_DIR" --no-same-owner || die "cannot extract $fname"
-}
-
+# Require host-native tools: an Arch x86_64 package cannot fix an Ubuntu arm64 runner.
 prepare_tools() {
   stage tools
   export PATH="$TOOLS_DIR/usr/bin:$PATH"
-  command -v bc >/dev/null 2>&1 || fetch_pkg bc-1.08.2-1-x86_64.pkg.tar.zst
-  # dtc: 内核自带 scripts/dtc 构建；host 缺失时仅做补充安装（非硬依赖）
-  command -v dtc >/dev/null 2>&1 || fetch_pkg dtc-1.8.1-1-x86_64.pkg.tar.zst 'dtc-1%3A1.8.1-1-x86_64.pkg.tar.zst'
   for t in bc clang ld.lld llvm-ar llvm-nm llvm-objcopy pahole flex bison make python3 perl; do
-    command -v "$t" >/dev/null 2>&1 || die "missing build tool: $t"
+    command -v "$t" >/dev/null 2>&1 || die "missing native build tool: $t (see docs/rebuild.md)"
   done
   log "bc=$(command -v bc) dtc=$(command -v dtc || echo none)"
+}
+
+# The linux-elish-headers package ships Kbuild helpers that run on the device, so
+# a cross host has to rebuild them for aarch64. Check the sysroot up front: the
+# previous fallback exported host executables and the failure only appeared on
+# the device's first out-of-tree module build.
+find_headers_gcc_dir() {
+  local d
+  for d in "$HEADERS_SYSROOT"/usr/lib/gcc/aarch64-*/*; do
+    [ -f "$d/crtbeginT.o" ] && { printf '%s\n' "$d"; return 0; }
+  done
+  return 1
+}
+
+prepare_headers_tools() {
+  case "$(uname -m)" in aarch64|arm64) return 0 ;; esac
+  HEADERS_GCC_DIR=$(find_headers_gcc_dir) || HEADERS_GCC_DIR=""
+  [ -n "$HEADERS_GCC_DIR" ] ||
+    die "no aarch64 GCC sysroot under $HEADERS_SYSROOT (need usr/lib/gcc/aarch64-*/<ver>/crtbeginT.o) to build the aarch64 Kbuild helpers that linux-elish-headers ships; build the chroot described in docs/rebuild.md or set HEADERS_SYSROOT"
+  log "headers helpers: aarch64 GCC sysroot $HEADERS_GCC_DIR"
 }
 
 # ------------------------------------------------------------------ 源码获取 --
@@ -185,13 +194,16 @@ refresh_pristine_source() {
 apply_patch_files() { # $@=补丁文件；失败返回非零，不 die
   local p applied=0 skipped=0
   for p in "$@"; do
-    if patch -p1 -d "$SRC_DIR" --forward --dry-run --reverse --silent <"$p" >/dev/null 2>&1; then
+    # --fuzz=0 on both the probe and the apply: patch(1) otherwise accepts a hunk
+    # that "fits" two lines away, which is how B-168 silently moved the TDM code
+    # into PRIMARY_TDM_RX_0. A hunk that needs fuzz does not belong here.
+    if patch -p1 -d "$SRC_DIR" --forward --dry-run --reverse --fuzz=0 --silent <"$p" >/dev/null 2>&1; then
       log "already applied: $(basename "$p")"
       skipped=$((skipped + 1))
       continue
     fi
     log "apply: $(basename "$p")"
-    if ! patch -p1 -d "$SRC_DIR" --forward --batch --silent <"$p"; then
+    if ! patch -p1 -d "$SRC_DIR" --forward --batch --fuzz=0 --silent <"$p"; then
       log "patch failed: $p（被拒的 hunk 见 $SRC_DIR 下的 *.rej）"
       return 1
     fi
@@ -200,23 +212,43 @@ apply_patch_files() { # $@=补丁文件；失败返回非零，不 die
   log "patches: applied=$applied already-present=$skipped"
 }
 
-apply_patches() {
-  stage patches
-  [ -d "$PATCH_DIR" ] || { log "no patch dir: $PATCH_DIR"; return 0; }
-  local files=() want stamp="$SRC_DIR/.elish-patchset"
-  shopt -s nullglob; files=("$PATCH_DIR"/*.patch); shopt -u nullglob
-  [ "${#files[@]}" -gt 0 ] || { log "no patches in $PATCH_DIR"; return 0; }
-  want=$(patchset_digest "${files[@]}")
-  if [ -f "$stamp" ] && [ "$(cat "$stamp")" != "$want" ]; then
-    log "patch set changed since this tree was patched ($(cat "$stamp") -> $want)"
-    refresh_pristine_source
-  fi
-  if [ -f "$stamp" ]; then
-    log "patch set unchanged: $want"
-  elif ! apply_patch_files "${files[@]}"; then
+# One definition of "the tree carries the patch set": scripts/check-kernel-patches.sh
+# reverses the whole series on a copy of the files it touches. It is shared with the
+# host tests and build-release.sh, so local and CI agree on what counted.
+verify_patchset() { # $1=tree $2=record file (optional)
+  local args=(--patches "$PATCH_DIR" --tree "$1" --quiet)
+  [ -z "${2:-}" ] || args+=(--record "$2")
+  bash "$REPO_DIR/scripts/check-kernel-patches.sh" "${args[@]}"
+}
+
+apply_and_verify_patchset() {
+  local files=("$@")
+  if ! apply_patch_files "${files[@]}"; then
     [ -f "$SRC_DIR/.elish-pristine" ] && die "patches do not apply to a pristine tree"
     refresh_pristine_source
     apply_patch_files "${files[@]}" || die "patches do not apply to a pristine tree"
+  fi
+  verify_patchset "$SRC_DIR" "$OBJ_DIR/elish-patchset" \
+    || die "the patched tree does not contain the complete patch set (see above)"
+}
+
+apply_patches() {
+  stage patches
+  local files=("$PATCH_DIR"/*.patch) want stamp="$SRC_DIR/.elish-patchset"
+  want=$(patchset_digest "${files[@]}")
+  # A stamp file only records what a previous run *believed*. Verify it: a cached
+  # tree can be half-patched (interrupted apply, manual edit, fuzzy hunk) and still
+  # carry a matching stamp, and then a release would claim patches that are not in
+  # the image. When verification fails the tree is re-extracted rather than patched
+  # on top, because the mismatch makes the tree's state unknown.
+  if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ] && verify_patchset "$SRC_DIR" "$OBJ_DIR/elish-patchset"; then
+    log "patch set unchanged and verified: $want"
+  else
+    if [ -f "$stamp" ]; then
+      log "cached tree does not carry the current patch set ($(cat "$stamp") -> $want); re-extracting"
+      refresh_pristine_source
+    fi
+    apply_and_verify_patchset "${files[@]}"
   fi
   printf '%s\n' "$want" >"$stamp"
   rm -f -- "$SRC_DIR/.elish-pristine"
@@ -332,25 +364,27 @@ install_modules() {
 }
 
 install_headers_tools() {
-  local headers=$1 gcc_dir
-  local -a gcc_dirs cc
-  case "$(uname -m)" in aarch64|arm64) return 0 ;; esac
-  gcc_dirs=("$HEADERS_SYSROOT"/usr/lib/gcc/aarch64-*/*)
-  gcc_dir=${gcc_dirs[0]}
-  if [ ! -f "$gcc_dir/crtbeginT.o" ]; then
-    printf '[build-kernel] WARN: no aarch64 GCC sysroot at %s; Kbuild helpers are build-host executables\n' "$HEADERS_SYSROOT" >&2
-    return 0
+  local headers=$1
+  local -a cc
+  if [ -n "$HEADERS_GCC_DIR" ]; then
+    cc=(clang --target=aarch64-linux-gnu --sysroot="$HEADERS_SYSROOT" --gcc-install-dir="$HEADERS_GCC_DIR"
+        -fuse-ld=lld -static -O2 -I"$headers/scripts/include")
+    "${cc[@]}" "$headers/scripts/basic/fixdep.c" -o "$headers/scripts/basic/fixdep"
+    "${cc[@]}" "$headers/scripts/mod/"{modpost,file2alias,sumversion,symsearch}.c -o "$headers/scripts/mod/modpost"
+    if [ -f "$headers/scripts/genksyms/genksyms" ]; then
+      "${cc[@]}" -I"$OBJ_DIR/scripts/genksyms" -I"$headers/scripts/genksyms" \
+        "$headers/scripts/genksyms/genksyms.c" "$OBJ_DIR/scripts/genksyms/"{parse.tab,lex.lex}.c \
+        -o "$headers/scripts/genksyms/genksyms"
+    fi
+    log "aarch64 Kbuild helpers rebuilt with $HEADERS_GCC_DIR"
+  else
+    log "native aarch64 host: Kbuild helpers are target executables"
   fi
-  cc=(clang --target=aarch64-linux-gnu --sysroot="$HEADERS_SYSROOT" --gcc-install-dir="$gcc_dir"
-      -fuse-ld=lld -static -O2 -I"$headers/scripts/include")
-  "${cc[@]}" "$headers/scripts/basic/fixdep.c" -o "$headers/scripts/basic/fixdep"
-  "${cc[@]}" "$headers/scripts/mod/"{modpost,file2alias,sumversion,symsearch}.c -o "$headers/scripts/mod/modpost"
-  if [ -f "$headers/scripts/genksyms/genksyms" ]; then
-    "${cc[@]}" -I"$OBJ_DIR/scripts/genksyms" -I"$headers/scripts/genksyms" \
-      "$headers/scripts/genksyms/genksyms.c" "$OBJ_DIR/scripts/genksyms/"{parse.tab,lex.lex}.c \
-      -o "$headers/scripts/genksyms/genksyms"
-  fi
-  log "aarch64 Kbuild helpers built using $HEADERS_SYSROOT"
+  # The helpers execute on the device, never on the build host: an x86_64 copy
+  # installs happily and only the first `make modules` on the device fails.
+  # Same gate as build-kernel-pkg.sh and the rootfs install stage.
+  bash "$REPO_DIR/scripts/check-kernel-headers.sh" --root "$staging" --krel "$KREL" --quiet \
+    || die "exported headers are not usable on the device (see the check above)"
 }
 
 export_headers() (
@@ -411,14 +445,19 @@ collect() {
   install -m0644 "$dboe"  "$OUT_DIR/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb"
   install -m0644 "$dcsot" "$OUT_DIR/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb"
   install -m0644 "$OBJ_DIR/.config" "$OUT_DIR/config-$CFG_REL_NAME"
+  # Provenance for the delivered binaries: the patch set that was really applied
+  # to this build (check-kernel-patches.sh --record). build-release.sh and CI can
+  # compare it with configs/kernel/patches before reusing cached artifacts.
+  install -m0644 "$OBJ_DIR/elish-patchset" "$OUT_DIR/elish-patchset"
   write_checksums
 }
 
 write_checksums() {
-  ( cd "$OUT_DIR" && sha256sum Image.gz Image \
-      dtbs/qcom/sm8250-xiaomi-elish-boe.dtb \
-      dtbs/qcom/sm8250-xiaomi-elish-csot.dtb \
-      modules.tar.zst "linux-headers-$KREL.tar.zst" "config-$CFG_REL_NAME" > SHA256SUMS )
+  local files=(Image.gz Image dtbs/qcom/sm8250-xiaomi-elish-boe.dtb
+               dtbs/qcom/sm8250-xiaomi-elish-csot.dtb modules.tar.zst
+               "linux-headers-$KREL.tar.zst" "config-$CFG_REL_NAME")
+  [ -f "$OUT_DIR/elish-patchset" ] && files+=(elish-patchset)
+  ( cd "$OUT_DIR" && sha256sum "${files[@]}" > SHA256SUMS )
   log "SHA256SUMS written"
 }
 
@@ -429,6 +468,14 @@ write_manifest() {
   local ts sha size tmp entry name part
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   tmp="$(mktemp "$OUT_DIR/.manifest.XXXXXX")"
+  local entries=("Image.gz:embedded"
+                 "Image:embedded"
+                 "dtbs/qcom/sm8250-xiaomi-elish-boe.dtb:embedded"
+                 "dtbs/qcom/sm8250-xiaomi-elish-csot.dtb:embedded"
+                 "modules.tar.zst:embedded"
+                 "linux-headers-$KREL.tar.zst:-"
+                 "config-$CFG_REL_NAME:-")
+  [ -f "$OUT_DIR/elish-patchset" ] && entries+=("elish-patchset:-")
   {
     printf '# MANIFEST.kernel — 可刷入产物清单 | 字段: 路径|目标分区|SHA256|构建时间(UTC)|大小(字节)\n'
     printf '# 生成: scripts/build-kernel.sh (module=kernel)  kernel=%s\n' "$CFG_REL_NAME"
@@ -436,13 +483,7 @@ write_manifest() {
     # the two pacman packages to that same file afterwards, so a digest recorded
     # here would be false by the time collect-manifest.sh cross-checks it. The
     # aggregate output/<date>/SHA256SUMS covers it instead.
-    for entry in "Image.gz:boot_b" \
-                 "Image:-" \
-                 "dtbs/qcom/sm8250-xiaomi-elish-boe.dtb:boot_b" \
-                 "dtbs/qcom/sm8250-xiaomi-elish-csot.dtb:boot_b" \
-                 "modules.tar.zst:linux" \
-                 "linux-headers-$KREL.tar.zst:-" \
-                 "config-$CFG_REL_NAME:-"; do
+    for entry in "${entries[@]}"; do
       name="${entry%:*}"
       part="${entry##*:}"
       sha="$(sha256sum "$OUT_DIR/$name" | cut -d' ' -f1)"
@@ -473,6 +514,7 @@ summary() {
   log "dtb boe         $(stat -c%s "$OUT_DIR/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb") bytes"
   log "dtb csot        $(stat -c%s "$OUT_DIR/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb") bytes"
   log "modules.tar.zst $(stat -c%s "$OUT_DIR/modules.tar.zst") bytes"
+  log "patchset        $(sed -n 's/^patchset //p' "$OUT_DIR/elish-patchset" 2>/dev/null || echo '<not recorded>') ($(grep -c '  .*\.patch$' "$OUT_DIR/elish-patchset" 2>/dev/null || echo 0) patches)"
   log "kernelrelease   $KREL"
   log "build seconds   $BUILD_SECONDS"
   log "warnings        $(count_warnings)"
@@ -480,11 +522,21 @@ summary() {
 }
 
 main() {
+  # Reject an incomplete input set before --rebuild cleans or any download starts.
+  bash "$REPO_DIR/scripts/check-kernel-patches.sh" --patches "$PATCH_DIR" --quiet
+  # Before --rebuild removes the object tree and before a long compile: the
+  # headers package needs target-arch helpers on every run, cross host included.
+  prepare_headers_tools
   if [ "$HEADERS_ONLY" = 1 ]; then
     [ "$REBUILD" = 0 ] && [ "$FORCE_FETCH" = 0 ] || die "--headers-only cannot be used with --rebuild or --fetch"
     [ -s "$OBJ_DIR/include/config/kernel.release" ] || die "missing kernel.release under $OBJ_DIR"
     KREL=$(cat "$OBJ_DIR/include/config/kernel.release")
     [[ "$KREL" =~ ^[0-9][A-Za-z0-9._+-]*$ ]] || die "invalid kernelrelease: $KREL"
+    # Headers must come from a tree built with today's patch set, otherwise the
+    # exported headers describe a kernel nobody ships.
+    bash "$REPO_DIR/scripts/check-kernel-patches.sh" --patches "$PATCH_DIR" \
+      --expect "$OBJ_DIR/elish-patchset" --quiet \
+      || die "--headers-only: $OBJ_DIR was built from a different patch set; rebuild the kernel"
     export PATH="$TOOLS_DIR/usr/bin:$PATH"
     if [ -f "$OUT_DIR/Image.gz" ]; then
       cmp -s "$OBJ_DIR/arch/arm64/boot/Image.gz" "$OUT_DIR/Image.gz" || die "existing Image.gz does not match $OBJ_DIR"

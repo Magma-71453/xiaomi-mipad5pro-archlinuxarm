@@ -21,9 +21,12 @@
 #                  sidecars (default: --kernel-out)
 #
 # makepkg: used from the host when present (works unprivileged, CARCH=aarch64).
-# When the host has no makepkg (e.g. the Ubuntu 24.04 arm64 CI runner), the
-# script falls back to the aarch64 chroot at .build/aarch64-chroot through
-# `unshare --map-root-user`; nothing else on the host has to be Arch.
+# When the host has no makepkg (e.g. the Ubuntu 24.04 arm64 CI runner), it runs
+# inside the aarch64 chroot at .build/aarch64-chroot as an unprivileged builder
+# account, the same way scripts/build-local-pkgs.sh does: bootstrap, useradd and
+# makepkg all need real root, so that backend re-executes itself under sudo
+# instead of pretending to be root in a user namespace (makepkg refuses to run as
+# root, and mkdir below a root-owned chroot fails for an ordinary user).
 # =============================================================================
 set -euo pipefail
 
@@ -31,7 +34,10 @@ STAGE="init"
 trap 'rc=$?; echo "[build-kernel-pkg] FAILED stage=${STAGE} rc=${rc}" >&2' ERR
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 ROOT_DIR="${ROOT_DIR:-$REPO_DIR}"
+# sudo re-exec of the chroot backend replays the original command line.
+ORIG_ARGS=("$@")
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/.build}"
 CHROOT="${CHROOT:-$BUILD_DIR/aarch64-chroot}"
 
@@ -53,7 +59,10 @@ usage: build-kernel-pkg.sh --kernel-out <dir> --modroot <dir> [--headers-tar <fi
                  (default: --kernel-out)
   --help         show this help
 
-environment: ROOT_DIR BUILD_DIR CHROOT
+environment: ROOT_DIR BUILD_DIR CHROOT PKG_BACKEND
+  PKG_BACKEND   auto (default: host makepkg when present, else the chroot),
+                host, or chroot — the chroot backend re-executes under sudo
+                and runs makepkg as an unprivileged builder account
 EOF
 }
 
@@ -110,6 +119,34 @@ case "$KREL" in
 esac
 log "kernelrelease=$KREL"
 
+# --------------------------------------------------------------- backend -----
+# makepkg refuses to run as root, and the chroot backend needs real root (the
+# bootstrap is root-owned, useradd inside it, bind mount). Decide once, before
+# anything is written, so a run never leaves a tree half-owned by two users.
+use_chroot_backend() {
+  case "${PKG_BACKEND:-auto}" in
+    host)   return 1 ;;
+    chroot) return 0 ;;
+    auto)   ;;
+    *) die "PKG_BACKEND must be auto, host or chroot (got: $PKG_BACKEND)" ;;
+  esac
+  command -v makepkg >/dev/null 2>&1 || return 0
+  [ "$(id -u)" -eq 0 ]      # a root shell cannot use the host backend
+}
+
+if use_chroot_backend && [ "$(id -u)" -ne 0 ]; then
+  [ -z "${ELISH_KPKG_ROOT:-}" ] || die "chroot packaging still is not root after the sudo re-exec"
+  command -v sudo >/dev/null 2>&1 ||
+    die "chroot packaging needs root and sudo is not installed; install makepkg on the host instead"
+  log "chroot packaging needs root: re-executing under sudo"
+  exec sudo env ELISH_KPKG_ROOT=1 PKG_BACKEND=chroot \
+    ROOT_DIR="$ROOT_DIR" BUILD_DIR="$BUILD_DIR" CHROOT="$CHROOT" \
+    bash "$SELF" "${ORIG_ARGS[@]}"
+fi
+
+bash "$REPO_DIR/scripts/check-kernel-patches.sh" --patches "$REPO_DIR/configs/kernel/patches" \
+  --expect "$KERNEL_OUT/elish-patchset" --quiet
+
 # ------------------------------------------------------- prebuilt staging ----
 stage staging
 PREBUILT="$BUILD_DIR/linux-elish-prebuilt"
@@ -139,8 +176,16 @@ fi
 [ -d "$PREBUILT/headers/usr/src/linux-headers-$KREL" ] ||
   die "headers tree $PREBUILT/headers/usr/src/linux-headers-$KREL missing after staging"
 
+# linux-elish-headers is an aarch64 package whose scripts/ helpers run on the
+# device when an out-of-tree module is built. A build-host copy packages without
+# complaint and only fails there, so gate it with the same check the header
+# export and the rootfs install stage use.
+bash "$REPO_DIR/scripts/check-kernel-headers.sh" --root "$PREBUILT/headers" --krel "$KREL" --quiet \
+  || die "linux-elish-headers would not be usable on the device (see the check above)"
+
 # The PKGBUILD reads patches/, fragments/ and the base config next to itself.
 cp -a "$REPO_DIR/packages/local/linux-elish/PKGBUILD" "$STAGE_DIR/"
+cp -a "$REPO_DIR/scripts/check-kernel-patches.sh" "$STAGE_DIR/"
 cp -a "$REPO_DIR/configs/kernel/patches" "$STAGE_DIR/"
 cp -a "$REPO_DIR/configs/kernel/fragments" "$STAGE_DIR/"
 cp -a "$REPO_DIR/configs/kernel/config-postmarketos-qcom-sm8250.aarch64" "$STAGE_DIR/"
@@ -148,13 +193,15 @@ cp -a "$REPO_DIR/configs/kernel/config-postmarketos-qcom-sm8250.aarch64" "$STAGE
 mkdir -p "$OUT_DIR" "$COPY_TO" "$BUILD_DIR/local-pkgs-work"
 
 # --------------------------------------------------------------- makepkg -----
-# One command, two hosts: makepkg from the host when it exists, otherwise the
-# same binary inside the aarch64 chroot. Both run unprivileged (makepkg refuses
-# to run as root) and both get CARCH=aarch64 so `arch=('aarch64')` is satisfied.
+# Two backends, one command: makepkg from the host when it exists, otherwise the
+# same binary inside the aarch64 chroot. Both get CARCH=aarch64 so `arch=('aarch64')`
+# is satisfied; makepkg refuses to run as root, so the chroot backend runs it as an
+# unprivileged builder account.
 makepkg_args=(--force --nodeps --noconfirm --noprogressbar)
 
 run_makepkg() {
-  if command -v makepkg >/dev/null 2>&1; then
+  if ! use_chroot_backend; then
+    [ "$(id -u)" -ne 0 ] || die "makepkg refuses to run as root; run without sudo (or leave PKG_BACKEND=auto so the chroot backend handles it)"
     stage makepkg
     log "host makepkg: $(command -v makepkg)"
     ( cd "$STAGE_DIR" &&
@@ -165,28 +212,61 @@ run_makepkg() {
     return
   fi
 
-  # No makepkg on the host: package inside the aarch64 chroot. unshare maps us
-  # to uid 0 and bind-mounts only the staging tree, the output and the resolved
-  # prebuilt directory, so the chroot itself is left alone.
   stage makepkg-chroot
+  [ "$(id -u)" -eq 0 ] || die "chroot backend must run as root"
   [ -x "$CHROOT/usr/bin/makepkg" ] ||
-    die "no host makepkg and no $CHROOT/usr/bin/makepkg — install makepkg or build the chroot first"
-  command -v unshare >/dev/null 2>&1 || die "no makepkg and no unshare(1)"
-  log "chroot makepkg: $CHROOT"
-  mkdir -p "$CHROOT/mnt/elish-stage" "$CHROOT/mnt/elish-prebuilt" "$CHROOT/mnt/elish-out"
-  unshare --map-root-user --mount --propagation private --fork --pid --mount-proc \
-    bash -euo pipefail -c "
-      set -euo pipefail
-      mount --bind '$STAGE_DIR'   '$CHROOT/mnt/elish-stage'
-      mount --bind '$PREBUILT'    '$CHROOT/mnt/elish-prebuilt'
-      mount --bind '$OUT_DIR'     '$CHROOT/mnt/elish-out'
-      chroot '$CHROOT' /usr/bin/env -i \
-        PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin \
-        HOME=/tmp CARCH=aarch64 PKGDEST=/mnt/elish-out \
-        BUILDDIR=/tmp/pkgbuild SRCDEST=/tmp/srcdest \
-        ELISH_PREBUILT_DIR=/mnt/elish-prebuilt \
-        bash -c 'cd /mnt/elish-stage && makepkg ${makepkg_args[*]}'
-    "
+    die "no $CHROOT/usr/bin/makepkg — build the chroot (scripts/make-aarch64-chroot.sh) or install makepkg on the host"
+  command -v unshare >/dev/null 2>&1 || die "no unshare(1) (util-linux)"
+  [ -f "$REPO_DIR/scripts/chroot-dev.sh" ] || die "missing scripts/chroot-dev.sh"
+  log "chroot makepkg: $CHROOT (unprivileged builder account inside the chroot)"
+
+  # Everything makepkg reads and writes lives inside the chroot: the staging tree
+  # and a copy of the prebuilt artifacts (their host-side entries are absolute
+  # symlinks, which would dangle inside the chroot). No bind mount at all, so
+  # nothing can be left mounted and no host path is visible in the chroot.
+  local work="$CHROOT/tmp/elish-kpkg"
+  rm -rf -- "$work"
+  mkdir -p "$work/stage" "$work/out" "$work/build" "$work/src" \
+           "$work/prebuilt/dtbs/qcom" "$work/prebuilt/modinstall/lib/modules"
+  cp -a "$STAGE_DIR/." "$work/stage/"
+  # Image and the DTBs are symlinks in the prebuilt tree; inside the chroot the
+  # target has to be real bytes.
+  install -m0644 "$(realpath "$IMG")" "$work/prebuilt/Image"
+  for d in csot boe; do
+    install -m0644 "$(realpath "$KERNEL_OUT/dtbs/qcom/sm8250-xiaomi-elish-$d.dtb")" \
+      "$work/prebuilt/dtbs/qcom/sm8250-xiaomi-elish-$d.dtb"
+  done
+  cp -a "$MODROOT/lib/modules/$KREL" "$work/prebuilt/modinstall/lib/modules/"
+  # $PREBUILT/headers/usr is a symlink into --kernel-out when no headers tar was
+  # given; inside the chroot it has to be a real tree. Broken symlinks inside the
+  # kernel headers themselves are normal, so the copy stays -a, never -L.
+  mkdir -p "$work/prebuilt/headers"
+  if [ -L "$PREBUILT/headers/usr" ]; then
+    cp -a "$(realpath "$PREBUILT/headers/usr")" "$work/prebuilt/headers/"
+  else
+    cp -a "$PREBUILT/headers/." "$work/prebuilt/headers/"
+  fi
+  # Runs inside the chroot (scripts/chroot-dev.sh gives it a private /dev).
+  cat >"$work/run.sh" <<'GUEST'
+#!/bin/bash
+set -euo pipefail
+id -u builder >/dev/null 2>&1 || useradd -m -s /bin/bash builder
+chown -R builder:builder /tmp/elish-kpkg
+export CARCH=aarch64 PKGDEST=/tmp/elish-kpkg/out BUILDDIR=/tmp/elish-kpkg/build \
+       SRCDEST=/tmp/elish-kpkg/src ELISH_PREBUILT_DIR=/tmp/elish-kpkg/prebuilt
+exec /usr/bin/su -s /bin/bash builder -c \
+  'cd /tmp/elish-kpkg/stage && makepkg --force --nodeps --noconfirm --noprogressbar'
+GUEST
+  chmod 0755 "$work/run.sh"
+  bash "$REPO_DIR/scripts/chroot-dev.sh" "$CHROOT" -- /bin/bash /tmp/elish-kpkg/run.sh
+
+  shopt -s nullglob
+  local built=("$work"/out/*.pkg.tar.zst)
+  shopt -u nullglob
+  [ "${#built[@]}" -ge 1 ] || die "chroot makepkg produced no package in $work/out"
+  install -m0644 "${built[@]}" "$OUT_DIR/"
+  rm -rf -- "$work"
+  log "chroot makepkg: ${#built[@]} package(s) in $OUT_DIR"
 }
 
 run_makepkg
@@ -204,6 +284,15 @@ for p in "${pkgs[@]}"; do
   if [ "$(cd "$OUT_DIR" && pwd -P)" != "$(cd "$COPY_TO" && pwd -P)" ]; then
     install -m0644 "$p" "$COPY_TO/"
     install -m0644 "$p.sha256" "$COPY_TO/"
+  fi
+  # The chroot backend runs this stage as root: hand the packages and their
+  # sidecars back to the invoking account, so a later non-root run can replace
+  # them.
+  if [ -n "${SUDO_UID:-}" ] && [ -n "${SUDO_GID:-}" ]; then
+    for f in "$OUT_DIR/$(basename "$p")" "$OUT_DIR/$(basename "$p").sha256" \
+             "$COPY_TO/$(basename "$p")" "$COPY_TO/$(basename "$p").sha256"; do
+      if [ -e "$f" ]; then chown "$SUDO_UID:$SUDO_GID" "$f" || true; fi
+    done
   fi
 done
 
