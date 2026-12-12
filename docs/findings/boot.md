@@ -6,7 +6,7 @@ in order: U-Boot → ESP → kernel → initramfs → rootfs → PID 1 → GDM.
 | Layer | Handling | Source of truth |
 |---|---|---|
 | Panel | CSOT (`42_02_0a`, default) vs BOE (`35_02_0b`); the DTB lives on the ESP, not in `boot_b` | `scripts/make-esp-image.sh` loader entries |
-| U-Boot | mainline `v2026.10`, `qcom_defconfig` + `configs/uboot/elish.config` (no `qcom-phone.config` in v2026.10); EFI loader scans the ESP | `scripts/build-uboot.sh` |
+| U-Boot | mainline `v2026.10`, `qcom_defconfig` + `board/qualcomm/qcom-phone.config` + `configs/uboot/elish.config` (linked with GNU `ld.bfd`); EFI loader scans the ESP | `scripts/build-uboot.sh` |
 | ESP | 4K-sector FAT32, 384 MiB image on a 512 MiB partition, mounted `/boot` | `scripts/make-esp-image.sh`, `configs/rootfs/etc/fstab` |
 | `systemd-boot` | `loader.conf` + four entries, `devicetree` line per panel, `systemd.gpt_auto=no cma=256M` | ESP image |
 | kernel | `linux-elish` package: `vmlinuz` is the uncompressed `Image` (EFI stub) | `packages/local/linux-elish` |

@@ -1,7 +1,7 @@
 # Device verification record
 
 Items executed on a real Xiaomi Mi Pad 5 Pro (`xiaomi-elish`), with the result.
-Commands ran over SSH as the `elish` user, `<device-ip>` is a placeholder. Device
+For SSH checks, commands ran as the `elish` user; `<device-ip>` is a placeholder. Device
 addresses, SSIDs and MACs are never recorded.
 
 ## Verified automatically (2026-12-05)
@@ -52,22 +52,84 @@ when something disagrees, reproduce locally and add an entry to
 | Digital amp gain (B-174) | 8 × `865`, 8 × `Analog 20`, `0x6000` = `0x00008184` | `amixer -c0`, regmap readback |
 | Speaker silence root cause (B-176) | `0x2c04` = `0x00000670` on all eight amps, `Enable(1) failed` 400 → 0, audio present immediately after boot | read-only `dmesg` + regmap collection on a live device; kernel build timestamp matched the local commit |
 
+## Boot-chain acceptance, CSOT unit (2026-12-12)
+
+The U-Boot → ESP → packaged-kernel chain ran on the tablet on 2026-12-12 — the
+first device run of this chain in this record, and the items that were pending
+before it. This is one unit with the CSOT panel; no BOE unit was retested. The
+table keeps the reported result and names the kind of evidence for each row; the
+commands under "Retest commands" reproduce it, they were not re-run for this
+record.
+
+| Item | Result | Evidence |
+|---|---|---|
+| Boot chain | `boot_b` U-Boot → `systemd-boot` `262.2-1-arch` → entry `arch-elish-csot.conf` → kernel `7.2.0`, booted from slot `b` | device console, 2026-12-12 |
+| ESP | 384 MiB 4K-sector FAT32 image; loader, entries, kernel, initramfs and panel DTB were all read from it | same session |
+| First-boot resize | f2fs grew 2,097,152 → 51,250,944 blocks (8,589,934,592 → 209,923,866,624 B, 8 GiB → ≈195.5 GiB), `fsck_rc=0`, `resize_rc=0` (B-180) | `/var/log/resize.log` on the device |
+| Session | GDM auto-login → GNOME on Wayland | maintainer |
+| Panel | CSOT panel active, panel firmware reported `0x1A` | device report |
+| Pen and touch | pen and touch digitizers enumerated, touch usable by hand, on-screen keyboard used | maintainer interaction |
+| Remoteprocs | 3 running (`adsp`, `cdsp`, `slpi`) | device report |
+| Package manager | `pacman -Syu` including downloads completes with the Landlock sandbox enabled | maintainer |
+
+### First-install flash and restart (CSOT, verified-1328)
+
+The local `output/20261212/FLASH-LOG` records the gated `dtbo_b` erase and three
+successful flashes from `output/20261212/verified-1328/`: `boot/u-boot.img` → `boot_b`,
+`boot/esp-csot.img` → `esp`, and `gnome-rootfs/linux-rootfs-f2fs.img` → `linux`.
+The host session reported eight sparse chunks for the raw root image, all sent and
+written successfully. `Invalid sparse file format at header magic` was not fatal in
+this run; do not disregard it without a verified raw image, every chunk `OKAY` and
+a successful flash exit status.
+
+Only **after** those writes, `fastboot set_active b` reported unsupported. Because the
+commands were joined by `&&`, `fastboot reboot` was never executed. The maintainer
+physically restarted this tablet and it booted Linux. This does not show that the
+command switched slots, that another unit is already on `b`, or that a physical
+restart is a general recovery procedure. Do not repeat the writes.
+
+Evidence limits of this acceptance:
+
+- One unit, CSOT panel and CSOT DTB only; the BOE entry, BOE DTB and BOE panel
+  firmware are untested on hardware.
+- `fw 0x1A` says the CSOT firmware file in the image loaded; it says nothing about
+  the BOE file or about a CSOT unit with a different panel batch.
+- These results belong to the image recorded in `output/20261212/`. They do not
+  certify a build produced after this date, and no cloud/Actions image was run on
+  hardware.
+- This is a success after a bundle of U-Boot changes, not a bisect. An attempt
+  earlier the same day flashed `esp-csot.img` and stayed at the first logo,
+  restarting repeatedly, with no tty; it was recovered through the bootloader. No
+  serial log or image hash was kept from that run, so which stage looped is not
+  established (bug.md B-178). Do not quote this acceptance as proof of any single
+  U-Boot fix.
+- Do not substitute the parent `output/20261212/MANIFEST`: it predates the mapping
+  fix and also assigns `kernel/Image` to `boot_b` (B-185). The flash log names the
+  `verified-1328` subtree, whose manifest maps only `boot/u-boot.img` to `boot_b`.
+- Rows marked "maintainer" report manual use, not collected command output.
+
+### Accepted limitation — sporadic SLPI restart
+
+The `slpi` remoteproc restarts occasionally during use while `adsp` and `cdsp`
+stay up. It recovers on its own, sensors keep working afterwards, and it is
+accepted as-is for this image: no fix is applied and no workaround is claimed. If
+it becomes frequent, collect the `remoteproc`/`qcom_q6v5_pas` messages of the
+restart from the journal before changing anything.
+
 ## Pending with the U-Boot / ESP / packaged-kernel chain
 
 The following are **not** verified on a device and must not be reported as
-passing. They are the acceptance list for the next flash of `boot_b`, `esp` and
-`linux`:
+passing:
 
 | Item | Command | Expected |
 |---|---|---|
-| U-Boot boots `systemd-boot` from the ESP | power on | `systemd-boot` menu with `arch-elish-{csot,boe}` entries |
-| ESP is readable at 4K sectors | `bootctl status`, `findmnt /boot` | `/boot` mounted from `PARTLABEL=esp`, no I/O errors |
+| ESP mounted from its partition label | `findmnt /boot`, `bootctl status` | `/boot` from `PARTLABEL=esp`, no I/O errors, `linux-elish` entries listed |
 | `linux-elish` package ownership | `pacman -Q linux-elish linux-elish-headers` | both installed, `pacman -Qkk` reports 0 altered |
-| `mkinitcpio` hooks | `lsinitcpio /boot/initramfs-linux-elish.img \| grep -E 'fsck.f2fs|resize.f2fs|a650'` | f2fs tools and GPU firmware present |
-| First-boot resize through the hook | `cat /var/log/resize.log` | fsck rows `[Ok..]`, `fsck_rc=0 resize_rc=0` |
-| Landlock pacman sandbox | `sudo pacman -Syu` (or a package download) | downloads succeed with the sandbox enabled, no `DisableSandbox` in `/etc/pacman.conf` |
+| `mkinitcpio` hooks on the flashed image | `lsinitcpio /boot/initramfs-linux-elish.img \| grep -E 'fsck.f2fs|resize.f2fs|a650|/tr$'` | f2fs tools, GPU firmware and `tr` present (B-179/B-180) |
 | Reboot with `systemd.gpt_auto=no` | `systemctl --failed` after reboot | 0 failed units, no `boot.automount` (B-029) |
 | Kernel update without reflashing `boot_b` | `sudo pacman -U linux-elish-*.pkg.tar.zst` | initramfs regenerated by the hook, next boot uses the new kernel |
+| BOE panel chain | power on with the BOE DTB entry | panel output through the BOE entry and DTB |
+| Headers package helpers (B-183) | `file /usr/lib/modules/7.2.0/build/scripts/mod/modpost`, then `make -C /usr/lib/modules/7.2.0/build M=<module> modules` | `ARM aarch64` ELF, out-of-tree module build succeeds |
 
 ## Retest commands
 

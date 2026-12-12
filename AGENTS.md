@@ -70,7 +70,7 @@ restore them.
 | Path | Purpose |
 |---|---|
 | `configs/kernel/` | baseline config, `patches/0001`–`0007`, `fragments/` |
-| `configs/uboot/elish.config` | U-Boot delta on top of `qcom_defconfig` (no `qcom-phone.config` exists in v2026.10) |
+| `configs/uboot/elish.config` | U-Boot delta merged on top of `qcom_defconfig` + `board/qualcomm/qcom-phone.config` (linked with GNU `ld.bfd`, never `ld.lld`) |
 | `configs/rootfs/packages.list` | explicit package list; dependencies go to the resolver |
 | `configs/rootfs/{etc,usr,home}/` | rootfs overlay source of truth |
 | `configs/rootfs/etc/mkinitcpio.d/linux-elish.preset`, `usr/lib/initcpio/{install,hooks}/` | initramfs generation |
@@ -173,10 +173,13 @@ git status --porcelain
 git diff --stat
 ```
 
-`tests/run.sh` must print `9 step(s), 0 failed`. Steps (a)–(h) cover boot image
-build/verify, flash safety, hygiene, static checks, ESP + initcpio behaviour,
-setuid/setgid and archive gates, the Auto Rotate switch and `elish-autorotate`,
-and the f2fs first-boot gate, plus a drzee resolver step. `--resolve-only`
+`tests/run.sh` must print `9 step(s), 0 failed`. Steps (a)–(g) cover boot image
+build/verify, flash safety, hygiene, static checks, ESP + initcpio behaviour and
+the fail-closed boot payload verifier (`scripts/verify-boot-payload.sh`: ESP
+contents vs the release tree and the `boot_b` MANIFEST mapping; both run inside
+step (d)), setuid/setgid and archive gates, the Auto Rotate switch and
+`elish-autorotate`, and the f2fs first-boot gate, plus a drzee resolver step.
+`--resolve-only`
 touches the rolling package source and builds no image. Always say whether an
 output is from this run or historical.
 

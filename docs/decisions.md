@@ -115,7 +115,8 @@ change, and the initramfs had to carry a hand-written `/init` plus a busybox
 binary.
 
 **Decision.** `boot_b` carries mainline U-Boot `v2026.10`
-(`qcom_defconfig` + `configs/uboot/elish.config`; `qcom-phone.config` does not exist in v2026.10). U-Boot's
+(`qcom_defconfig` + `board/qualcomm/qcom-phone.config` + `configs/uboot/elish.config`,
+linked with GNU `ld.bfd` so `.bss` OVERLAY and `.efi_runtime_rel` stay intact). U-Boot's
 EFI loader boots `systemd-boot` from a 384 MiB FAT32 ESP image with 4096-byte
 logical sectors (`esp-csot.img` / `esp-boe.img`), flashed to the `esp` partition
 and mounted at `/boot`. The kernel is a real pacman package, `linux-elish`
