@@ -5,13 +5,13 @@
 #          packages -> mainline U-Boot (boot_b image) -> MANIFEST -> artifacts
 #
 #   No rootfs, no f2fs image, no ESP: those need root + loop devices and a big
-#   disk, and they are built by build-full-image.yml on a dedicated runner.
+#   disk, and build-full-image.yml builds them on a separate hosted runner.
 #
 #   Every path is passed explicitly; the scripts carry historical defaults
 #   (OUT_DIR=output/20261024/kernel, JOBS=16) that must never be used here.
 #     ROOT_DIR / REPO_DIR / BUILD_DIR / DL_DIR / OUT_DIR / MANIFEST
 #       -> scripts/build-kernel.sh
-#     JOBS <= runner vCPU (4 on ubuntu-24.04-arm)
+#     JOBS <= runner vCPU (4 on ubuntu-26.04-arm)
 #
 # Dependencies (each one read from the script, not guessed):
 #   scripts/build-kernel.sh   bc clang ld.lld llvm-ar llvm-nm llvm-objcopy pahole
@@ -21,7 +21,10 @@
 #                                   CONFIG_MODULE_SIG=y -> openssl / libssl-dev
 #   scripts/build-kernel-pkg.sh  makepkg inside an aarch64 chroot (bootstrap
 #                             download), tar/zstd/sha256sum
-#   scripts/build-uboot.sh    gcc (native aarch64) or clang+lld, bison flex swig
+#   scripts/build-uboot.sh    gcc + binutils (native aarch64, GNU ld.bfd) or
+#                             clang + binutils-aarch64-linux-gnu, which the
+#                             script itself fetches on x86_64; ld.lld is refused
+#                             for U-Boot (.bss OVERLAY). bison flex swig
 #                             python3-dev python3-setuptools libssl-dev
 #                             libgnutls28-dev uuid-dev (pylibfdt, binman, EFI)
 #   scripts/make-bootimg.py   python3 only (standard library)
@@ -56,7 +59,7 @@ concurrency:
 jobs:
   build-boot:
     name: build boot (kernel + packages + U-Boot)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 360
     steps:
       - name: Checkout
@@ -105,35 +108,34 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc clang lld llvm flex bison make dwarves device-tree-compiler \
+            bc clang lld llvm gcc binutils flex bison make pahole device-tree-compiler \
             libelf-dev libssl-dev openssl libncurses-dev \
             swig python3-dev python3-setuptools libgnutls28-dev uuid-dev \
             dosfstools mtools \
-            patch cpio zstd gzip libarchive-tools python3 perl curl tar
+            patch cpio zstd gzip libarchive-tools python3 perl curl tar rsync kmod gnupg pkg-config git
 
       - name: Verify toolchain is complete
         run: |
           set -euo pipefail
-          # Bare names (llvm-ar / llvm-nm / llvm-objcopy / ld.lld) are not always on
-          # PATH; add clang's real bin directory when one is missing.
-          clang_bin="$(dirname "$(readlink -f "$(command -v clang)")")"
-          if ! command -v llvm-nm >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
-            echo "$clang_bin" >> "$GITHUB_PATH"
-            export PATH="$clang_bin:$PATH"
-            echo "PATH += $clang_bin"
-          fi
+          # Use apt's LLVM, linker, and system Python, not the hosted tool cache.
+          echo /usr/bin >> "$GITHUB_PATH"
+          export PATH="/usr/bin:$PATH"
+          dpkg --compare-versions "$(pahole --version | sed 's/^v//')" ge 1.26
           missing=""
           for tool in clang ld.lld llvm-ar llvm-nm llvm-objcopy bc dtc flex bison \
                       make perl pahole python3 curl bsdtar cpio zstd gzip patch \
-                      swig mkfs.fat fsck.fat mcopy; do
+                      rsync depmod swig gcc ld ld.bfd mkfs.fat fsck.fat mcopy; do
             command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
           done
           if [ -n "$missing" ]; then
             echo "missing build tools:$missing" >&2
             exit 1
           fi
-          clang --version | head -1
-          ld.lld --version | head -1
+          clang --version | sed -n '1p'
+          ld.lld --version | sed -n '1p'
+          gcc --version | sed -n '1p'
+          # U-Boot is linked with GNU ld.bfd on every host; ld.lld is kernel-only.
+          ld.bfd --version | sed -n '1p'
           pahole --version
           dtc --version
           swig -version | sed -n '2p'
@@ -141,17 +143,11 @@ jobs:
       - name: Cache kernel source archive and U-Boot tarball
         uses: actions/cache@v6
         with:
-          path: .build/dl
-          # URLs and SHA256s are pinned inside scripts/build-kernel.sh and
-          # scripts/build-uboot.sh; both verify the archive after a cache hit.
-          key: sources-${{ runner.os }}-${{ hashFiles('scripts/build-kernel.sh', 'scripts/build-uboot.sh') }}
-
-      - name: Cache the U-Boot build tree
-        uses: actions/cache@v6
-        with:
-          path: .build/uboot
-          # Only saves work: build-uboot.sh is incremental and rebuilds what is stale.
-          key: uboot-${{ runner.os }}-${{ hashFiles('scripts/build-uboot.sh', 'configs/uboot/elish.config') }}
+          # Never cache the rolling drzee bootstrap or a compiled object tree.
+          path: |
+            .build/dl/linux-*.tar.gz
+            .build/dl/u-boot-*.tar.gz
+          key: sources-${{ hashFiles('scripts/build-kernel.sh', 'scripts/build-uboot.sh') }}
 
       - name: Build kernel (LLVM=1, out-of-tree)
         timeout-minutes: 300
@@ -169,70 +165,34 @@ jobs:
       - name: Prepare the aarch64 makepkg chroot
         # build-kernel-pkg.sh packages with the host makepkg, or - on a runner that
         # has none - with the makepkg inside .build/aarch64-chroot. The chroot is
-        # the same drzee bootstrap the rootfs build uses, plus base-devel.
+        # the drzee bootstrap plus base-devel, created by the one script a local
+        # build also runs: no host /dev bind, a minimal private /dev instead
+        # (audit #7, B-177).
         timeout-minutes: 30
         run: |
           set -euo pipefail
           bash scripts/build-rootfs.sh --resolve-only
           CHROOT="$GITHUB_WORKSPACE/.build/aarch64-chroot"
-          BASE_TAR="$GITHUB_WORKSPACE/.build/dl/drzee/archlinux-bootstrap-latest-aarch64.tar.zst"
-          [ -f "$BASE_TAR" ] || { echo "missing bootstrap tarball: $BASE_TAR" >&2; exit 1; }
-          sudo rm -rf "$CHROOT"
-          sudo mkdir -p "$CHROOT"
-          if bsdtar -tf "$BASE_TAR" | grep -qxE "(\./)?usr/bin/bash"; then
-            sudo bsdtar -xpf "$BASE_TAR" -C "$CHROOT" --numeric-owner
-          else
-            sudo bsdtar -xpf "$BASE_TAR" -C "$CHROOT" --numeric-owner --strip-components=1
-          fi
-          sudo cp /etc/resolv.conf "$CHROOT/etc/resolv.conf"
-          sudo tee "$CHROOT/etc/pacman.conf" >/dev/null <<'EOF'
-          [options]
-          Architecture = aarch64
-          ParallelDownloads = 5
-          SigLevel = Never
-          [core]
-          Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
-          [extra]
-          Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
-          [forge]
-          Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
-          EOF
-          sudo unshare --mount --propagation private bash -eu -s -- "$CHROOT" <<'GUEST'
-          chroot_dir=$1
-          mount --bind /dev "$chroot_dir/dev"
-          mkdir -p "$chroot_dir/proc"
-          mount -t proc proc "$chroot_dir/proc"
-          chroot "$chroot_dir" pacman -Sy --noconfirm --needed base-devel
-          GUEST
-          test -x "$CHROOT/usr/bin/makepkg" || { echo "makepkg missing from the chroot" >&2; exit 1; }
-          # makepkg refuses to run as root, so only prove the binary is there.
-          echo "chroot makepkg ready: $CHROOT/usr/bin/makepkg"
-          ls -l "$CHROOT/usr/bin/makepkg" "$CHROOT/usr/bin/fakeroot"
+          sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages base-devel
 
       - name: Build linux-elish and linux-elish-headers packages
         timeout-minutes: 90
         run: |
           set -euo pipefail
           kernel_out="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/kernel"
+          shopt -s nullglob
           headers=("$kernel_out"/linux-headers-*.tar.zst)
-          if [ "${#headers[@]}" -lt 1 ]; then
-            echo "kernel build produced no linux-headers-*.tar.zst in $kernel_out" >&2
-            exit 1
-          fi
-          bash scripts/build-kernel-pkg.sh \
+          [ "${#headers[@]}" -eq 1 ] || { echo 'expected one kernel headers archive' >&2; exit 1; }
+          PKG_BACKEND=chroot bash scripts/build-kernel-pkg.sh \
             --kernel-out "$kernel_out" \
             --modroot "$GITHUB_WORKSPACE/.build/kbuild/modinstall" \
             --headers-tar "${headers[0]}" \
             --out "$GITHUB_WORKSPACE/.build/local-pkgs" \
             --copy-to "$kernel_out"
-          shopt -s nullglob
-          pkgs=("$kernel_out"/linux-elish-*.pkg.tar.zst)
-          shopt -u nullglob
-          if [ "${#pkgs[@]}" -lt 1 ]; then
-            echo "no linux-elish package was produced in $kernel_out" >&2
-            exit 1
-          fi
-          printf '%s\n' "${pkgs[@]}"
+          kernel=("$kernel_out"/linux-elish-[0-9]*-aarch64.pkg.tar.zst)
+          [ "${#kernel[@]}" -eq 1 ] && [ -s "${kernel[0]/linux-elish-/linux-elish-headers-}" ] || {
+            echo 'expected kernel and matching headers packages' >&2; exit 1;
+          }
 
       - name: Build mainline U-Boot
         timeout-minutes: 60
@@ -251,12 +211,34 @@ jobs:
           python3 scripts/make-bootimg.py --verify --input "$img" > "$log"
           grep -qx 'verify.status = OK' "$log"
           grep -qx 'header.ramdisk_size = 0' "$log"
-          echo "u-boot.img: verify.status = OK, empty ramdisk"
+          # u-boot.inputs records the digest of the inputs that produced this
+          # image; recompute it from the checkout (script, config fragment, patch
+          # set, pinned tarball) so an image from other inputs is refused.
+          want=$(bash scripts/build-uboot.sh --print-inputs-digest)
+          got=$(sed -n 's/^inputs_sha256=//p' "output/$OUTPUT_DATE/boot/u-boot.inputs" 2>/dev/null)
+          [ -n "$got" ] || { echo "missing boot/u-boot.inputs: the U-Boot image has no recorded build inputs" >&2; exit 1; }
+          [ "$got" = "$want" ] \
+            || { echo "u-boot.img inputs $got != current $want; rebuild it instead of reusing the artifact" >&2; exit 1; }
+          # The stamp also binds the image bytes it was written for.
+          img_sha=$(sha256sum "$img" | cut -d' ' -f1)
+          stamp_sha=$(sed -n 's/^image_sha256=//p' "output/$OUTPUT_DATE/boot/u-boot.inputs")
+          [ "$img_sha" = "$stamp_sha" ] \
+            || { echo "u-boot.img sha256 $img_sha != recorded $stamp_sha; the image was swapped" >&2; exit 1; }
+          ( cd "output/$OUTPUT_DATE/boot" && sha256sum -c --quiet u-boot.img.sha256 )
+          echo "u-boot.img: verify.status = OK, empty ramdisk, inputs $want, image $img_sha"
 
       - name: Verify the compiled kernel (patches really landed)
         run: |
           set -euo pipefail
           kdir="output/$OUTPUT_DATE/kernel"
+          # All 0001-0007 must be in the compiled tree: a cached source tree or a
+          # fuzzy hunk can compile fine while silently missing a patch. nullglob +
+          # array, never `ls | head`, which SIGPIPEs under pipefail.
+          shopt -s nullglob
+          trees=("$GITHUB_WORKSPACE"/.build/kbuild/src/linux-*)
+          [ "${#trees[@]}" -eq 1 ] \
+            || { echo "expected exactly one kernel source tree, found ${#trees[@]}: ${trees[*]}" >&2; exit 1; }
+          bash scripts/check-kernel-patches.sh --patches configs/kernel/patches --tree "${trees[0]}"
           mods="$kdir/modules.tar.zst"
           mods_list="$RUNNER_TEMP/modules.list"
           trap 'rm -f "$mods_list"' EXIT
@@ -280,6 +262,10 @@ jobs:
           set -euo pipefail
           bash scripts/collect-manifest.sh --date "$OUTPUT_DATE"
           ( cd "output/$OUTPUT_DATE" && sha256sum -c SHA256SUMS )
+          # Boot-only deliverable: no ESP by design, and only boot/u-boot.img may
+          # be mapped to boot_b. Same verifier a local release runs.
+          bash scripts/verify-boot-payload.sh --release-dir "output/$OUTPUT_DATE" \
+            --manifest "output/$OUTPUT_DATE/MANIFEST" --allow-missing-esp
           {
             echo "### boot artifacts ($OUTPUT_DATE)"
             echo '~~~'
@@ -296,6 +282,8 @@ jobs:
           path: |
             output/${{ env.OUTPUT_DATE }}/boot/u-boot.img
             output/${{ env.OUTPUT_DATE }}/boot/u-boot.img.sha256
+            output/${{ env.OUTPUT_DATE }}/boot/u-boot.inputs
+            output/${{ env.OUTPUT_DATE }}/kernel/elish-patchset
             output/${{ env.OUTPUT_DATE }}/kernel/Image
             output/${{ env.OUTPUT_DATE }}/kernel/Image.gz
             output/${{ env.OUTPUT_DATE }}/kernel/dtbs/qcom/*.dtb

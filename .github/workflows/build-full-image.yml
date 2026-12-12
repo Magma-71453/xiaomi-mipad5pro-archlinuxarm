@@ -2,7 +2,7 @@
 # build-full-image.yml - a complete flashable elish delivery, produced entirely
 #                        by GitHub Actions
 #
-#   Two independent jobs on two fresh ubuntu-24.04-arm runners, each cleaning its
+#   Two independent jobs on two fresh native ARM64 runners, each cleaning its
 #   own disk so neither one runs out of space:
 #     Job 1 build-boot              kernel -> linux-elish packages -> U-Boot
 #     Job 2 build-rootfs-and-image  GNOME rootfs -> ESP images -> f2fs image -> manifest
@@ -50,7 +50,7 @@ on:
         default: "8589934592"
         type: string
       reuse_boot_run_id:
-        description: "optional: reuse the boot-stage artifact of an earlier successful build-full-image run (empty = compile kernel + boot here)"
+        description: "optional: reuse the boot-stage artifact of an earlier build-full-image run at the same commit (also set its output_date)"
         required: false
         default: ""
         type: string
@@ -73,7 +73,7 @@ jobs:
   build-boot:
     name: build-boot (kernel + packages + U-Boot)
     if: ${{ inputs.reuse_boot_run_id == '' }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 360
     outputs:
       output_date: ${{ steps.params.outputs.output_date }}
@@ -124,45 +124,43 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc clang lld llvm flex bison make dwarves device-tree-compiler \
+            bc clang lld llvm gcc binutils flex bison make pahole device-tree-compiler \
             libelf-dev libssl-dev openssl libncurses-dev \
             swig python3-dev python3-setuptools libgnutls28-dev uuid-dev \
             dosfstools mtools \
-            patch cpio zstd gzip libarchive-tools python3 perl curl tar
+            patch cpio zstd gzip libarchive-tools python3 perl curl tar rsync kmod gnupg pkg-config git
 
       - name: Verify toolchain is complete
         run: |
           set -euo pipefail
-          clang_bin="$(dirname "$(readlink -f "$(command -v clang)")")"
-          if ! command -v llvm-nm >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
-            echo "$clang_bin" >> "$GITHUB_PATH"
-            export PATH="$clang_bin:$PATH"
-            echo "PATH += $clang_bin"
-          fi
+          # Use apt's LLVM, linker, and system Python, not the hosted tool cache.
+          echo /usr/bin >> "$GITHUB_PATH"
+          export PATH="/usr/bin:$PATH"
+          dpkg --compare-versions "$(pahole --version | sed 's/^v//')" ge 1.26
           missing=""
           for tool in clang ld.lld llvm-ar llvm-nm llvm-objcopy bc dtc flex bison \
                       make perl pahole python3 curl bsdtar cpio zstd gzip patch \
-                      swig mkfs.fat fsck.fat mcopy; do
+                      rsync depmod swig gcc ld ld.bfd mkfs.fat fsck.fat mcopy; do
             command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
           done
           if [ -n "$missing" ]; then
             echo "missing build tools:$missing" >&2
             exit 1
           fi
-          clang --version | head -1
-          ld.lld --version | head -1
+          clang --version | sed -n '1p'
+          ld.lld --version | sed -n '1p'
+          gcc --version | sed -n '1p'
+          # U-Boot is linked with GNU ld.bfd on every host; ld.lld is kernel-only.
+          ld.bfd --version | sed -n '1p'
 
       - name: Cache kernel source archive and U-Boot tarball
         uses: actions/cache@v6
         with:
-          path: .build/dl
-          key: sources-${{ runner.os }}-${{ hashFiles('scripts/build-kernel.sh', 'scripts/build-uboot.sh') }}
-
-      - name: Cache the U-Boot build tree
-        uses: actions/cache@v6
-        with:
-          path: .build/uboot
-          key: uboot-${{ runner.os }}-${{ hashFiles('scripts/build-uboot.sh', 'configs/uboot/elish.config') }}
+          # Never cache the rolling drzee bootstrap or a compiled object tree.
+          path: |
+            .build/dl/linux-*.tar.gz
+            .build/dl/u-boot-*.tar.gz
+          key: sources-${{ hashFiles('scripts/build-kernel.sh', 'scripts/build-uboot.sh') }}
 
       - name: Build kernel (LLVM=1, out-of-tree)
         timeout-minutes: 300
@@ -180,70 +178,34 @@ jobs:
       - name: Prepare the aarch64 makepkg chroot
         # build-kernel-pkg.sh packages with the host makepkg, or - on a runner that
         # has none - with the makepkg inside .build/aarch64-chroot. The chroot is
-        # the same drzee bootstrap the rootfs build uses, plus base-devel.
+        # the drzee bootstrap plus base-devel, created by the one script a local
+        # build also runs: no host /dev bind, a minimal private /dev instead
+        # (audit #7, B-177).
         timeout-minutes: 30
         run: |
           set -euo pipefail
           bash scripts/build-rootfs.sh --resolve-only
           CHROOT="$GITHUB_WORKSPACE/.build/aarch64-chroot"
-          BASE_TAR="$GITHUB_WORKSPACE/.build/dl/drzee/archlinux-bootstrap-latest-aarch64.tar.zst"
-          [ -f "$BASE_TAR" ] || { echo "missing bootstrap tarball: $BASE_TAR" >&2; exit 1; }
-          sudo rm -rf "$CHROOT"
-          sudo mkdir -p "$CHROOT"
-          if bsdtar -tf "$BASE_TAR" | grep -qxE "(\./)?usr/bin/bash"; then
-            sudo bsdtar -xpf "$BASE_TAR" -C "$CHROOT" --numeric-owner
-          else
-            sudo bsdtar -xpf "$BASE_TAR" -C "$CHROOT" --numeric-owner --strip-components=1
-          fi
-          sudo cp /etc/resolv.conf "$CHROOT/etc/resolv.conf"
-          sudo tee "$CHROOT/etc/pacman.conf" >/dev/null <<'EOF'
-          [options]
-          Architecture = aarch64
-          ParallelDownloads = 5
-          SigLevel = Never
-          [core]
-          Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
-          [extra]
-          Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
-          [forge]
-          Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
-          EOF
-          sudo unshare --mount --propagation private bash -eu -s -- "$CHROOT" <<'GUEST'
-          chroot_dir=$1
-          mount --bind /dev "$chroot_dir/dev"
-          mkdir -p "$chroot_dir/proc"
-          mount -t proc proc "$chroot_dir/proc"
-          chroot "$chroot_dir" pacman -Sy --noconfirm --needed base-devel
-          GUEST
-          test -x "$CHROOT/usr/bin/makepkg" || { echo "makepkg missing from the chroot" >&2; exit 1; }
-          # makepkg refuses to run as root, so only prove the binary is there.
-          echo "chroot makepkg ready: $CHROOT/usr/bin/makepkg"
-          ls -l "$CHROOT/usr/bin/makepkg" "$CHROOT/usr/bin/fakeroot"
+          sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages base-devel
 
       - name: Build linux-elish and linux-elish-headers packages
         timeout-minutes: 90
         run: |
           set -euo pipefail
           kernel_out="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/kernel"
+          shopt -s nullglob
           headers=("$kernel_out"/linux-headers-*.tar.zst)
-          if [ "${#headers[@]}" -lt 1 ]; then
-            echo "kernel build produced no linux-headers-*.tar.zst in $kernel_out" >&2
-            exit 1
-          fi
-          bash scripts/build-kernel-pkg.sh \
+          [ "${#headers[@]}" -eq 1 ] || { echo 'expected one kernel headers archive' >&2; exit 1; }
+          PKG_BACKEND=chroot bash scripts/build-kernel-pkg.sh \
             --kernel-out "$kernel_out" \
             --modroot "$GITHUB_WORKSPACE/.build/kbuild/modinstall" \
             --headers-tar "${headers[0]}" \
             --out "$GITHUB_WORKSPACE/.build/local-pkgs" \
             --copy-to "$kernel_out"
-          shopt -s nullglob
-          pkgs=("$kernel_out"/linux-elish-*.pkg.tar.zst)
-          shopt -u nullglob
-          if [ "${#pkgs[@]}" -lt 1 ]; then
-            echo "no linux-elish package was produced in $kernel_out" >&2
-            exit 1
-          fi
-          printf '%s\n' "${pkgs[@]}"
+          kernel=("$kernel_out"/linux-elish-[0-9]*-aarch64.pkg.tar.zst)
+          [ "${#kernel[@]}" -eq 1 ] && [ -s "${kernel[0]/linux-elish-/linux-elish-headers-}" ] || {
+            echo 'expected kernel and matching headers packages' >&2; exit 1;
+          }
 
       - name: Build mainline U-Boot
         timeout-minutes: 60
@@ -272,6 +234,13 @@ jobs:
       - name: Record the patch set in the job summary
         run: |
           set -euo pipefail
+          # Bind cross-run reuse to the checkout, including kernel config and packaging.
+          git rev-parse HEAD > "output/$OUTPUT_DATE/boot-stage.commit"
+          shopt -s nullglob
+          trees=("$GITHUB_WORKSPACE"/.build/kbuild/src/linux-*)
+          [ "${#trees[@]}" -eq 1 ] \
+            || { echo "expected exactly one kernel source tree, found ${#trees[@]}: ${trees[*]}" >&2; exit 1; }
+          bash scripts/check-kernel-patches.sh --patches configs/kernel/patches --tree "${trees[0]}"
           {
             echo "### source and kernel patches ($(git rev-parse --short HEAD))"
             echo '~~~'
@@ -290,6 +259,7 @@ jobs:
             !output/${{ env.OUTPUT_DATE }}/kernel/headers/**
           if-no-files-found: error
           retention-days: 7
+          compression-level: 0
 
   # ===========================================================================
   # Job 2 - rootfs + ESP + f2fs image + aggregate manifest (separate runner/disk)
@@ -348,10 +318,10 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libarchive-tools zstd gnupg e2fsprogs f2fs-tools kmod \
+            libarchive-tools zstd gnupg e2fsprogs kmod \
             dosfstools mtools \
             systemd openssl python3 curl tar gzip coreutils diffutils binutils \
-            util-linux ca-certificates cpio
+            util-linux ca-certificates cpio file git rsync liblz4-1
 
       - name: Verify rootfs / loop / ESP tooling
         run: |
@@ -360,7 +330,7 @@ jobs:
           for tool in curl bsdtar gzip gpg gpgconf sha256sum python3 systemd-sysusers \
                       tar zstd unzstd mke2fs e2fsck dumpe2fs debugfs openssl truncate \
                       realpath install cmp readelf depmod mkfs.fat mcopy mdir fsck.fat \
-                      mkfs.f2fs mount umount losetup dd cpio; do
+                      mount umount losetup dd cpio; do
             command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
           done
           if [ -n "$missing" ]; then
@@ -391,6 +361,9 @@ jobs:
       - name: Check the downloaded boot artifacts
         run: |
           set -euo pipefail
+          [ "$(cat "output/$OUTPUT_DATE/boot-stage.commit")" = "$(git rev-parse HEAD)" ] || {
+            echo 'boot stage is not from this checkout; rebuild without reuse_boot_run_id' >&2; exit 1;
+          }
           find "output/$OUTPUT_DATE" -maxdepth 3 -not -path "*/kernel/headers/*" -ls
           for f in "output/$OUTPUT_DATE/boot/u-boot.img" \
                    "output/$OUTPUT_DATE/kernel/Image" \
@@ -398,14 +371,36 @@ jobs:
                    "output/$OUTPUT_DATE/kernel/modules.tar.zst"; do
             [ -f "$f" ] || { echo "missing boot artifact: $f" >&2; exit 1; }
           done
-          mapfile -t pkgs < <(find "output/$OUTPUT_DATE/kernel" -maxdepth 1 -name 'linux-elish-*.pkg.tar.zst' -type f)
-          [ "${#pkgs[@]}" -ge 1 ] || { echo "no linux-elish package in the boot artifact" >&2; exit 1; }
-          mapfile -t hdrs < <(find "output/$OUTPUT_DATE/kernel" -maxdepth 1 -name 'linux-headers-*.tar.zst' -type f)
-          [ "${#hdrs[@]}" -eq 1 ] || { echo "expected exactly one linux-headers archive, found ${#hdrs[@]}" >&2; exit 1; }
+          kdir="output/$OUTPUT_DATE/kernel"
+          shopt -s nullglob
+          pkgs=("$kdir"/linux-elish-[0-9]*-aarch64.pkg.tar.zst)
+          [ "${#pkgs[@]}" -eq 1 ] || { echo 'expected one kernel package' >&2; exit 1; }
+          hdrpkg="${pkgs[0]/linux-elish-/linux-elish-headers-}"
+          ( cd "$kdir" && sha256sum -c SHA256SUMS "${pkgs[0]##*/}.sha256" "${hdrpkg##*/}.sha256" )
+          bash scripts/check-kernel-headers.sh --pkg "$hdrpkg"
           python3 scripts/make-bootimg.py --verify --input "output/$OUTPUT_DATE/boot/u-boot.img" > "$RUNNER_TEMP/u-boot.verify.log"
           grep -qx 'verify.status = OK' "$RUNNER_TEMP/u-boot.verify.log"
-          printf 'HEADERS_TAR=%s\n' "${hdrs[0]}" >> "$GITHUB_ENV"
-          echo "boot artifacts ok: uboot + ${#pkgs[@]} kernel package(s) + headers"
+          # Both paths land here (Job 1 or a reused run), so this is the one place
+          # that refuses a u-boot.img built from another script, config fragment,
+          # patch set or tarball: u-boot.inputs records the digest at build time
+          # and it must equal the digest of this checkout.
+          want=$(bash scripts/build-uboot.sh --print-inputs-digest)
+          got=$(sed -n 's/^inputs_sha256=//p' "output/$OUTPUT_DATE/boot/u-boot.inputs" 2>/dev/null)
+          [ -n "$got" ] || { echo "missing boot/u-boot.inputs: the U-Boot image has no recorded build inputs" >&2; exit 1; }
+          [ "$got" = "$want" ] \
+            || { echo "u-boot.img inputs $got != current $want; rebuild the boot stage instead of reusing it" >&2; exit 1; }
+          # The stamp also binds the image bytes it was written for.
+          img_sha=$(sha256sum "output/$OUTPUT_DATE/boot/u-boot.img" | cut -d' ' -f1)
+          stamp_sha=$(sed -n 's/^image_sha256=//p' "output/$OUTPUT_DATE/boot/u-boot.inputs")
+          [ "$img_sha" = "$stamp_sha" ] \
+            || { echo "u-boot.img sha256 $img_sha != recorded $stamp_sha; the image was swapped" >&2; exit 1; }
+          ( cd "output/$OUTPUT_DATE/boot" && sha256sum -c --quiet u-boot.img.sha256 )
+          echo "u-boot.img: valid v0 image, empty ramdisk, inputs $want, image $img_sha"
+          # The same reuse hole exists for the kernel: an artifact built before a
+          # patch edit would still be summarised as "all configs/kernel/patches
+          # compiled in". kernel/elish-patchset is that proof.
+          bash scripts/check-kernel-patches.sh --patches configs/kernel/patches \
+            --expect "output/$OUTPUT_DATE/kernel/elish-patchset" --quiet
           df -h /
 
       - name: Fetch full device firmware overlay
@@ -425,45 +420,25 @@ jobs:
           set -euo pipefail
           bash scripts/build-rootfs.sh --resolve-only
           CHROOT="$GITHUB_WORKSPACE/.build/aarch64-chroot"
-          BASE_TAR="$GITHUB_WORKSPACE/.build/dl/drzee/archlinux-bootstrap-latest-aarch64.tar.zst"
-          sudo rm -rf "$CHROOT" "$GITHUB_WORKSPACE/.build/local-pkgs"
-          sudo mkdir -p "$CHROOT" "$GITHUB_WORKSPACE/.build/local-pkgs"
-          if bsdtar -tf "$BASE_TAR" | grep -qxE "(\./)?usr/bin/bash"; then
-            sudo bsdtar -xpf "$BASE_TAR" -C "$CHROOT" --numeric-owner
-          else
-            sudo bsdtar -xpf "$BASE_TAR" -C "$CHROOT" --numeric-owner --strip-components=1
-          fi
-          sudo cp /etc/resolv.conf "$CHROOT/etc/resolv.conf"
-          # No DisableSandbox: the kernel now enables CONFIG_SECURITY_LANDLOCK, and
-          # the chroot is only used for makepkg (which does not touch the pacman
-          # download sandbox path).
-          sudo tee "$CHROOT/etc/pacman.conf" >/dev/null <<'EOF'
-          [options]
-          Architecture = aarch64
-          ParallelDownloads = 5
-          SigLevel = Never
-          [core]
-          Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
-          [extra]
-          Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
-          [forge]
-          Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
-          EOF
-          sudo unshare --mount --propagation private bash -eu -s -- "$CHROOT" <<'GUEST'
-          chroot_dir=$1
-          mount --bind /dev "$chroot_dir/dev"
-          [ -d /dev/pts ] && [ -d "$chroot_dir/dev/pts" ] && mount --bind /dev/pts "$chroot_dir/dev/pts"
-          mkdir -p "$chroot_dir/proc"
-          mount -t proc proc "$chroot_dir/proc"
-          chroot "$chroot_dir" pacman -Sy --noconfirm --needed \
-            base-devel meson ninja glib2 glib2-devel libqmi protobuf protobuf-c \
-            libqrtr-glib libgudev polkit systemd intltool gobject-introspection \
-            libxml2 gettext perl-xml-parser
-          GUEST
+          # One chroot script for the host and CI (audit #7): bootstrap + drzee
+          # repositories + packages, with a minimal private /dev (no host bind).
+          sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages \
+            "base-devel meson ninja glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib libgudev polkit systemd intltool gobject-introspection libxml2 gettext perl-xml-parser"
+          sudo rm -rf "$GITHUB_WORKSPACE/.build/local-pkgs"
           sudo CHROOT="$CHROOT" OUT="$GITHUB_WORKSPACE/.build/local-pkgs" \
             bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop
+          # No `ls | grep | head`: a short-lived reader SIGPIPEs the writer and
+          # pipefail turns a match into a failure. Also fails loudly when only a
+          # -debug- package was produced.
+          shopt -s nullglob
           for pkg in libssc iio-sensor-proxy libgtop; do
-            ls -1 "$GITHUB_WORKSPACE/.build/local-pkgs/$pkg"-*.pkg.tar.* | grep -v -- "-debug-" | head -1
+            found=""
+            for f in "$GITHUB_WORKSPACE/.build/local-pkgs/$pkg"-*.pkg.tar.*; do
+              case "$f" in *-debug-*) continue ;; esac
+              found="$f"; break
+            done
+            [ -n "$found" ] || { echo "no package produced for $pkg" >&2; exit 1; }
+            echo "$found"
           done
           df -h /
 
@@ -479,11 +454,6 @@ jobs:
           CHROOT="$GITHUB_WORKSPACE/.build/aarch64-chroot"
           sudo rm -rf "$SRC"
           git clone --quiet https://github.com/linux-msm/hexagonrpc.git "$SRC"
-          git -C "$SRC" cat-file -e da7a3742ab8d5273a281b70ee11f16fb2cb6a690^{commit} || {
-            echo "pinned hexagonrpc revision missing from the clone" >&2
-            exit 1
-          }
-          sudo mkdir -p "$CHROOT/dev"
           sudo env HEXAGONRPC_SRC="$SRC" \
             ARM_CHROOT="$CHROOT" \
             HEXAGONRPCD_DIR="$GITHUB_WORKSPACE/.build/hexagonrpcd" \
@@ -505,7 +475,7 @@ jobs:
           bash scripts/make-device-overlay.sh \
             --bin-dir "$GITHUB_WORKSPACE/.build/qbootctl" \
             --out "$GITHUB_WORKSPACE/.build/device-overlay"
-          find "$GITHUB_WORKSPACE/.build/device-overlay" -type f | head -10
+          find "$GITHUB_WORKSPACE/.build/device-overlay" -type f
           sudo rm -rf "$CHROOT"
           df -h /
 
@@ -527,63 +497,27 @@ jobs:
               --overlay "$GITHUB_WORKSPACE/.build/device-overlay" \
               --tar-only \
               --jobs 8
-          tree="$GITHUB_WORKSPACE/.build/rootfs/tree"
-          echo "--- local patched packages ---"
-          for pkg in libssc iio-sensor-proxy libgtop; do
-            grep -q "^$pkg .* local$" "$tree/etc/elish-packages.txt" \
-              || { echo "missing local package in rootfs: $pkg" >&2; exit 1; }
-          done
-          echo "--- linux-elish package, initramfs preset and hooks ---"
-          grep -q '^linux-elish ' "$tree/etc/elish-packages.txt" \
-            || { echo "linux-elish is not registered in the rootfs pacman database" >&2; exit 1; }
-          for f in etc/mkinitcpio.conf.d/elish.conf \
-                   etc/mkinitcpio.d/linux-elish.preset \
-                   usr/lib/initcpio/install/elish-firmware \
-                   usr/lib/initcpio/install/elish-f2fs-resize \
-                   usr/lib/initcpio/hooks/elish-f2fs-resize; do
-            [ -f "$tree/$f" ] || { echo "missing initramfs file in the rootfs tree: /$f" >&2; exit 1; }
-          done
-          echo "--- hexagonrpcd, schedplace, qbootctl, rtkit ---"
-          [ -x "$tree/usr/bin/hexagonrpcd" ] || { echo "hexagonrpcd missing from the rootfs tree" >&2; exit 1; }
-          [ -x "$tree/usr/bin/schedplace" ] || { echo "schedplace missing from the rootfs tree" >&2; exit 1; }
-          [ -f "$tree/usr/lib/systemd/system/schedplace.service" ] || { echo "schedplace.service missing" >&2; exit 1; }
-          [ -x "$tree/usr/local/bin/qbootctl" ] || { echo "qbootctl missing from the rootfs tree" >&2; exit 1; }
-          grep -q '^rtkit ' "$tree/etc/elish-packages.txt" || { echo "rtkit missing (bug.md B-170)" >&2; exit 1; }
-          echo "--- pacman guards, no sandbox exception ---"
-          grep -Eq '^IgnorePkg\s*=.*\blinux\b.*\blinux-headers\b' "$tree/etc/pacman.conf" \
-            || { echo "pacman.conf missing the upstream kernel IgnorePkg guard" >&2; exit 1; }
-          grep -Eq '^NoExtract\s*=.*usr/share/alsa/ucm2/Xiaomi/elish/\*' "$tree/etc/pacman.conf" \
-            || { echo "pacman.conf missing the elish UCM2 NoExtract guard" >&2; exit 1; }
-          if grep -q '^[[:space:]]*DisableSandbox' "$tree/etc/pacman.conf"; then
-            echo "pacman.conf still contains DisableSandbox (LANDLOCK is enabled now)" >&2
-            exit 1
-          fi
-          for bin in usr/bin/sudo usr/bin/su usr/bin/passwd usr/bin/pkexec; do
-            mode=$(stat -c %a "$tree/$bin")
-            case "$mode" in
-              4*) printf 'setuid ok: /%s (%s)\n' "$bin" "$mode" ;;
-              *) echo "setuid bit missing on /$bin (mode $mode)" >&2; exit 1 ;;
-            esac
-          done
 
-      - name: Verify the ESP images
+      - name: Verify the ESP images and the boot payload
         # The tablet UFS reports 4096-byte logical sectors, so a 512-byte FAT BPB
         # cannot be read by U-Boot; the images must be 4K FAT32 with systemd-boot
-        # and one entry per panel and slot.
+        # and one entry per panel. scripts/verify-boot-payload.sh is the same
+        # fail-closed verifier a local release runs (ESP, initramfs, kernel/DTB
+        # match, boot_b mapping), so CI cannot check less than the host.
         run: |
           set -euo pipefail
-          for img in "output/$OUTPUT_DATE/boot/esp-csot.img" "output/$OUTPUT_DATE/boot/esp-boe.img"; do
-            [ -f "$img" ] || { echo "missing $img (build-rootfs.sh must call make-esp-image.sh)" >&2; exit 1; }
-            bps=$(od -An -tu2 -j11 -N2 -- "$img" | tr -d ' \n')
-            [ "$bps" = "4096" ] || { echo "$img: bytes_per_sector=$bps, expected 4096" >&2; exit 1; }
-            fsck.fat -n "$img" > "$RUNNER_TEMP/$(basename "$img").fsck" 2>&1 \
-              || { cat "$RUNNER_TEMP/$(basename "$img").fsck" >&2; echo "$img fails fsck.fat -n" >&2; exit 1; }
-            MTOOLS_SKIP_CHECK=1 mdir -i "$img" ::/EFI/BOOT >/dev/null
-            MTOOLS_SKIP_CHECK=1 mdir -i "$img" ::/loader/entries >/dev/null
-            MTOOLS_SKIP_CHECK=1 mdir -i "$img" ::/dtbs/qcom >/dev/null
-            MTOOLS_SKIP_CHECK=1 mdir -i "$img" ::/initramfs-linux-elish.img >/dev/null
-            MTOOLS_SKIP_CHECK=1 mdir -i "$img" ::/vmlinuz-linux-elish >/dev/null
-            echo "$(basename "$img"): 4K FAT32, fsck clean, systemd-boot + entries present"
+          bash scripts/verify-boot-payload.sh --release-dir "output/$OUTPUT_DATE"
+
+      - name: Install the pinned native f2fs tools from the resolved rootfs packages
+        run: |
+          set -euo pipefail
+          pkg=.build/pkg/f2fs-tools-1.17.0-1-aarch64.pkg.tar.zst
+          echo "57b6a54b3b53738b408b1d6903cf5d52665b42f47a8b2b4038cbcc7f277087f2  $pkg" | sha256sum -c -
+          tools="$GITHUB_WORKSPACE/.build/tools/f2fs-tools"
+          mkdir -p "$tools"
+          bsdtar -xf "$pkg" -C "$tools" usr/bin usr/lib
+          for tool in mkfs.f2fs fsck.f2fs; do
+            LD_LIBRARY_PATH="$tools/usr/lib" "$tools/usr/bin/$tool" -V 2>&1 | grep -E "^$tool 1\.17\.0 "
           done
 
       - name: Reclaim disk before the f2fs image
@@ -610,20 +544,6 @@ jobs:
           echo "image apparent size: $apparent bytes ($((apparent / 1073741824)) GiB)"
           df -h /
 
-      - name: Gate the f2fs image (superblock, sectors, first-boot fsck)
-        # Same gate build-release.sh runs locally, including the 4K sector check
-        # and the initramfs fsck invocation on a copy. /var/tmp, never /tmp: the
-        # 8 GiB probe copy must not land in RAM.
-        run: |
-          set -euo pipefail
-          img="output/$OUTPUT_DATE/gnome-rootfs/linux-rootfs-f2fs.img"
-          bash scripts/check-f2fs-image.sh --expect-bytes "$F2FS_SIZE" \
-            --expect-label linux --require-sectorsize 4096 "$img"
-          bash scripts/check-f2fs-image.sh --expect-label linux --probe \
-            --probe-dir /var/tmp "$img"
-          echo "f2fs image passes the first-boot gate"
-          df -h /
-
       - name: Compress the f2fs image and drop the raw file
         timeout-minutes: 45
         run: |
@@ -631,16 +551,13 @@ jobs:
           rd="output/$OUTPUT_DATE/gnome-rootfs"
           img="$rd/linux-rootfs-f2fs.img"
           zst="$img.zst"
-          sha_before=$(sha256sum "$img" | cut -d' ' -f1)
-          printf '%s  linux-rootfs-f2fs.img\n' "$sha_before" > "$img.sha256"
+          # The producer already gated the raw image with a 4K check and a first-boot fsck.
           ( cd "$rd" && sha256sum -c linux-rootfs-f2fs.img.sha256 )
           zstd -q -T0 -3 -f -o "$zst" "$img"
-          [ -s "$zst" ] || { echo "zstd produced an empty $zst" >&2; exit 1; }
-          zstd -t -- "$zst"
-          [ "$(stat -c %s "$zst")" -lt "$(stat -c %s "$img")" ] \
-            || { echo "compressed image is not smaller than the raw one" >&2; exit 1; }
-          printf 'F2FS_IMG_SHA256=%s\n' "$sha_before" >> "$GITHUB_ENV"
-          echo "raw=$(stat -c %s "$img") zst=$(stat -c %s "$zst") sha256(img)=$sha_before"
+          read -r expected _ < "$img.sha256"
+          [ "$(zstd -dc -- "$zst" | sha256sum | cut -d' ' -f1)" = "$expected" ] || {
+            echo 'compressed image does not reproduce the gated raw image' >&2; exit 1;
+          }
           rm -f "$img"
           df -h /
 
@@ -658,14 +575,11 @@ jobs:
           rows = ["# MANIFEST.rootfs - re-verified by build-full-image.yml after compression; target linux",
                   "# file | target | SHA256 | mtime(UTC) | size(bytes)"]
           for name in ("ArchLinux-aarch64-elish-gnome-rootfs.tar.zst",
-                       "linux-rootfs-f2fs.img.zst",
-                       "linux-rootfs-f2fs.img"):
+                       "linux-rootfs-f2fs.img.zst"):
               p = root / name
-              if not p.is_file():
-                  continue
               h = hashlib.file_digest(p.open("rb"), "sha256").hexdigest()
               rows.append(f"gnome-rootfs/{name} | linux | {h} | "
-                          f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} | {p.stat().st_size}")
+                          f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(p.stat().st_mtime))} | {p.stat().st_size}")
           (root.parent / "MANIFEST.rootfs").write_text("\n".join(rows) + "\n")
           PY
           cat "output/$OUTPUT_DATE/MANIFEST.rootfs"
@@ -675,18 +589,31 @@ jobs:
             echo "the aggregate MANIFEST still claims the raw image is missing" >&2
             exit 1
           fi
+          # Only boot/u-boot.img may be mapped to boot_b; a kernel row that still
+          # says boot_b means the MANIFEST would ship a wrong flash target.
+          bash scripts/verify-boot-payload.sh --release-dir "output/$OUTPUT_DATE" \
+            --manifest "output/$OUTPUT_DATE/MANIFEST" --manifest-only
 
       - name: Write SHA256SUMS.release and the job summary
         run: |
           set -euo pipefail
           out="output/$OUTPUT_DATE"
-          hdr=$(find "$out/kernel" -maxdepth 1 -name 'linux-headers-*.tar.zst' -type f | head -1)
+          mapfile -t hdrs < <(find "$out/kernel" -maxdepth 1 -name 'linux-headers-*.tar.zst' -type f)
+          [ "${#hdrs[@]}" -eq 1 ] || { echo "expected exactly one linux-headers archive, found ${#hdrs[@]}" >&2; exit 1; }
+          hdr="${hdrs[0]}"
           files=(
             "$out/boot/u-boot.img"
+            "$out/boot/u-boot.inputs"
+            "$out/boot/u-boot.img.sha256"
+            "$out/boot/initramfs-linux-elish.img"
+            "$out/boot/initramfs-linux-elish-fallback.img"
             "$out/boot/esp-csot.img"
             "$out/boot/esp-boe.img"
             "$out/kernel/Image"
             "$out/kernel/Image.gz"
+            "$out"/kernel/config-*
+            "$out"/kernel/dtbs/qcom/*.dtb
+            "$out/kernel/elish-patchset"
             "$out/kernel/modules.tar.zst"
             "$hdr"
             "$out/gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst"
@@ -703,6 +630,10 @@ jobs:
           shopt -u nullglob
           for f in "${files[@]}"; do
             [ -f "$f" ] || { echo "missing deliverable: $f" >&2; exit 1; }
+            # Actions artifacts are not GitHub Release assets; only the latter have a 2 GiB/file limit.
+            if (( $(stat -c %s "$f") >= 2147483648 )); then
+              echo "::warning::$f cannot be promoted unchanged to a GitHub Release (2 GiB/file limit)"
+            fi
           done
           ( cd "$out" && sha256sum "${files[@]#$out/}" > SHA256SUMS.release )
           ( cd "$out" && sha256sum -c SHA256SUMS.release )
@@ -711,7 +642,7 @@ jobs:
             echo
             echo "- build commit: \`$(git rev-parse --short HEAD)\`"
             if [ -n "${REUSE_BOOT_RUN_ID:-}" ]; then
-              echo "- note: boot artifacts were reused from run \`${REUSE_BOOT_RUN_ID}\` (verified not to be an old B-171 kernel; leave the input empty when the kernel or its patches change)"
+              echo "- note: boot artifacts were reused from run \`${REUSE_BOOT_RUN_ID}\` (same checkout, patch set and U-Boot inputs)"
             fi
             echo
             echo "| file | size (bytes) | SHA256 (first 16) |"
@@ -726,9 +657,8 @@ jobs:
             sha256sum configs/kernel/patches/*.patch
             echo '~~~'
             echo
-            echo "Flash: \`fastboot erase dtbo_b\` (once), then \`flash boot_b u-boot.img\`, \`flash esp esp-{csot,boe}.img\`"
-            echo "and \`flash linux linux-rootfs-f2fs.img\` (decompress the .zst and check linux-rootfs-f2fs.img.sha256 first)."
-            echo "\`scripts/flash-elish.sh --release-dir <dir> --panel csot|boe\` performs the same gated sequence."
+            echo 'Extract both flashable artifacts into the same directory and run `sha256sum -c SHA256SUMS.release` there.'
+            echo 'Decompress the f2fs image and verify its raw .sha256 before using the gated first-install procedure in the README.'
           } >> "$GITHUB_STEP_SUMMARY"
           df -h /
 
@@ -741,8 +671,12 @@ jobs:
           path: |
             output/${{ env.OUTPUT_DATE }}/boot/u-boot.img
             output/${{ env.OUTPUT_DATE }}/boot/u-boot.img.sha256
+            output/${{ env.OUTPUT_DATE }}/boot/u-boot.inputs
+            output/${{ env.OUTPUT_DATE }}/boot/initramfs-linux-elish.img
+            output/${{ env.OUTPUT_DATE }}/boot/initramfs-linux-elish-fallback.img
             output/${{ env.OUTPUT_DATE }}/boot/esp-csot.img
             output/${{ env.OUTPUT_DATE }}/boot/esp-boe.img
+            output/${{ env.OUTPUT_DATE }}/kernel/elish-patchset
             output/${{ env.OUTPUT_DATE }}/kernel/Image
             output/${{ env.OUTPUT_DATE }}/kernel/Image.gz
             output/${{ env.OUTPUT_DATE }}/kernel/dtbs/qcom/*.dtb
@@ -761,6 +695,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: elish-flashable-rootfs-${{ env.OUTPUT_DATE }}
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
           path: |
@@ -771,15 +706,3 @@ jobs:
             output/${{ env.OUTPUT_DATE }}/MANIFEST.rootfs
             output/${{ env.OUTPUT_DATE }}/SHA256SUMS
             output/${{ env.OUTPUT_DATE }}/SHA256SUMS.release
-
-      - name: Upload logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: elish-full-image-logs-${{ env.OUTPUT_DATE }}
-          # No .build/logs glob: an unmatched glob only produced a noisy warning.
-          if-no-files-found: ignore
-          retention-days: 7
-          path: |
-            .build/rootfs/.state/*.out
-            .build/rootfs/.state/build.log

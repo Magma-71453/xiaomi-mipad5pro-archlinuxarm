@@ -7,6 +7,8 @@
 #   (b) tests/test-flash-safety.sh  boot_b/esp/linux whitelist, dry-run, size gate
 #   (c) tests/test-hygiene.sh       repository cleanliness audit
 #   (d) tests/test-esp-and-initcpio.sh  4K FAT32 ESP image + elish-f2fs-resize hook
+#       tests/test-boot-payload.sh      fail-closed ESP payload + boot_b MANIFEST mapping
+#                                       (both run inside step (d), see esp_step)
 #   (e) tests/test-privileged-modes.sh  setuid/setgid restore and archive gate
 #   (f) tests/test-autorotate-toggle.sh Auto Rotate switch and the service behind it
 #   (g) tests/test-f2fs-image.sh        first-boot f2fs gate (real mkfs/sload/fsck)
@@ -160,6 +162,25 @@ static_checks() {
         printf '  ok  no unsafe mount --rbind or umount -l in scripts/ (B-177)\n'
     fi
 
+    # D-010/B-145: sload.f2fs corrupted large files, so a default build-rootfs.sh
+    # run must produce only the archive (+ boot/ESP) and the legacy sload image
+    # stage must stay behind an explicit --with-sload.
+    local brootfs="$REPO/scripts/build-rootfs.sh" brootfs_help
+    # Capture --help once and grep the text: `bash --help | grep -q` exits 141
+    # under pipefail whenever grep closes the pipe first, so that form fails at
+    # random (measured: 141 0 141 141 0 over five identical runs). A here-string
+    # keeps it pipe-free, so neither the failure nor the `!` inversion can race.
+    brootfs_help=$(bash "$brootfs" --help 2>/dev/null || true)
+    if grep -q '^SLOAD_IMAGE=0$' "$brootfs" \
+        && grep -q '^    --with-sload)' "$brootfs" \
+        && grep -q -- '--with-sload' <<< "$brootfs_help" \
+        && ! grep -q 'default 16G' <<< "$brootfs_help"; then
+        printf '  ok  build-rootfs.sh defaults to no sload.f2fs; the legacy stage is --with-sload only (D-010)\n'
+    else
+        printf '  FAIL build-rootfs.sh lost the archive-only default or the --with-sload opt-in (D-010/B-145)\n'
+        rc=1
+    fi
+
     # Audit #2: every source archive compiled into the shipped rootfs is pinned.
     local pkgbuild skips=0
     for pkgbuild in "$REPO"/packages/local/libssc/PKGBUILD "$REPO"/packages/local/iio-sensor-proxy/PKGBUILD; do
@@ -256,7 +277,9 @@ static_checks() {
     # fails here instead of mid-release.
     local helper
     for helper in setup-waydroid-touch.sh check-f2fs-image.sh build-uboot.sh \
-                  build-kernel-pkg.sh make-esp-image.sh; do
+                  build-kernel-pkg.sh make-esp-image.sh \
+                  check-kernel-patches.sh check-local-pkgs-cache.sh \
+                  check-kernel-headers.sh chroot-dev.sh make-aarch64-chroot.sh verify-boot-payload.sh; do
         if [ ! -f "$REPO/scripts/$helper" ]; then
             printf '  FAIL scripts/%s is missing\n' "$helper"
             rc=1
@@ -267,16 +290,46 @@ static_checks() {
             rc=1
         fi
     done
+
+    # The provenance gates that decide "is the cached build really built from this
+    # tree", plus workflow/local step parity: the kernel patch series (partial/fuzzy
+    # applies, stale stamps), the local package cache (stale or untracked packages
+    # reaching the rootfs), the kernel headers (aarch64 package carrying build-host
+    # Kbuild helpers, B-183) and the workflow step order (AGENTS.md §9).
+    # They keep their own fixtures, so they stay a sub-step to hold the printed
+    # step count stable.
+    local provenance
+    for provenance in test-kernel-patch-gate.sh test-local-pkgs-cache.sh \
+                      test-kernel-headers.sh test-build-parity.sh \
+                      test-manifest-provenance.sh test-release-preflight.sh; do
+        if bash "$REPO/tests/$provenance"; then
+            printf '  ok  %s\n' "$provenance"
+        else
+            printf '  FAIL %s\n' "$provenance"
+            rc=1
+        fi
+    done
     return "$rc"
 }
 
 printf '== elish test suite: %s ==\n' "$REPO"
+
+# Step (d) runs two scripts: the ESP/initcpio behaviour test and the boot payload
+# verifier the release and both workflows call. Keeping them in one printed step
+# preserves the documented 9-step count (AGENTS.md 7).
+esp_step() {
+    local rc=0
+    bash "$HERE/test-esp-and-initcpio.sh" || rc=1
+    bash "$HERE/test-boot-payload.sh" || rc=1
+    return "$rc"
+}
+
 step "static checks (bash -n, py_compile, policy assertions)" static_checks
 step "drzee repository and bootstrap dependency resolution" python3 "$HERE/test-drzee-resolve.py"
 step "(a) boot image v0 build + verify (U-Boot empty ramdisk)" bash "$HERE/test-bootimg.sh"
 step "(b) flash whitelist (boot_b/esp/linux) / dry-run / size gate" bash "$HERE/test-flash-safety.sh"
 step "(c) repository hygiene audit" bash "$HERE/test-hygiene.sh"
-step "(d) ESP image build + elish-f2fs-resize initcpio hook" bash "$HERE/test-esp-and-initcpio.sh"
+step "(d) ESP image build + elish-f2fs-resize initcpio hook + boot payload" esp_step
 step "(e) setuid/setgid restoration and archive gate" bash "$HERE/test-privileged-modes.sh"
 step "(f) auto-rotate switch wiring and service gating" bash "$HERE/test-autorotate-toggle.sh"
 step "(g) first-boot f2fs image gate" bash "$HERE/test-f2fs-image.sh"

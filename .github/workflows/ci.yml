@@ -58,7 +58,8 @@ jobs:
           # dosfstools + mtools: tests/test-esp-and-initcpio.sh builds real 4K FAT32
           #   ESP images and lists them with mdir, exactly like make-esp-image.sh
           sudo apt-get install -y --no-install-recommends \
-            cpio zstd libarchive-tools f2fs-tools dosfstools mtools
+            cpio zstd libarchive-tools f2fs-tools dosfstools mtools \
+            binutils file patch git python3 gjs gnome-settings-daemon-common gnome-shell-common libglib2.0-bin
 
       - name: Host regression suite (bash tests/run.sh)
         run: bash tests/run.sh
