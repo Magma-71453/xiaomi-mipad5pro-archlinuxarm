@@ -1,0 +1,34 @@
+#!/usr/bin/bash
+# Switch the panel between SDR (default) and BT.2100.
+#
+# The kernel publishes an HDR capable EDID plus Colorspace/HDR_OUTPUT_METADATA
+# on DSI-1 and tone maps PQ onto the panel, but Mutter has no UI for the colour
+# mode, so this wraps gdctl. SDR content in bt2100 sits at a quarter of the panel
+# peak by design; use it for HDR material, not as a desktop default.
+set -euo pipefail
+
+CONNECTOR=${ELISH_HDR_CONNECTOR:-DSI-1}
+
+usage() {
+    echo "usage: ${0##*/} [on|off|status]" >&2
+    echo "  on      switch ${CONNECTOR} to BT.2100" >&2
+    echo "  off     switch back to the default SDR mode" >&2
+    echo "  status  show the current and supported colour modes" >&2
+    exit 2
+}
+
+case "${1:-status}" in
+    on)
+        exec gdctl set -L -M "$CONNECTOR" --primary --color-mode bt2100
+        ;;
+    off)
+        exec gdctl set -L -M "$CONNECTOR" --primary --color-mode default
+        ;;
+    status)
+        exec gdctl show --verbose \
+            | grep -E 'color-mode|supported-color-modes'
+        ;;
+    *)
+        usage
+        ;;
+esac

@@ -1,0 +1,16 @@
+# GNOME Shell on elish: schema defaults rather than the system dconf database.
+#
+# Quick settings need one switch this hardware does not get for free. GNOME's
+# built-in Auto Rotate toggle (js/ui/status/autoRotate.js) is only visible when
+# mutter reports panel-orientation-managed, and mutter derives that from the
+# seat's touch-mode (SW_TABLET_MODE). The Mi Pad 5 Pro has no tablet-mode
+# switch, so the extension adds the same toggle bound to the same key
+# (org.gnome.settings-daemon.peripherals.touchscreen orientation-lock).
+#
+# The default belongs here and not in /etc/dconf/db/local.d: dconf values from a
+# system database shadow the user's, and list keys are not merged, so an
+# enabled-extensions in the system database would also stop the user from
+# enabling any other extension in the Extensions app. As a schema default the
+# user's own choice still wins.
+[org.gnome.shell]
+enabled-extensions=['elish-autorotate@elish']

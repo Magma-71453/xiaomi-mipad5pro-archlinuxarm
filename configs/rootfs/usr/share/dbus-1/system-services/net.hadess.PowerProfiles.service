@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=net.hadess.PowerProfiles
+Exec=/usr/local/bin/elish-powerprofiles
+User=root
+SystemdService=elish-powerprofiles.service

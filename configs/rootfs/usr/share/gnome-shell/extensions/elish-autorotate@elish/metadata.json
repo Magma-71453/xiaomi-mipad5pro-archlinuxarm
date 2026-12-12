@@ -1,0 +1,6 @@
+{
+  "uuid": "elish-autorotate@elish",
+  "name": "Auto Rotate",
+  "description": "Adds the Auto Rotate switch to the quick settings menu. The switch drives org.gnome.settings-daemon.peripherals.touchscreen orientation-lock, the key mutter and the elish-autorotate service already follow.",
+  "shell-version": ["51"]
+}

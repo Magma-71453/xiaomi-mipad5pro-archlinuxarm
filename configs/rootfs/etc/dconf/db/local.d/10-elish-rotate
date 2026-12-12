@@ -1,0 +1,11 @@
+# Manual rotation for the case where the accelerometer path is unavailable:
+# elish-autorotate drives rotation normally (bug.md B-162) and is switched from
+# the quick settings Auto Rotate toggle, which writes
+# org.gnome.settings-daemon.peripherals.touchscreen orientation-lock.
+[org/gnome/settings-daemon/plugins/media-keys]
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/elish-rotate/']
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/elish-rotate]
+name='Rotate screen'
+command='/usr/local/bin/elish-rotate next'
+binding='<Control><Alt>r'

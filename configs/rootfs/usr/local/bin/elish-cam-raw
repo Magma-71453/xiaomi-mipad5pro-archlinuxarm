@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Capture one RAW10 frame from the rear OV13B10 over the mainline CAMSS RDI path:
+#   ov13b10 -> CSIPHYn -> CSIDn -> VFEn RDIx -> /dev/videoN
+#
+# The entities are read back from the media graph instead of being hardcoded.
+# Every pad must carry the sensor buis format: a different Bayer order (SGBRG vs
+# SGRBG) fails link_validate and the kernel only reports
+# "Failed to start media pipeline: -32" when STREAMON is attempted.
+#
+# Usage: elish-cam-raw [-o FILE] [-n FRAMES] [-d WxH] [-s SENSOR] [-p BMFF]
+#   -o FILE   output, default /tmp/cam-raw.bin
+#   -n N      frames, default 1
+#   -d WxH    sensor mode, default 4208x3120
+#   -s NAME   sensor driver name, default ov13b10
+#   -p FMT    media bus format, default SGRBG10_1X10
+#   -C        configure the pipeline only, do not capture
+set -euo pipefail
+
+out=/tmp/cam-raw.bin frames=1 size=4208x3120 sensor=ov13b10 mbus=SGRBG10_1X10
+media=/dev/media0 capture=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) out=$2; shift 2 ;;
+        -n) frames=$2; shift 2 ;;
+        -d) size=$2; shift 2 ;;
+        -s) sensor=$2; shift 2 ;;
+        -p) mbus=$2; shift 2 ;;
+        -C) capture=0; shift ;;
+        -h|--help) sed -n "2,18p" "${BASH_SOURCE[0]}" | sed "s/^# \{0,1\}//"; exit 0 ;;
+        *) printf 'error: unknown argument %s\n' "$1" >&2; exit 2 ;;
+    esac
+done
+
+for tool in media-ctl v4l2-ctl; do
+    command -v "$tool" >/dev/null || { printf 'error: %s is required (v4l-utils)\n' "$tool" >&2; exit 1; }
+done
+
+entity_of() { grep -oE "^- entity [0-9]+: $1 " | sed -E "s/^- entity [0-9]+: //; s/ +$//" ; }
+
+topo=$(media-ctl -d "$media" -p)
+
+# "ov13b10 20-0010": the driver name plus the cci bus and address.
+sensor_entity=$(printf '%s\n' "$topo" | entity_of "$sensor [0-9a-f]+-[0-9a-f]+" | head -1)
+[ -n "$sensor_entity" ] || { printf 'error: no %s entity under %s\n' "$sensor" "$media" >&2; exit 1; }
+
+# The entity that consumes the sensor on its sink pad.
+csiphy=$(printf '%s\n' "$topo" | awk -v s="\"$sensor_entity\":0" '
+    /^- entity [0-9]+:/ { name=$4 }
+    index($0, s) { print name; exit }')
+[ -n "$csiphy" ] || { printf 'error: %s is not linked to a csiphy\n' "$sensor_entity" >&2; exit 1; }
+
+block_of() { printf '%s\n' "$topo" | sed -n "/^- entity [0-9]*: $1 /,/^\$/p"; }
+
+# An already enabled link on the csiphy output wins: a SOURCE pad drives one
+# csid at a time, so re-linking it elsewhere only fails with EBUSY.
+csid=$(block_of "$csiphy" | grep '\[ENABLED' | grep -oE 'msm_csid[0-9]+' | head -1 || true)
+rdi=
+
+# Verified pairings on elish. The media graph reports csiphy1 -> csid0 when its
+# links are half torn down, which does not capture, so trust these first.
+if [ -z "$csid" ] || [ "$csiphy" = msm_csiphy1 ]; then
+    case "$csiphy" in
+        msm_csiphy1) csid=msm_csid1; rdi=msm_vfe1_rdi0 ;;
+        msm_csiphy4) csid=msm_csid0; rdi=msm_vfe0_rdi0 ;;
+    esac
+fi
+[ -n "$csid" ] || csid=$(block_of "$csiphy" | grep -oE 'msm_csid[0-9]+' | sort -u | head -1 || true)
+[ -n "$csid" ] || { printf 'error: %s links to no csid\n' "$csiphy" >&2; exit 1; }
+
+[ -n "$rdi" ] || rdi=$(block_of "$csid" | grep '\[ENABLED' | grep -oE 'msm_vfe[0-9]+_rdi[0-9]+' | head -1 || true)
+[ -n "$rdi" ] || rdi=$(block_of "$csid" | grep -oE 'msm_vfe[0-9]+_rdi[0-9]+' | head -1 || true)
+[ -n "$rdi" ] || { printf 'error: %s links to no vfe rdi\n' "$csid" >&2; exit 1; }
+
+video_name=$(printf '%s\n' "$topo" | grep -A20 "^- entity [0-9]*: $rdi " | grep -oE "msm_vfe[0-9]+_video[0-9]+" | head -1)
+[ -n "$video_name" ] || { printf 'error: %s links to no video node\n' "$rdi" >&2; exit 1; }
+
+video=$(printf '%s\n' "$topo" | grep -A6 "^- entity [0-9]*: $video_name " | grep -oE "/dev/video[0-9]+" | head -1)
+[ -n "$video" ] || { printf 'error: cannot resolve %s to a device node\n' "$video_name" >&2; exit 1; }
+
+printf 'sensor=%s csiphy=%s csid=%s rdi=%s video=%s\n' \
+    "$sensor_entity" "$csiphy" "$csid" "$rdi" "$video"
+
+# Never tear a link down to make room: disabling links while a pipeline is
+# still streaming leaves camss use-after-free and reboots the device. Each
+# sensor has its own csiphy/csid/vfe triple, so no teardown should be needed.
+
+fmt=$mbus/$size
+media-ctl -d "$media" --set-v4l2 "\"$csiphy\":0[fmt:$fmt]"
+media-ctl -d "$media" --set-v4l2 "\"$csiphy\":1[fmt:$fmt]"
+enable_link() {
+    src=$1 dst=$2
+    media-ctl -d "$media" --link "\"$src\":1 -> \"$dst\":0[1]" 2>/dev/null && return 0
+    printf 'error: %s:1 -> %s:0 is busy; another capture still holds the graph (reboot to clear it)\n' \
+        "$src" "$dst" >&2
+    exit 1
+}
+enable_link "$csiphy" "$csid"
+media-ctl -d "$media" --set-v4l2 "\"$csid\":0[fmt:$fmt]"
+media-ctl -d "$media" --set-v4l2 "\"$csid\":1[fmt:$fmt]"
+enable_link "$csid" "$rdi"
+media-ctl -d "$media" --set-v4l2 "\"$rdi\":0[fmt:$fmt]"
+media-ctl -d "$media" --set-v4l2 "\"$rdi\":1[fmt:$fmt]"
+
+[ "$capture" = 1 ] || { printf 'pipeline configured; stream with: v4l2-ctl -d %s --stream-mmap --stream-count=%s --stream-to=%s\n' "$video" "$frames" "$out"; exit 0; }
+
+# The video node keeps its own default (UYVY 1080p on a fresh VFE RDI), so it
+# must be told the RAW format as well or streamon fails with -EPIPE.
+case "$mbus" in
+    *10_1X10*) pixfmt=pgAA ;;
+    *) pixfmt= ;;
+esac
+if [ -n "$pixfmt" ]; then
+    v4l2-ctl -d "$video" --set-fmt-video="width=${size%x*},height=${size#*x},pixelformat=$pixfmt"
+fi
+
+v4l2-ctl -d "$video" --stream-mmap --stream-count="$frames" --stream-to="$out"
+
+bytes=$(stat -c %s "$out")
+actual=$(printf '%s\n' "$size" | tr x /)
+printf 'captured %s bytes to %s (mode %s, %s frames)\n' "$bytes" "$out" "$size" "$frames"

@@ -1,0 +1,15 @@
+[Unit]
+Description=Configure the system Flathub remote
+ConditionPathExists=!/var/lib/flatpak/.elish-remote
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flatpak remote-add --if-not-exists --system flathub https://flathub.org/repo/flathub.flatpakrepo
+ExecStartPost=/usr/bin/touch /var/lib/flatpak/.elish-remote
+TimeoutStartSec=60s
+Restart=on-failure
+RestartSec=30s

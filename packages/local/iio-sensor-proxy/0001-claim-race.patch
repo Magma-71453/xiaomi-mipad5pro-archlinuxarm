@@ -1,0 +1,18 @@
+--- a/src/iio-sensor-proxy.c	2026-12-05 00:04:43.504444991 +0000
++++ b/src/iio-sensor-proxy.c	2026-12-05 00:38:32.355014811 +0000
+@@ -541,8 +541,13 @@
+ 				g_ptr_array_add (data->sensor_startup_dbus_invocations_delayed[driver_type],
+ 						 invocation);
+ 			} else {
+-				/* Client added while sensor is active already, can return the
+-				 * invocation immediately. */
++				/* Either the client is added while the sensor is active already,
++				 * or an earlier claim raced the initial discovery and left a client
++				 * behind without ever starting the sensor. That second case is not
++				 * recoverable later: this branch is taken for every further client,
++				 * so the device would stay disabled for the whole session.
++				 * Polling is idempotent, ask for it unconditionally. */
++				driver_set_polling (sensor_device, TRUE);
+ 				g_dbus_method_invocation_return_value (invocation, NULL);
+ 			}
+ 		} else {

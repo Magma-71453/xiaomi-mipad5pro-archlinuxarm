@@ -1,0 +1,340 @@
+#!/usr/bin/python3
+"""Expose SM8250 cpufreq profiles via the power-profiles-daemon API."""
+
+import argparse
+from dataclasses import dataclass
+import fcntl
+import json
+from pathlib import Path
+import signal
+import sys
+
+
+PROFILES = ("performance", "balanced", "power-saver")
+ENDPOINTS = (
+    ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles"),
+    ("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"),
+)
+CPUFREQ = "devices/system/cpu/cpufreq"
+MIN = "scaling_min_freq"
+MAX = "scaling_max_freq"
+RATE = "schedutil/rate_limit_us"
+INTERFACE = """
+<node>
+  <interface name="{name}">
+    <property name="ActiveProfile" type="s" access="readwrite"/>
+    <property name="Profiles" type="aa{{sv}}" access="read"/>
+    <property name="PerformanceDegraded" type="s" access="read"/>
+    <property name="ActiveProfileHolds" type="aa{{sv}}" access="read"/>
+    <method name="HoldProfile">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="reason" type="s" direction="in"/>
+      <arg name="application_id" type="s" direction="in"/>
+      <arg name="cookie" type="u" direction="out"/>
+    </method>
+    <method name="ReleaseProfile">
+      <arg name="cookie" type="u" direction="in"/>
+    </method>
+  </interface>
+</node>
+"""
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def read_value(path):
+    return int(path.read_text().strip())
+
+
+@dataclass
+class Policy:
+    name: str
+    maximum: int
+    cpus: str
+
+
+class CpuFreq:
+    def __init__(self, dry_run):
+        self.base = Path("/sys") / CPUFREQ
+        self.snapshot = Path("/run/elish-powerprofiles/original.json")
+        self.dry_run = dry_run
+        self.lock = None
+        self.active = "balanced"
+        self.policies = []
+        self.original = {}
+
+    def discover(self):
+        for path in sorted(self.base.glob("policy[0-9]*")):
+            try:
+                maximum = read_value(path / "cpuinfo_max_freq")
+                cpus = (path / "related_cpus").read_text().strip()
+                values = {f"{path.name}/{key}": read_value(path / key) for key in (MIN, MAX)}
+            except (OSError, ValueError) as error:
+                log(f"warning: skipping {path}: {error}")
+                continue
+            self.policies.append(Policy(path.name, maximum, cpus))
+            self.original.update(values)
+            self.read_rate(f"{path.name}/{RATE}")
+        self.read_rate(RATE)
+        if not self.policies:
+            log(f"warning: no usable cpufreq policies under {self.base}")
+            return
+        tiers = sorted({policy.maximum for policy in self.policies})
+        self.fast = [policy for policy in self.policies if policy.maximum > tiers[0]]
+        if len(tiers) == 1:
+            log(f"warning: only one cpufreq tier ({tiers[0]} kHz); no big/prime limits")
+        else:
+            for policy in self.policies:
+                tier = "little" if policy.maximum == tiers[0] else "big/prime"
+                log(f"{policy.name}: {tier}, {policy.maximum} kHz, CPUs {policy.cpus}")
+
+    def read_rate(self, key):
+        try:
+            self.original[key] = read_value(self.base / key)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as error:
+            log(f"warning: cannot read {self.base / key}: {error}")
+
+    def prepare(self):
+        self.discover()
+        if not self.policies:
+            return
+        if not self.dry_run:
+            self.snapshot.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            self.lock = (self.snapshot.parent / "lock").open("a")
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # Read the baseline again under the writer lock.
+            self.original.clear()
+            self.policies.clear()
+            self.discover()
+        try:
+            saved = json.loads(self.snapshot.read_text())
+        except FileNotFoundError:
+            return
+        if not isinstance(saved, dict):
+            raise ValueError(f"invalid snapshot {self.snapshot}")
+        current = self.original.copy()
+        for key in self.original.keys() & saved.keys():
+            if type(saved[key]) is not int or saved[key] < 0:
+                raise ValueError(f"invalid snapshot value for {key}")
+            self.original[key] = saved[key]
+        if current != self.original:
+            self.active = next((profile for profile in PROFILES
+                                if current == self.targets(profile)), "unknown")
+
+    def save(self):
+        # Replace the snapshot atomically before any sysfs write.
+        temporary = self.snapshot.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self.original, sort_keys=True, indent=2) + "\n")
+        temporary.replace(self.snapshot)
+
+    def targets(self, profile):
+        desired = self.original.copy()
+        if profile == "balanced" or not self.policies:
+            return desired
+        for policy in self.fast:
+            minimum = f"{policy.name}/{MIN}"
+            maximum = f"{policy.name}/{MAX}"
+            if profile == "performance":
+                desired[minimum] = desired[maximum] = policy.maximum
+            else:
+                desired[maximum] = policy.maximum * 60 // 100
+                desired[minimum] = min(desired[minimum], desired[maximum])
+        rate = 500 if profile == "performance" else 10000
+        for key in desired:
+            if key.endswith(RATE):
+                desired[key] = rate
+        return desired
+
+    def changes(self, desired):
+        for policy in self.policies:
+            minimum, maximum = (f"{policy.name}/{key}" for key in (MIN, MAX))
+            try:
+                current_max = read_value(self.base / maximum)
+            except (OSError, ValueError) as error:
+                log(f"warning: cannot order limits for {policy.name}: {error}")
+                current_max = desired[maximum]
+            # Expand the range before applying a limit that crosses its current bounds.
+            order = (maximum, minimum) if desired[minimum] > current_max else (minimum, maximum)
+            for key in order:
+                yield key, desired[key]
+        for key, value in desired.items():
+            if key.endswith(RATE):
+                yield key, value
+
+    def apply(self, profile):
+        old = self.active
+        written = planned = errors = 0
+        desired = self.targets(profile)
+        changes = []
+        for key, value in self.changes(desired):
+            path = self.base / key
+            try:
+                if read_value(path) != value:
+                    changes.append((path, value))
+            except (OSError, ValueError) as error:
+                log(f"warning: cannot read {path}: {error}")
+                errors += 1
+        if changes and not self.dry_run:
+            try:
+                self.save()
+            except OSError as error:
+                log(f"warning: cannot save {self.snapshot}: {error}")
+                errors += len(changes)
+                changes.clear()
+        for path, value in changes:
+            if self.dry_run:
+                print(f"{path} = {value}")
+                planned += 1
+                continue
+            try:
+                path.write_text(f"{value}\n")
+                written += 1
+            except OSError as error:
+                log(f"warning: cannot write {path}: {error}")
+                errors += 1
+        if profile == "balanced" and not errors and not self.dry_run and self.lock:
+            try:
+                self.snapshot.unlink(missing_ok=True)
+            except OSError as error:
+                log(f"warning: cannot remove {self.snapshot}: {error}")
+                errors += 1
+        self.active = profile
+        planned_summary = f", {planned} planned (dry-run)" if self.dry_run else ""
+        log(f"{old} -> {profile}: {written} paths written{planned_summary}, {errors} errors")
+        return not errors
+
+
+def serve(cpu):
+    from gi.repository import Gio, GLib, GLibUnix
+
+    loop = GLib.MainLoop()
+    profiles = GLib.Variant("aa{sv}", [
+        {key: GLib.Variant("s", value) for key, value in (
+            ("Profile", profile), ("Driver", "elish-cpufreq"), ("PlatformDriver", "placeholder")
+        )}
+        for profile in PROFILES
+    ])
+    holds = set()
+    next_cookie = 1
+    registered = []
+    acquired = set()
+    status = 0
+    initialized = False
+
+    def get_property(_connection, _sender, _path, _interface, name):
+        if name == "ActiveProfile":
+            return GLib.Variant("s", cpu.active)
+        if name == "Profiles":
+            return profiles
+        if name == "PerformanceDegraded":
+            return GLib.Variant("s", "")
+        return GLib.Variant("aa{sv}", [])
+
+    def set_property(connection, _sender, _path, _interface, name, value):
+        profile = value.get_string()
+        if not initialized or name != "ActiveProfile" or profile not in PROFILES:
+            return False
+        old = cpu.active
+        cpu.apply(profile)
+        if old != profile:
+            for interface, path in ENDPOINTS:
+                connection.emit_signal(None, path, "org.freedesktop.DBus.Properties",
+                                       "PropertiesChanged", GLib.Variant("(sa{sv}as)", (
+                                           interface, {name: GLib.Variant("s", profile)}, []
+                                       )))
+        return True
+
+    def method_call(_connection, _sender, _path, _interface, method, parameters, invocation):
+        nonlocal next_cookie
+        if method == "HoldProfile":
+            profile, _, _ = parameters.unpack()
+            if profile not in PROFILES:
+                invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs",
+                                             f"Unknown profile: {profile}")
+                return
+            cookie = next_cookie
+            next_cookie += 1
+            holds.add(cookie)
+            invocation.return_value(GLib.Variant("(u)", (cookie,)))
+        else:
+            cookie, = parameters.unpack()
+            holds.discard(cookie)
+            invocation.return_value(None)
+
+    def stop_with_error(error):
+        nonlocal status
+        log(f"error: {error}")
+        status = 1
+        loop.quit()
+
+    def bus_acquired(connection, _name):
+        if registered or status:
+            return
+        try:
+            for interface, path in ENDPOINTS:
+                node = Gio.DBusNodeInfo.new_for_xml(INTERFACE.format(name=interface))
+                registration = connection.register_object(path, node.interfaces[0], method_call,
+                                                          get_property, set_property)
+                if not registration:
+                    raise RuntimeError(f"could not export {path}")
+                registered.append((connection, registration, node))
+        except (GLib.Error, RuntimeError) as error:
+            stop_with_error(error)
+
+    def name_acquired(_connection, name):
+        nonlocal initialized
+        acquired.add(name)
+        if len(acquired) == len(ENDPOINTS) and not status:
+            initialized = True
+            log("owned both D-Bus names on the system bus")
+            if cpu.snapshot.exists():
+                cpu.apply("balanced")
+
+    def name_lost(_connection, name):
+        stop_with_error(f"cannot own {name} on the system D-Bus (check policy and conflicts)")
+
+    def stop():
+        loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, stop)
+    owners = [Gio.bus_own_name(Gio.BusType.SYSTEM, name, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
+                              bus_acquired, name_acquired, name_lost) for name, _ in ENDPOINTS]
+    try:
+        loop.run()
+    finally:
+        for connection, registration, _node in registered:
+            connection.unregister_object(registration)
+        for owner in owners:
+            Gio.bus_unown_name(owner)
+        if initialized:
+            cpu.apply("balanced")
+    return status
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", choices=PROFILES, help="apply one profile and exit")
+    parser.add_argument("--dry-run", action="store_true", help="print changes without writing")
+    args = parser.parse_args()
+    cpu = CpuFreq(args.dry_run)
+    try:
+        cpu.prepare()
+        if args.apply:
+            return 0 if cpu.apply(args.apply) else 1
+        return serve(cpu)
+    except (OSError, ValueError, ImportError) as error:
+        log(f"error: {error}")
+        return 1
+    finally:
+        if cpu.lock:
+            cpu.lock.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

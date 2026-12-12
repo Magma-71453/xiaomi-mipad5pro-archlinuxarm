@@ -1,0 +1,18 @@
+# Retry the wlan MAC fix in case the radio shows up after wlp-mac.service ran.
+# The script is idempotent: an interface that already has a usable address is
+# left untouched.
+[Unit]
+Description=Retry the wlp1s0 MAC address fix
+
+[Timer]
+# Two separate one-shot triggers, not OnUnitInactiveSec: wlp-mac.service no
+# longer sets RemainAfterExit (audit #17), so a relative-to-inactive trigger
+# would re-arm after every run and wake the device every two minutes forever
+# for a script that is usually a no-op. elish-wlan-mac already waits up to 60 s
+# for the radio itself, so 45 s and 150 s after boot cover a slow ath11k probe
+# and then stop.
+OnBootSec=45s
+OnStartupSec=150s
+
+[Install]
+WantedBy=timers.target

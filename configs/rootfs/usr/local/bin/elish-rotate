@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Rotate the built-in panel through mutter's DisplayConfig.
+
+Auto-rotation needs an accelerometer sample, and the elish sensor DSP never
+delivers one (bug.md B-162), so orientation has to be switched by hand.
+
+Usage: elish-rotate [next|normal|left|inverted|right|status]
+  wl_output transforms: 0 normal, 1 = 90 deg, 2 = 180 deg, 3 = 270 deg
+"""
+import sys
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+BUS_NAME = "org.gnome.Mutter.DisplayConfig"
+OBJECT_PATH = "/org/gnome/Mutter/DisplayConfig"
+PANEL = "DSI-1"
+
+
+def select_panel_mode(monitors, panel=PANEL):
+    """Return ``(mode_id, scale)`` for the built-in panel.
+
+    mutter's GetCurrentState returns one entry per connector:
+    ``(connector, modes, properties)``.  Rotating the panel must always use the
+    panel's own mode, otherwise a docked HDMI/USB-C screen wins the scan and
+    ApplyMonitorsConfig rejects its mode id for DSI-1 ("invalid mode").  Only
+    when the panel itself is missing from the state (hotplug race) the first
+    connector that reports a mode is used as a fallback, and that case is
+    reported on stderr.
+    """
+    fallback = None
+    for connector, modes, _props in monitors:
+        if not modes:
+            continue
+        if connector == panel:
+            return modes[0][0], modes[0][4]
+        if fallback is None:
+            fallback = (modes[0][0], modes[0][4])
+    if fallback is None:
+        raise SystemExit("elish-rotate: no mode reported for %s" % panel)
+    print(
+        "elish-rotate: %s missing from the monitor list, falling back to "
+        "another connector's mode" % panel,
+        file=sys.stderr,
+    )
+    return fallback
+
+
+def connection():
+    return Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+
+def call(conn, method, params=None):
+    # No expected reply type: mutter changes the signature between releases.
+    return conn.call_sync(
+        BUS_NAME,
+        OBJECT_PATH,
+        BUS_NAME,
+        method,
+        params,
+        None,
+        Gio.DBusCallFlags.NONE,
+        -1,
+        None,
+    )
+
+
+def current_state(conn):
+    return call(conn, "GetCurrentState")
+
+
+def main():
+    action = sys.argv[1] if len(sys.argv) > 1 else "next"
+    conn = connection()
+    state = current_state(conn)
+    serial, _monitors, _logical, _props = state.unpack()
+
+    # Re-read the panel's mode, scale and current rotation from the state.
+    mode_id, scale = select_panel_mode(_monitors)
+    cur = 0
+    for _x, _y, logical_scale, logical_transform, _primary, connectors, _p in _logical:
+        if any(c[0] == PANEL for c in connectors):
+            scale = logical_scale
+            cur = int(logical_transform)
+
+    if action == "status":
+        print("transform=%d scale=%s" % (cur, scale))
+        return 0
+
+    table = {"next": (cur + 1) % 4, "normal": 0, "left": 1, "inverted": 2, "right": 3}
+    if action not in table:
+        print("usage: elish-rotate next|normal|left|inverted|right|status", file=sys.stderr)
+        return 2
+    new = table[action]
+
+    # Connector entries are (connector, mode id, properties): mutter resolves the mode
+    # by that id, so a placeholder value is rejected as an invalid mode.
+    monitor = (0, 0, scale, new, True, [(PANEL, mode_id, {})])
+    params = GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})", (serial, 1, [monitor], {}))
+    call(conn, "ApplyMonitorsConfig", params)
+    print("elish-rotate: transform %d -> %d" % (cur, new))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

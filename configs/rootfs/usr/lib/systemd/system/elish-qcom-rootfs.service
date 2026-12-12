@@ -1,0 +1,9 @@
+[Unit]
+Description=Prepare Xiaomi elish Qualcomm sensor files
+ConditionFileIsExecutable=/usr/bin/hexagonrpcd
+Before=hexagonrpcd-sdsp.service iio-sensor-proxy.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/elish-qcom-rootfs

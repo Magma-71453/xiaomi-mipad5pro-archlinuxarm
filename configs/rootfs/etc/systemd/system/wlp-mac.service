@@ -1,0 +1,15 @@
+[Unit]
+Description=Give wlp1s0 a usable MAC address (WCN6855 reports 00:00:00:00:00:00)
+# see bug.md B-033
+# No RemainAfterExit: elish-wlan-mac is idempotent and a no-op once the MAC is
+# valid, so an inactive unit is the honest state (it makes "did the fix run?"
+# observable in systemctl status instead of claiming to be active forever).
+After=sysinit.target
+Before=NetworkManager.service wpa_supplicant.service network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/elish-wlan-mac
+
+[Install]
+WantedBy=multi-user.target

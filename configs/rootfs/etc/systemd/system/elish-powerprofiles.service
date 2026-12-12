@@ -1,0 +1,12 @@
+[Unit]
+Description=Elish CPU power profiles
+After=dbus.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/elish-powerprofiles
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

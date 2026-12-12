@@ -1,0 +1,14 @@
+# Idle behaviour for a tablet that is mostly read from and put down.
+# Screen blanking is the single largest idle consumer here: the stock value
+# never blanks at all.
+[org/gnome/desktop/session]
+idle-delay=uint32 120
+
+[org/gnome/settings-daemon/plugins/power]
+idle-dim=true
+# s2idle is the only mode this device offers (/sys/power/mem_sleep) and three
+# rtcwake cycles came back with the network, the panel and the rotation service
+# intact, so suspending on battery after ten idle minutes is safe. Charging keeps
+# it awake: there is nothing to save while plugged in.
+sleep-inactive-battery-timeout=600
+sleep-inactive-ac-timeout=0

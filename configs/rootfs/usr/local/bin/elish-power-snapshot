@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+'''Measure idle power and CPU idle residency over a window.
+
+Battery fuel gauges here only expose charge_now (current_now reads 0 when the
+device is idle), so power is integrated from the endpoints instead of sampled
+instantaneously. Prints the average draw in mW, how much of the window each CPU
+idle state held, and the interrupt rate, which together separate did-not-sleep
+from slept-but-shallow.
+'''
+import argparse
+import time
+from pathlib import Path
+
+PS = Path('/sys/class/power_supply')
+CPUIDLE = Path('/sys/devices/system/cpu')
+
+
+def batteries():
+    found = []
+    for entry in sorted(PS.iterdir()):
+        try:
+            if (entry / 'type').read_text().strip() != 'Battery':
+                continue
+            found.append(entry)
+        except OSError:
+            continue
+    return found
+
+
+def read_int(path):
+    try:
+        return int(path.read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def battery_state():
+    state = {'charge': 0, 'energy': 0, 'volt': 0.0, 'bats': 0}
+    for bat in batteries():
+        charge = read_int(bat / 'charge_now')
+        energy = read_int(bat / 'energy_now')
+        volt = read_int(bat / 'voltage_now')
+        if charge is None and energy is None:
+            continue
+        state['bats'] += 1
+        state['charge'] += charge or 0
+        state['energy'] += energy or 0
+        state['volt'] += volt or 0
+    if state['bats']:
+        state['volt'] /= state['bats']
+    return state
+
+
+def cpuidle_state():
+    states = {}
+    for cpu in sorted(CPUIDLE.glob('cpu[0-9]*')):
+        for state in sorted((cpu / 'cpuidle').glob('state*')):
+            try:
+                name = (state / 'name').read_text().strip()
+                total = read_int(state / 'time') or 0
+            except OSError:
+                continue
+            entry = states.setdefault(name, [0, 0])
+            entry[0] += total
+            entry[1] += 1
+    return states
+
+
+def irq_total():
+    total = 0
+    try:
+        lines = Path('/proc/interrupts').read_text().splitlines()
+    except OSError:
+        return 0
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        for value in parts[1:]:
+            if value.isdigit():
+                total += int(value)
+            else:
+                break
+    return total
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--seconds', type=int, default=60)
+    args = ap.parse_args()
+
+    bat0 = battery_state()
+    idle0 = cpuidle_state()
+    irq0 = irq_total()
+    start = time.monotonic()
+    time.sleep(args.seconds)
+    elapsed = time.monotonic() - start
+    bat1 = battery_state()
+    idle1 = cpuidle_state()
+    irq1 = irq_total()
+
+    if bat0['bats'] and bat1['bats']:
+        volt = (bat0['volt'] + bat1['volt']) / 2
+        if bat0['energy'] and bat1['energy']:
+            mwh = (bat0['energy'] - bat1['energy']) / 1e3
+        else:
+            mwh = (bat0['charge'] - bat1['charge']) * volt / 1e9
+        print('batteries   : %d, %.3f V' % (bat1['bats'], volt / 1e6))
+        print('consumed    : %.3f mWh over %.1f s' % (mwh, elapsed))
+        print('average draw: %.0f mW' % (mwh / (elapsed / 3600)))
+    else:
+        print('batteries   : no fuel gauge data')
+
+    cpus = len(list(CPUIDLE.glob('cpu[0-9]*'))) or 1
+    print('cpu idle    : (average over %d cpus)' % cpus)
+    for name in sorted(idle0 or idle1):
+        before = idle0.get(name, [0, 0])[0]
+        after = idle1.get(name, [0, 0])[0]
+        share = (after - before) / (elapsed * 1e6 * cpus) * 100
+        print('  %-12s %5.1f %%' % (name, share))
+
+    print('interrupts  : %.1f /s' % ((irq1 - irq0) / elapsed))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
