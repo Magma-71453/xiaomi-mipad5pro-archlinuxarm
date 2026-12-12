@@ -1,0 +1,37 @@
+Subject: [PATCH] drm/panel: nt36523: round up elish 120 Hz pixel clock
+
+Integer division truncates the BOE (571898.88 kHz) and CSOT (626176.32 kHz)
+pixel clocks down to 571898 / 626176 kHz, producing ~119.9999 Hz.
+Mutter truncates that to 119999 mHz over wl_output and Waydroid's hwcomposer
+truncates it further to 119 Hz (8403361 ns), causing periodic frame drops
+against the real 120 Hz panel. Rounding up by <1 kHz keeps both modes at
+120.000 Hz (120000 mHz) without measurable timing drift.
+
+--- a/drivers/gpu/drm/panel/panel-novatek-nt36523.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36523.c
+@@ -8,6 +8,7 @@
+ #include <linux/backlight.h>
+ #include <linux/delay.h>
+ #include <linux/gpio/consumer.h>
++#include <linux/math.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_graph.h>
+@@ -888,7 +889,7 @@
+ 
+ static const struct drm_display_mode elish_boe_modes[] = {
+ 	{
+-		.clock = (1600 + 60 + 8 + 60) * (2560 + 26 + 4 + 168) * 120 / 1000,
++		.clock = DIV_ROUND_UP((1600 + 60 + 8 + 60) * (2560 + 26 + 4 + 168) * 120, 1000),
+ 		.hdisplay = 1600,
+ 		.hsync_start = 1600 + 60,
+ 		.hsync_end = 1600 + 60 + 8,
+@@ -902,7 +903,7 @@
+ 
+ static const struct drm_display_mode elish_csot_modes[] = {
+ 	{
+-		.clock = (1600 + 200 + 40 + 52) * (2560 + 26 + 4 + 168) * 120 / 1000,
++		.clock = DIV_ROUND_UP((1600 + 200 + 40 + 52) * (2560 + 26 + 4 + 168) * 120, 1000),
+ 		.hdisplay = 1600,
+ 		.hsync_start = 1600 + 200,
+ 		.hsync_end = 1600 + 200 + 40,

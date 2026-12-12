@@ -1,0 +1,51 @@
+--- a/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi
+@@ -535,15 +535,6 @@
+ 	vdda-pll-supply = <&vreg_l9a_1p2>;
+ 
+ 	ports {
+-		port@0 {
+-			csiphy0_ep: endpoint {
+-				clock-lanes = <7>;
+-				data-lanes = <0 1>;
+-				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+-				remote-endpoint = <&hi556_depth_ep>;
+-			};
+-		};
+-
+ 		port@1 {
+ 			csiphy1_ep: endpoint {
+ 				clock-lanes = <7>;
+@@ -600,10 +591,17 @@
+ 	};
+ };
+ 
++/*
++ * Temporarily omit the CSIPHY0 link until the elish depth sensor SKU
++ * (Hi556 or S5K5E8YX) is confirmed. An unbound endpoint blocks CAMSS
++ * async registration. When restoring both endpoints, enable
++ * CONFIG_VIDEO_HI556 or use the driver for the confirmed sensor.
++ */
+ &cci0_i2c1 {
+ 	camera_depth: camera@20 {
+ 		compatible = "hynix,hi556";
+ 		reg = <0x20>;
++		status = "disabled";
+ 
+ 		avdd-supply = <&vreg_l3p>;
+ 		dovdd-supply = <&vreg_l1c_1p8>;
+@@ -621,14 +619,6 @@
+ 
+ 		orientation = <1>; /* Rear facing */
+ 		rotation = <270>;
+-
+-		port {
+-			hi556_depth_ep: endpoint {
+-				data-lanes = <1 2>;
+-				link-frequencies = /bits/ 64 <437000000>;
+-				remote-endpoint = <&csiphy0_ep>;
+-			};
+-		};
+ 	};
+ };
+ 
