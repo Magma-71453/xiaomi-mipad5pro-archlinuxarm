@@ -312,12 +312,18 @@ the image.
 
 ## initramfs
 
-`linux-elish` packaging triggers the standard `90-mkinitcpio-install` hook, which
-runs with the preset from `configs/rootfs/etc/mkinitcpio.d/linux-elish.preset`:
+`linux-elish` ships `80-elish-boot-kernel.hook`, which copies the packaged
+`/usr/lib/modules/<krel>/vmlinuz` to `/boot/vmlinuz-linux-elish` — the file
+systemd-boot starts from the ESP and the one `mkinitcpio` reads. It sorts before
+the standard `90-mkinitcpio-install` hook, so the initramfs is regenerated from
+the new image instead of the one the ESP already held (bug.md B-195); a mounted
+`/boot` without a `loader/` directory is reported as an unmounted ESP.
+
+The preset lives in `configs/rootfs/etc/mkinitcpio.d/linux-elish.preset`:
 
 | Item | Value |
 |---|---|
-| `ALL_kver` | `/boot/vmlinuz-linux-elish` |
+| `ALL_kver` | `/boot/vmlinuz-linux-elish` (written by `80-elish-boot-kernel.hook`) |
 | Presets | `default` and `fallback` |
 | Images | `/boot/initramfs-linux-elish.img`, `/boot/initramfs-linux-elish-fallback.img` |
 | Hooks | `base udev elish-firmware elish-f2fs-resize block filesystems` (no `autodetect`, so host, CI and device builds match) |

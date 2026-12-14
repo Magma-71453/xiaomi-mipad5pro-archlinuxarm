@@ -128,7 +128,10 @@ and mounted at `/boot`. The kernel is a real pacman package, `linux-elish`
 **Consequences.**
 
 - Kernel and initramfs updates are `pacman -U` plus the `90-mkinitcpio-install`
-  hook, not a `boot_b` reflash.
+  hook, not a `boot_b` reflash. The package therefore also owns the copy step:
+  `80-elish-boot-kernel.hook` writes `/boot/vmlinuz-linux-elish` before the
+  initramfs hook runs, because the file systemd-boot starts is the ESP copy and
+  pacman would otherwise leave it at the previous kernel (B-195).
 - The ESP must use 4096-byte sectors because UFS reports 4096-byte logical
   blocks; a 512-byte FAT32 image written to the partition is unreadable.
 - `mkinitcpio` hooks must reproduce the B-173 fail-closed resize contract that the

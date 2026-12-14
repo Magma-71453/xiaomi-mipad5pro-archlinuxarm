@@ -1,0 +1,47 @@
+#!/bin/bash
+# Copy the kernel image the elish bootloader actually boots.
+#
+# linux-elish installs the EFI-stub Image as /usr/lib/modules/<krel>/vmlinuz and
+# systemd-boot boots /vmlinuz-linux-elish from the ESP, which is mounted at
+# /boot. Nothing else writes that file, so without this step `pacman -U` swaps
+# the modules and the DTBs while the tablet keeps booting the previous kernel
+# (bug.md B-195). The hook that calls this runs before 90-mkinitcpio-install,
+# which reads ALL_kver=/boot/vmlinuz-linux-elish — so the initramfs is generated
+# from the new image rather than from the one already on the ESP.
+set -uo pipefail
+
+dst=/boot/vmlinuz-linux-elish
+rc=0
+copied=0
+
+while read -r target; do
+	[ -n "$target" ] || continue
+	case $target in
+	usr/lib/modules/*/vmlinuz) ;;
+	*) continue ;;
+	esac
+	src=/$target
+	if [ ! -s "$src" ]; then
+		echo "elish-sync-boot-kernel: $src is missing, $dst not updated" >&2
+		rc=1
+		continue
+	fi
+	if ! install -Dm644 "$src" "$dst"; then
+		echo "elish-sync-boot-kernel: cannot write $dst; the tablet will keep booting the old kernel" >&2
+		rc=1
+		continue
+	fi
+	echo "elish-sync-boot-kernel: $src -> $dst"
+	copied=1
+done
+
+# /boot is the ESP on the tablet and a plain directory during image assembly, so
+# an unmounted /boot is expected there. A mounted /boot without loader/ is not:
+# the image went to the rootfs copy and the ESP still has the old kernel.
+if [ "$copied" -eq 1 ] && [ -d /boot ] && [ "$(stat -c %d /boot)" = "$(stat -c %d /)" ]; then
+	echo "elish-sync-boot-kernel: /boot is not a separate mount (image assembly or chroot)"
+elif [ "$copied" -eq 1 ] && [ ! -d /boot/loader ]; then
+	echo "elish-sync-boot-kernel: warning: /boot is mounted but has no loader/ directory; is the ESP mounted at /boot?" >&2
+fi
+
+exit "$rc"

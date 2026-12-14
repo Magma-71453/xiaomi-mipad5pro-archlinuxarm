@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Copying the elish kernel image to /boot for the bootloader...
+When = PostTransaction
+Exec = /usr/lib/elish/elish-sync-boot-kernel
+NeedsTargets

@@ -183,8 +183,11 @@ fi
 bash "$REPO_DIR/scripts/check-kernel-headers.sh" --root "$PREBUILT/headers" --krel "$KREL" --quiet \
   || die "linux-elish-headers would not be usable on the device (see the check above)"
 
-# The PKGBUILD reads patches/, fragments/ and the base config next to itself.
+# The PKGBUILD reads patches/, fragments/, the base config and the two files of
+# the boot-kernel hook next to itself.
 cp -a "$REPO_DIR/packages/local/linux-elish/PKGBUILD" "$STAGE_DIR/"
+cp -a "$REPO_DIR/packages/local/linux-elish/elish-boot-kernel.hook" "$STAGE_DIR/"
+cp -a "$REPO_DIR/packages/local/linux-elish/elish-sync-boot-kernel" "$STAGE_DIR/"
 cp -a "$REPO_DIR/scripts/check-kernel-patches.sh" "$STAGE_DIR/"
 cp -a "$REPO_DIR/configs/kernel/patches" "$STAGE_DIR/"
 cp -a "$REPO_DIR/configs/kernel/fragments" "$STAGE_DIR/"
@@ -280,6 +283,19 @@ shopt -u nullglob
 
 for p in "${pkgs[@]}"; do
   log "package $(basename "$p") $(stat -c%s "$p") bytes"
+  # The bootloader starts /vmlinuz-linux-elish from the ESP and nothing else in
+  # the package writes it, so a package without the sync hook would upgrade the
+  # modules while the tablet keeps booting the old kernel (bug.md B-195). Checked
+  # here because both the local route and both workflows come through this script.
+  case $(basename "$p") in
+  linux-elish-[0-9]*)
+    for want in usr/lib/elish/elish-sync-boot-kernel usr/share/libalpm/hooks/80-elish-boot-kernel.hook; do
+      bsdtar -tf "$p" | grep -qx "$want" \
+        || die "$(basename "$p") does not ship $want (boot-kernel hook, bug.md B-195)"
+    done
+    log "boot-kernel hook present in $(basename "$p")"
+    ;;
+  esac
   ( cd "$OUT_DIR" && sha256sum "$(basename "$p")" > "$(basename "$p").sha256" )
   if [ "$(cd "$OUT_DIR" && pwd -P)" != "$(cd "$COPY_TO" && pwd -P)" ]; then
     install -m0644 "$p" "$COPY_TO/"

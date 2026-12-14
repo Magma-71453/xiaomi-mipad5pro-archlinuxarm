@@ -129,6 +129,15 @@ package_linux-elish() {
 		"$pkgdir/boot/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb"
 	install -Dm644 "$prebuilt"/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb \
 		"$pkgdir/boot/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb"
+
+	# The package owns the module tree, but the bootloader starts
+	# /vmlinuz-linux-elish from the ESP and mkinitcpio reads it as ALL_kver.
+	# Ship the hook that copies it, or an upgrade swaps modules and DTBs while
+	# the tablet keeps booting the old kernel (bug.md B-195).
+	install -Dm755 "$startdir/elish-sync-boot-kernel" \
+		"$pkgdir/usr/lib/elish/elish-sync-boot-kernel"
+	install -Dm644 "$startdir/elish-boot-kernel.hook" \
+		"$pkgdir/usr/share/libalpm/hooks/80-elish-boot-kernel.hook"
 }
 
 package_linux-elish-headers() {

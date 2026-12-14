@@ -206,6 +206,11 @@ jobs:
           [ "${#kernel[@]}" -eq 1 ] && [ -s "${kernel[0]/linux-elish-/linux-elish-headers-}" ] || {
             echo 'expected kernel and matching headers packages' >&2; exit 1;
           }
+          # The package owns the ESP kernel copy through this hook; without it an
+          # update swaps modules and DTBs but keeps booting the old image (B-195).
+          bsdtar -tf "${kernel[0]}" | grep -qx usr/lib/elish/elish-sync-boot-kernel
+          bsdtar -tf "${kernel[0]}" | grep -qx usr/share/libalpm/hooks/80-elish-boot-kernel.hook
+          echo 'boot-kernel hook present in the kernel package'
 
       - name: Build mainline U-Boot
         timeout-minutes: 60

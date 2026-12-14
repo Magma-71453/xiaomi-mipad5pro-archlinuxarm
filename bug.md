@@ -1054,6 +1054,43 @@ patch, and removes the list; all must fail. No device behaviour is changed.
   explanation; confirming it needs the payload's own call sites and a serial
   console. Do not ship `efi_gop` rotation without that evidence.
 
+### B-195 — `pacman -U` upgraded modules and DTBs but not the kernel the ESP boots
+
+- Symptom: the documented kernel update (`pacman -U linux-elish-….pkg.tar.zst`)
+  reported success, yet the tablet kept starting the previous kernel, and
+  `mkinitcpio` regenerated the initramfs from that stale image because
+  `ALL_kver=/boot/vmlinuz-linux-elish` still pointed at it.
+- Root cause: the package owns only `/usr/lib/modules/<krel>/vmlinuz` and
+  `/boot/dtbs/qcom/*.dtb` (`packages/local/linux-elish/PKGBUILD`), while
+  systemd-boot starts `/vmlinuz-linux-elish` from the ESP mounted at `/boot`.
+  Nothing in the package wrote that path: only the build host did
+  (`scripts/build-rootfs.sh`, build_boot_assets). The decision record
+  (docs/decisions.md, D-013) already described "pacman -U plus the initramfs
+  hook"; the copy step was simply missing.
+- Fix: `80-elish-boot-kernel.hook` + `usr/lib/elish/elish-sync-boot-kernel`
+  ship in `linux-elish`; the hook triggers on `usr/lib/modules/*/vmlinuz` and
+  copies it to `/boot/vmlinuz-linux-elish` in PostTransaction. The `80-` prefix
+  keeps it ahead of `90-mkinitcpio-install`, so the initramfs is built from the
+  new image. A missing source or an unwritable `/boot` exits non-zero and says
+  the tablet will keep booting the old kernel; `/boot` that is a separate mount
+  without `loader/` is reported as an unmounted ESP, while a plain directory (the
+  image-assembly chroot) is accepted silently.
+- Verification (host, 2026-12-14): the script's four branches exercised in a
+  private mount namespace — copy into a loader-bearing `/boot` (mode 0644,
+  content matches), warning for a mounted `/boot` without `loader/`, non-zero
+  exit for a missing source, silent success for an unrelated trigger path.
+  `bash -n PKGBUILD`, `bash -n elish-sync-boot-kernel`,
+  `tests/run.sh` 9 step(s) 0 failed, `tests/test-build-parity.sh` 24 checks.
+- Verification (device, CSOT, 2026-12-14): `pacman -U` of both packages exited
+  0; `/var/log/pacman.log` shows `running '80-elish-boot-kernel.hook'…` followed by
+  `elish-sync-boot-kernel: /usr/lib/modules/7.3.0/vmlinuz -> /boot/vmlinuz-linux-elish`
+  at 18:11:05, with the two initramfs images rewritten at 18:11:18/18:11:30 — the
+  copy lands before the initramfs hook, as designed. `/boot/vmlinuz-linux-elish`
+  carries mtime 18:11:06 and the packaged digest, and the tablet rebooted 15 s
+  later to 7.3.0 with 0 failed units and slot `_b` still marked successful.
+- Still open: a release-crossing update (7.3.0 → later tag), where both the module
+  directory and the booted image change name.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |
