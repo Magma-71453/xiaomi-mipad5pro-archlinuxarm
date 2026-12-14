@@ -104,7 +104,8 @@ rolls, so that hash cannot be pinned forever).
 | resolve | `build-rootfs.sh --resolve-only`: verify the drzee key, resolve the closure (historical: 126 bootstrap records, 451 pending packages, 0 of 52 explicit packages missing); rerun for current evidence |
 | keyring | fingerprint `9B2C213B21883BB65CE2FB900CF25682E6BA0751`; `elish-pacman-keyring.service` runs init/populate/add/lsign and writes the `/etc/pacman.d/gnupg/.elish-initialized` marker |
 | kernel | `build-kernel.sh` → `Image`, `Image.gz`, both panel DTBs, `modules.tar.zst`, headers, `config-<krel>` |
-| kernel packages | `build-kernel-pkg.sh` → `linux-elish` and `linux-elish-headers` |
+| kernel packages | `build-kernel-pkg.sh` → `linux-elish` and `linux-elish-headers`; stages the boot-kernel hook and asserts both files are in the package |
+| boot kernel copy | `80-elish-boot-kernel.hook` + `usr/lib/elish/elish-sync-boot-kernel` (shipped in `linux-elish`) copy `/usr/lib/modules/<krel>/vmlinuz` to `/boot/vmlinuz-linux-elish` before `90-mkinitcpio-install` regenerates the initramfs — the bootloader starts the ESP copy, so nothing else may own that write (B-195) |
 | U-Boot | `build-uboot.sh` → `u-boot.img` (pinned `v2026.10`, no-padding DTB, D-018) |
 | local packages | `build-local-pkgs.sh` (libssc, iio-sensor-proxy, libgtop) inside `.build/aarch64-chroot` |
 | rootfs | `build-rootfs.sh --kernel-pkg <dir> --firmware <dir> --overlay <dir> --tar-only`: bootstrap, closure, overlay, users, systemd, dconf, keyring, kernel package, firmware, hexagonfs; then `mkinitcpio -p linux-elish` and `make-esp-image.sh` |
@@ -116,6 +117,45 @@ Run rootfs assembly as `sudo env FAKEROOTKEY=1 OUT_DIR=… OUT_ROOT=… bash
 scripts/build-rootfs.sh …`. `FAKEROOTKEY=1` skips the automatic fakeroot wrapper;
 it cannot be used outside root to pretend to be root. `OUT_DIR` must point at the
 date directory, not the checkout.
+
+### Full image, one pass (local)
+
+This sequence produced a complete delivery on 2026-12-14 (kernel, both
+packages, U-Boot, GNOME rootfs, two 384 MiB ESP images, an 8 GiB f2fs image,
+`MANIFEST` + 14-entry `SHA256SUMS`, `verify-boot-payload.sh` green):
+
+```sh
+DATE=$(date -u +%Y%m%d); O=output/$DATE; B=.build; CHROOT=$B/aarch64-chroot
+bash scripts/build-rootfs.sh --resolve-only
+sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages \
+  'base-devel meson ninja glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib \
+   libgudev polkit systemd intltool gobject-introspection libxml2 gettext perl-xml-parser'
+HEADERS_SYSROOT="$CHROOT" OUT_DIR="$O/kernel" MANIFEST="$O/MANIFEST.kernel" bash scripts/build-kernel.sh
+PKG_BACKEND=chroot bash scripts/build-kernel-pkg.sh --kernel-out "$O/kernel" \
+  --modroot "$B/kbuild/modinstall" --headers-tar "$O"/kernel/linux-headers-*.tar.zst \
+  --out "$B/local-pkgs" --copy-to "$O/kernel"
+bash scripts/build-uboot.sh --out-dir "$O/boot" --manifest "$O/MANIFEST.boot"
+sudo env CHROOT="$CHROOT" OUT="$B/local-pkgs" bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop
+git clone https://github.com/linux-msm/hexagonrpc.git "$B/hexagonrpc"   # once
+sudo env HEXAGONRPC_SRC="$B/hexagonrpc" ARM_CHROOT="$CHROOT" bash scripts/build-hexagonrpcd.sh
+sudo env ARM_CHROOT="$CHROOT" bash scripts/build-schedplace.sh
+ARM_CHROOT="$CHROOT" bash scripts/build-qbootctl.sh
+bash scripts/make-device-overlay.sh --bin-dir "$B/qbootctl" --out "$B/device-overlay"
+bash scripts/fetch-gpu-firmware.sh --out "$B/firmware/elish-gpu" --rootfs-out "$B/firmware/elish-rootfs"
+sudo env FAKEROOTKEY=1 OUT_DIR="$O/gnome-rootfs" OUT_ROOT="$O" bash scripts/build-rootfs.sh \
+  --kernel-pkg "$O/kernel" --firmware "$B/firmware/elish-rootfs" --overlay "$B/device-overlay" --tar-only
+sudo env OUT_DIR="$O/gnome-rootfs" SIZE=8589934592 PROBE_DIR=/var/tmp bash scripts/make-f2fs-image-root.sh
+bash scripts/collect-manifest.sh --date "$DATE"
+(cd "$O" && sha256sum -c SHA256SUMS)
+bash scripts/verify-boot-payload.sh --release-dir "$O" --manifest "$O/MANIFEST"
+```
+
+Prerequisites are not optional: `build-local-pkgs.sh` dies without
+`.build/aarch64-chroot` on **both** architectures, and the chroot must carry the
+package list above (`base-devel` alone fails at `meson: command not found`).
+QEMU binfmt is x86_64-only. `build-release.sh --no-publish` is the short path
+only when the rootfs and ESP already exist — it verifies them, it does not build
+them.
 
 **f2fs traps.** `sload` once corrupted large files; a non-zero exit is never
 ignorable and a passing fsck of metadata does not prove file content. The image
@@ -162,6 +202,23 @@ separately. Real MACs, acoustic measurements and charge rates are unverified
 unless a dated record says otherwise.
 
 ## 7. Verification and delivery evidence
+
+Remote parity (same scripts, same gates — a workflow that diverges is a defect):
+
+```sh
+gh workflow run build-full-image.yml -f output_date=$(date -u +%Y%m%d)
+gh run list --workflow=build-full-image.yml --limit 1
+gh run watch <run-id> --exit-status        # 35-40 min: build-boot, then build-rootfs-and-image
+```
+
+Job 1 uploads `elish-flashable-boot-<date>` plus the internal
+`elish-boot-stage-<date>`; job 2 uploads `elish-flashable-rootfs-<date>`. Unpack
+both delivery artifacts into one date directory, then `sha256sum -c
+SHA256SUMS.release`, `sha256sum -c SHA256SUMS`, `zstd -d` the f2fs image and
+check its sidecar (it covers the unpacked `.img`, B-173). Flashing is
+`scripts/flash-elish.sh` (`boot_b`/`esp`/`linux`, one gated `dtbo_b` erase) and
+needs separate authorisation; see README section 2 and
+[docs/flash-guide.md](docs/flash-guide.md).
 
 Host side:
 

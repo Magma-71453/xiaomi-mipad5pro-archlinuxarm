@@ -128,9 +128,15 @@ a 512-byte-sector image is unreadable by U-Boot on this device. The `esp` partit
 Do not repartition, erase `dtbo_b` or reflash `linux` for maintenance.
 
 - **Kernel or initramfs:** verify `findmnt --mountpoint /boot` shows the actual ESP before
-  installing the intended `linux-elish` package with `sudo pacman -U` on the tablet.
-  Install matching headers if needed. Check that the mkinitcpio hook completed and the
-  new kernel and initramfs exist on the mounted ESP. No `boot_b` write is involved.
+  installing the intended `linux-elish` package with `sudo pacman -U linux-elish*.pkg.tar.zst`
+  on the tablet (the glob also picks up `linux-elish-headers`; `*.pkg.tar.*` would hand the
+  `.sha256` sidecars to pacman and abort the transaction). `linux-elish` ships
+  `80-elish-boot-kernel.hook`, which copies the packaged `/usr/lib/modules/<krel>/vmlinuz`
+  to `/boot/vmlinuz-linux-elish` — the file systemd-boot actually starts — before
+  `90-mkinitcpio-install` regenerates the initramfs from it (bug.md B-195). Verify the
+  hook line in `/var/log/pacman.log`, the mtime of `/boot/vmlinuz-linux-elish`, both
+  initramfs images, and `uname -r` after a separately authorised reboot. No `boot_b`
+  write is involved.
 - **Loader entry, cmdline or configuration:** update only the affected files after
   approval. Verify content, ownership, mode and the running version; restart only the
   affected service when needed. Do not overwrite the whole ESP for a text-file change.

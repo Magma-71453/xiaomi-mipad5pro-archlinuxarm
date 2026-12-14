@@ -111,6 +111,12 @@ sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages \
 sudo chroot "$CHROOT" /usr/bin/bash -c 'test -x /usr/bin/makepkg'
 ```
 
+The `--packages` list is required for a full build, not just convenience:
+`build-local-pkgs.sh` runs `meson`/`ninja` inside this chroot and dies with
+`meson: command not found` when the chroot only carries `base-devel` (seen on
+2026-12-14; re-running `make-aarch64-chroot.sh` with the list above adds the
+missing packages to an existing chroot without rebuilding it).
+
 `--resolve-only` verifies the bootstrap signature and the signing key above,
 then resolves the package list; it does **not** produce a rootfs. The helper
 unpacks that bootstrap and installs build dependencies in a private mount
