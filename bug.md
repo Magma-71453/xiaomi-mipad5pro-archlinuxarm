@@ -973,6 +973,63 @@ compiling, and the same check runs when packaging or reusing the kernel. The
 host regression removes the final patch with the list intact, adds an unlisted
 patch, and removes the list; all must fail. No device behaviour is changed.
 
+### B-193 — GNOME Settings showed the CSOT panel on a BOE tablet
+
+- Symptom: "Settings → About → Model" read `xiaomi Xiaomi Mi Pad 5 Pro _CSOT_`
+  on a unit whose panel is BOE, even though the running device tree correctly
+  said BOE.
+- Root cause: About takes `HardwareVendor`/`HardwareModel` from
+  `org.freedesktop.hostname1`, which reads `/sys/class/dmi/id/product_name`.
+  That string is produced by U-Boot's SMBIOS Type 1 table, and U-Boot builds that
+  table from **its own control device tree** (`CONFIG_DEFAULT_DEVICE_TREE` is
+  pinned to the CSOT DTS). The panel-specific device tree on the ESP only changes
+  what the kernel gets, so the two channels disagree on a BOE unit. Confirmed on
+  the device: `product_name` was "Xiaomi Mi Pad 5 Pro (CSOT)" while
+  `/proc/device-tree/model` was the live entry's tree.
+- Fix: `configs/uboot/patches/0002-elish-panel-neutral-smbios-model.patch` makes
+  U-Boot's model string panel-neutral ("Mi Pad 5 Pro"); the panel stays visible
+  where it is authoritative, in `/proc/device-tree/model` and the DTB filename.
+- Verification (device, 2026-12-14): `product_name` = "Mi Pad 5 Pro",
+  `sys_vendor` = "xiaomi", hostname1 `HardwareModel` = "Mi Pad 5 Pro", while
+  `/proc/device-tree/model` still reports the CSOT tree of this unit. The
+  firmware version now carries the build date (`2026.10-20261214`), so a flashed
+  payload can be dated from the About page.
+
+### B-194 — the UEFI boot menu rendered in portrait and volume-up did nothing
+
+- Symptom: the systemd-boot menu was rotated 90° on the portrait panel, so it
+  had to be read sideways; volume-down and power worked, volume-up did not.
+- Root cause: U-Boot's `simple-framebuffer` node carried no `rot` property, so
+  the framebuffer stayed portrait. systemd-boot draws its menu through
+  `EFI_SIMPLE_TEXT_OUTPUT`, i.e. U-Boot's vidconsole, so rotating that console
+  rotates the menu. Volume-up is a GPIO key on `pm8150_gpios` driven through
+  `drivers/input/button_kbd.c`, which passes the button *state* where
+  `input_add_keycode()` expects a *release* flag: the press is dropped and the
+  release repeats the same keycode, so the key never reaches the console.
+- Fix: `0003-elish-console-rotation.patch` adds `rot = <1>` to the framebuffer
+  node and `CONFIG_CONSOLE_ROTATION=y` enables the rotated console.
+  `0004-elish-volume-up-key.patch` makes that key work: the PMIC GPIO driver
+  gains `set_flags` so `GPIOD_PULL_UP` reaches `DIG_PULL_CTL`, `button-gpio`
+  requests its pin as a pulled-up input (an unpulled pad floats and an active-low
+  key then reads as pressed from the first poll), and `button_kbd` passes
+  `!state` so a press is a press.
+- Verification (device, 2026-12-14): a photo of the menu shows landscape, upright
+  text; after `0004`, volume-up and volume-down both move the selection and
+  power activates the entry. Shipping `!state` alone (without the pull-up) made
+  the tablet stop before Linux came up, because the floating pad asserted the key
+  at boot — that is how the missing bias was found.
+- Still open: the framebuffer itself stays portrait, so a *graphical* boot theme
+  or splash (drawn with EFI GOP `Blt`) is not rotated. Only the text console —
+  which is what systemd-boot uses for its menu — is.
+- Tried and withdrawn (2026-12-14): a patch that reported the rotated geometry
+  through `EFI_GRAPHICS_OUTPUT_PROTOCOL` and mapped all four `Blt` operations.
+  The menu rendered correctly, but the tablet stopped before Linux came up, both
+  with and without an `ExitBootServices` hook that restored the physical
+  geometry first. A payload that sizes its read-back buffer from the published
+  mode while passing `delta = 0` can overrun it, which is the leading
+  explanation; confirming it needs the payload's own call sites and a serial
+  console. Do not ship `efi_gop` rotation without that evidence.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |

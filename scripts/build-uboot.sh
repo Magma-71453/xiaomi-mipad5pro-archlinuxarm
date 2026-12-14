@@ -36,7 +36,7 @@ FRAGMENT="${FRAGMENT:-$REPO_DIR/configs/uboot/elish.config}"
 PATCH_DIR="${PATCH_DIR:-$REPO_DIR/configs/uboot/patches}"
 # A payload without these patches is not the elish payload; the build stops
 # instead of producing an image from a silently emptied patch directory.
-REQUIRED_PATCHES="${REQUIRED_PATCHES:-0001-lib-rsa-openssl4-engine-stubs.patch}"
+REQUIRED_PATCHES="${REQUIRED_PATCHES:-0001-lib-rsa-openssl4-engine-stubs.patch 0002-elish-panel-neutral-smbios-model.patch 0003-elish-console-rotation.patch 0004-elish-volume-up-key.patch}"
 DTB_NAME="${DTB_NAME:-sm8250-xiaomi-elish-csot.dtb}"
 
 DL_DIR="${DL_DIR:-$ROOT_DIR/.build/dl}"
@@ -367,6 +367,20 @@ configure() {
   log "config ready: DEFAULT_DEVICE_TREE=$(sed -n 's/^CONFIG_DEFAULT_DEVICE_TREE="\(.*\)"/\1/p' "$OBJ_DIR/.config")"
 }
 
+# The payload is the only firmware a user can date from userspace: GNOME About
+# shows SMBIOS "BIOS Version" (PLAIN_VERSION). A bare "2026.10" cannot tell two
+# flashes apart, so the build date is appended through the localversion*
+# mechanism U-Boot already reads (Kconfig "LOCALVERSION"). The "BIOS Release
+# Date" field is upstream's fixed release date (the 1st of the release month)
+# and is deliberately not a build date.
+stamp_version() {
+  stage version
+  local v="${UBOOT_BUILD_DATE:-$(date -u +%Y%m%d)}"
+  mkdir -p "$OBJ_DIR"
+  printf '%s\n' "-${v}" > "$OBJ_DIR/localversion-elish"
+  log "version stamp: $(cat "$OBJ_DIR/localversion-elish")"
+}
+
 build() {
   stage build
   local log_file="$BUILD_DIR/build.log" t0 t1 rc
@@ -510,6 +524,7 @@ main() {
   detect_toolchain
   fetch_source
   apply_patches
+  stamp_version
   configure
   build
   pack_image
