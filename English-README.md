@@ -11,7 +11,7 @@ Start with the [clean-host build guide](docs/rebuild.md#clean-host-build). It ha
 Prefer GitHub Actions? [Run the full-image workflow](docs/rebuild.md#build-on-github-actions); the boot-only workflow is not a complete installation.
 
 1. [Install host tools](docs/rebuild.md#install-the-host-tools) and [prepare the signed bootstrap and build chroot](docs/rebuild.md#set-up-the-checkout-and-chroot). On x86_64, enable static QEMU binfmt and create the aarch64 GCC sysroot **before** compiling the kernel. Full-image CI uses `ubuntu-26.04-arm` for compilation and `ubuntu-24.04-arm` for the rootfs and needs no emulation.
-2. [Build the kernel, packages and U-Boot](docs/rebuild.md#build-the-kernel-bootloader-and-packages). Kernel `sm8250-7.2.0_git20261010` uses LLVM; U-Boot `v2026.10` links with GNU `ld.bfd`. Sources are pinned, but host tools and drzee packages roll.
+2. [Build the kernel, packages and U-Boot](docs/rebuild.md#build-the-kernel-bootloader-and-packages). Kernel `sm8250-7.3.0` uses LLVM; U-Boot `v2026.10` links with GNU `ld.bfd`. Sources are pinned, but host tools and drzee packages roll.
 3. [Build device binaries and fetch firmware](docs/rebuild.md#build-device-binaries-and-fetch-firmware). Upstream prebuilt packages and firmware are downloaded. Use the complete `elish-rootfs` firmware tree, not just the three GPU blobs.
 4. [Assemble and verify the delivery](docs/rebuild.md#assemble-and-verify-the-delivery). Rootfs assembly creates the tarball and both ESPs; the separate root/loop build creates and checks the f2fs image. Stop on any failed gate.
 

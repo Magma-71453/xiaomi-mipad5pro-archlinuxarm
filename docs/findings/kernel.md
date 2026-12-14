@@ -47,7 +47,7 @@ an unusable generic one.
 
 ## Build conventions
 
-- Default tag `sm8250-7.2.0_git20261010`, overridable with `KERNEL_TAG`.
+- Default tag `sm8250-7.3.0`, overridable with `KERNEL_TAG`.
   `config-*`, the module versions and `MANIFEST.kernel` are the authority — a local
   kbuild cache is not proof of a release version.
 - Always use `--rebuild` after changing the config: an incremental build mixes

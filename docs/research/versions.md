@@ -15,8 +15,8 @@ version number.
 | alsa-ucm-conf | `1.2.16.1` (the device UCM comes from the repository overlay) |
 | log2ram | vendored 1.7.2 |
 | Architecture / repositories | aarch64; core/extra/forge |
-| Default kernel tag | `sm8250-7.2.0_git20261010`, overridable; the device currently runs 7.3.0 |
-| Kernel packages | `linux-elish`, `linux-elish-headers` (`7.2.0.git20261010`) |
+| Default kernel tag | `sm8250-7.3.0`, overridable; the device currently runs 7.3.0 |
+| Kernel packages | `linux-elish`, `linux-elish-headers` (`7.3.0`) |
 
 The package list is authoritative in `configs/rootfs/packages.list`. Resolve
 dynamically with `bash scripts/build-rootfs.sh --resolve-only`; see

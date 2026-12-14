@@ -24,12 +24,12 @@ REPO_DIR="${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 # script already defaults here, and CI passes ROOT_DIR=$GITHUB_WORKSPACE.
 ROOT_DIR="${ROOT_DIR:-$REPO_DIR}"
 
-KERNEL_TAG="${KERNEL_TAG:-sm8250-7.2.0_git20261010}"
+KERNEL_TAG="${KERNEL_TAG:-sm8250-7.3.0}"
 KERNEL_SRC_NAME="${KERNEL_SRC_NAME:-linux-$KERNEL_TAG}"
 CFG_REL_NAME="${CFG_REL_NAME:-${KERNEL_TAG#sm8250-}}"
-SRC_URL="${SRC_URL:-https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux/-/archive/${KERNEL_TAG}/${KERNEL_SRC_NAME}.tar.gz}"
+SRC_URL="${SRC_URL:-https://gitlab.nura.eco/soc/qualcomm-sm8250/linux/-/archive/${KERNEL_TAG}/${KERNEL_SRC_NAME}.tar.gz}"
 # sha512 来自 pmaports main device/testing/linux-postmarketos-qcom-sm8250/APKBUILD (sha512sums)
-KERNEL_SHA512="${KERNEL_SHA512:-05df1589411d2817fecc403402f1dea2c405c5de102bf92e23089e430fc2c623702bd778fbea5b87f70ea02e9eff7f02a7de292f895d47ff40ae88dafdfbab58}"
+KERNEL_SHA512="${KERNEL_SHA512:-a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c}"
 CFG_IN="${CFG_IN:-$REPO_DIR/configs/kernel/config-postmarketos-qcom-sm8250.aarch64}"
 # 相对上游 pmaports config 的本地修正，按文件名顺序合并（见 configs/kernel/fragments/）
 FRAG_DIR="${FRAG_DIR:-$REPO_DIR/configs/kernel/fragments}"

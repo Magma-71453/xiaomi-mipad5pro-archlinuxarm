@@ -11,7 +11,7 @@
 不想配置本机环境？按 [GitHub Actions 完整构建步骤](docs/rebuild.md#build-on-github-actions)运行 `build-full-image`；只跑 `build-boot` 不会生成可安装的系统。
 
 1. [安装主机工具](docs/rebuild.md#install-the-host-tools)，[验证引导包签名并准备构建 chroot](docs/rebuild.md#set-up-the-checkout-and-chroot)。x86_64 主机须先启用静态 QEMU 的 binfmt 注册，**再用准备好的 aarch64 GCC sysroot 编译内核**。完整镜像 CI 在 `ubuntu-26.04-arm` 上编译，在 `ubuntu-24.04-arm` 上组装 rootfs，不需要模拟器。
-2. [编译内核、内核包和 U-Boot](docs/rebuild.md#build-the-kernel-bootloader-and-packages)。内核 `sm8250-7.2.0_git20261010` 使用 LLVM；U-Boot `v2026.10` 必须使用 GNU `ld.bfd` 链接。源码版本固定，但主机工具与 drzee 软件包会更新。
+2. [编译内核、内核包和 U-Boot](docs/rebuild.md#build-the-kernel-bootloader-and-packages)。内核 `sm8250-7.3.0` 使用 LLVM；U-Boot `v2026.10` 必须使用 GNU `ld.bfd` 链接。源码版本固定，但主机工具与 drzee 软件包会更新。
 3. [构建设备程序并获取固件](docs/rebuild.md#build-device-binaries-and-fetch-firmware)。构建需要下载上游的预编译软件包和固件。组装 rootfs 时要用完整的 `elish-rootfs` 固件树，而非仅有三个文件的 GPU 固件目录。
 4. [组装并验证产物](docs/rebuild.md#assemble-and-verify-the-delivery)。rootfs 步骤生成归档和两个 ESP；另用 root 权限通过 loop 挂载生成并检查 f2fs 镜像。任何检查失败都应停止。
 

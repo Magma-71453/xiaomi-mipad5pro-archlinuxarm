@@ -25,14 +25,14 @@
 
 pkgbase=linux-elish
 pkgname=('linux-elish' 'linux-elish-headers')
-pkgver=7.2.0.git20261010
+pkgver=7.3.0
 pkgrel=1
 
 _tag="sm8250-${pkgver/.git/_git}"
 _srcname="linux-${_tag}"
-_url="https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux/-/archive/${_tag}/${_srcname}.tar.gz"
+_url="https://gitlab.nura.eco/soc/qualcomm-sm8250/linux/-/archive/${_tag}/${_srcname}.tar.gz"
 # sha512 from pmaports main device/testing/linux-postmarketos-qcom-sm8250/APKBUILD
-_sha512="05df1589411d2817fecc403402f1dea2c405c5de102bf92e23089e430fc2c623702bd778fbea5b87f70ea02e9eff7f02a7de292f895d47ff40ae88dafdfbab58"
+_sha512="a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c"
 
 arch=('aarch64')
 url="https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux"
