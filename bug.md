@@ -973,6 +973,30 @@ compiling, and the same check runs when packaging or reusing the kernel. The
 host regression removes the final patch with the list intact, adds an unlisted
 patch, and removes the list; all must fail. No device behaviour is changed.
 
+### B-192 — every reboot consumed an ABL slot retry, then the tablet stopped booting
+
+- Symptom: the tablet booted from slot `_b`, but each power cycle silently used
+  up one Qualcomm ABL retry. Once the counter reached zero the bootloader
+  condemned the slot and the device dropped into fastboot with no bootable slot
+  left, so Linux could no longer start and nothing in the rootfs could repair it.
+- Root cause: nothing in the boot chain ever marked the slot successful. ABL
+  decrements `tries_remaining` on every boot **while the success bit is clear**;
+  a set success bit is a latch and stops the accounting entirely. The repo only
+  switched slots (`qbootctl -s`), which writes priority/active/retry but never
+  the success bit.
+- Fix: `elish-abl-mark-success.service` runs `/usr/local/bin/qbootctl -m 1` once
+  per boot, after `local-fs.target` (a run that cannot mount its rootfs must not
+  latch the slot as good), gated on `/dev/disk/by-partlabel/boot_b`. The slot is
+  passed explicitly: `qbootctl` without an argument resolves the slot from
+  `/proc/cmdline`, which this chain does not populate, and then falls back to the
+  GPT active bit — that would mark the Android slot instead. The wrapper treats a
+  failed read as an error rather than as "already successful".
+- Verification (device, 2026-12-14): before the fix `boot_b` carried
+  byte54=`0x2f` (retry 5, success 0) after the counter had already fallen from 7.
+  `qbootctl -m 1` changed it to `0x6f` (retry 5, success 1) in both the primary
+  and the backup GPT; a reboot left it at `0x6f` with the retry count unchanged.
+  The enabled unit logs "slot _b is already marked successful" on later boots.
+
 ### B-193 — GNOME Settings showed the CSOT panel on a BOE tablet
 
 - Symptom: "Settings → About → Model" read `xiaomi Xiaomi Mi Pad 5 Pro _CSOT_`

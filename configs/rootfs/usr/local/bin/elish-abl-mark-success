@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# elish-abl-mark-success — stop Qualcomm ABL from consuming the A/B retry counter.
+#
+# ABL decrements the active slot's retry counter on every boot until that slot is
+# marked successful; at zero it condemns the slot and the tablet lands in
+# fastboot with no bootable slot left (bug.md B-192). Marking success once is a
+# permanent latch: PartitionTableUpdate.c skips the retry logic entirely once
+# the success bit is set, so the counter never needs to be restored.
+#
+# Only boot_b may ever be written on this device (decisions.md D-009), so a
+# running Linux implies ABL booted slot _b. The slot is passed explicitly:
+# qbootctl's no-argument form resolves the slot from /proc/cmdline, which this
+# boot chain does not populate, and then falls back to the GPT active bit — which
+# could mark the Android slot instead.
+set -euo pipefail
+
+QBOOTCTL=${QBOOTCTL:-/usr/local/bin/qbootctl}
+SLOT=1
+
+[ -x "$QBOOTCTL" ] || { echo "elish-abl-mark-success: $QBOOTCTL is missing" >&2; exit 1; }
+
+# A read that fails must not be mistaken for "already successful": the whole
+# point of this unit is that the write really happened.
+out=$("$QBOOTCTL" -n "$SLOT" 2>&1) || {
+    echo "elish-abl-mark-success: cannot read the slot state: $out" >&2
+    exit 1
+}
+
+case "$out" in
+    *"is not marked successful"*)
+        "$QBOOTCTL" -m "$SLOT"
+        ;;
+    *"is marked successful"*)
+        echo "elish-abl-mark-success: slot _b is already marked successful"
+        ;;
+    *)
+        echo "elish-abl-mark-success: unexpected qbootctl output: $out" >&2
+        exit 1
+        ;;
+esac

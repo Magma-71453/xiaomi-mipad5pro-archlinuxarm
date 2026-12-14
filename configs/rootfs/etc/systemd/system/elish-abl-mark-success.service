@@ -1,0 +1,14 @@
+[Unit]
+Description=Mark the running A/B slot successful so ABL stops consuming its retry counter
+Documentation=https://source.android.com/docs/core/architecture/bootloader/updating
+# Success must mean "the root filesystem mounted", not "the kernel started":
+# a failing initramfs has to keep its automatic fallback.
+After=local-fs.target
+ConditionPathExists=/dev/disk/by-partlabel/boot_b
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/elish-abl-mark-success
+
+[Install]
+WantedBy=multi-user.target

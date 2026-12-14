@@ -1016,7 +1016,8 @@ apply_systemd() {
            bluetooth.service systemd-oomd.service sshd.service sshdgenkeys.service \
            gdm.service wlp-mac.service wlp-mac.timer elish-bt-mac.service elish-bt-autoconnect.service \
            log2ram.service elish-pacman-keyring.service elish-pacman-keyring.timer \
-           schedplace.service elish-powerprofiles.service upower.service; do
+           schedplace.service elish-powerprofiles.service upower.service \
+           elish-abl-mark-success.service; do
     systemd_enable "$u"
   done
   if [ -x "$TREE/usr/bin/hexagonrpcd" ]; then
