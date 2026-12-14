@@ -1,59 +1,259 @@
 # 小米平板 5 Pro 的 Arch Linux + GNOME
 
-面向 `xiaomi-elish`（SM8250 / 骁龙 870）的 Arch Linux aarch64 平板镜像，GNOME 51 Wayland，自动登录，包源为 drzee 的 core/extra/forge。
-
 [English](English-README.md) | [简体中文](SChinese-README.md)
 
-## 完整本地构建
+面向 `xiaomi-elish`（SM8250 / Snapdragon 870）的 Arch Linux ARM 平板系统，采用 GNOME 51.2 + Wayland，提供完整的桌面 Linux 使用体验。
 
-从[干净主机的构建指南](docs/rebuild.md#clean-host-build)开始。按同一套命令从新克隆的仓库构建并验证镜像，不刷机，也不发布。主机可用联网的 Arch Linux x86_64 或 Ubuntu 26.04，需 sudo、loop 挂载和 f2fs 内核支持；除编译空间外，还要为 8 GiB 镜像**及其检查副本**预留磁盘空间。
+- **设备：** Xiaomi Mi Pad 5 Pro (`xiaomi-elish`)
+- **平台：** ARM64 / Qualcomm SM8250
+- **桌面：** GNOME 51.2 / Wayland
+- **引导：** U-Boot + systemd-boot
+- **文件系统：** F2FS
+- **软件源：** drzee Arch Linux ARM (`core` / `extra` / `forge`)
 
-不想配置本机环境？按 [GitHub Actions 完整构建步骤](docs/rebuild.md#build-on-github-actions)运行 `build-full-image`；只跑 `build-boot` 不会生成可安装的系统。
+---
 
-1. [安装主机工具](docs/rebuild.md#install-the-host-tools)，[验证引导包签名并准备构建 chroot](docs/rebuild.md#set-up-the-checkout-and-chroot)。x86_64 主机须先启用静态 QEMU 的 binfmt 注册，**再用准备好的 aarch64 GCC sysroot 编译内核**。完整镜像 CI 在 `ubuntu-26.04-arm` 上编译，在 `ubuntu-24.04-arm` 上组装 rootfs，不需要模拟器。
-2. [编译内核、内核包和 U-Boot](docs/rebuild.md#build-the-kernel-bootloader-and-packages)。内核 `sm8250-7.3.0` 使用 LLVM；U-Boot `v2026.10` 必须使用 GNU `ld.bfd` 链接。源码版本固定，但主机工具与 drzee 软件包会更新。
-3. [构建设备程序并获取固件](docs/rebuild.md#build-device-binaries-and-fetch-firmware)。构建需要下载上游的预编译软件包和固件。组装 rootfs 时要用完整的 `elish-rootfs` 固件树，而非仅有三个文件的 GPU 固件目录。
-4. [组装并验证产物](docs/rebuild.md#assemble-and-verify-the-delivery)。rootfs 步骤生成归档和两个 ESP；另用 root 权限通过 loop 挂载生成并检查 f2fs 镜像。任何检查失败都应停止。
+## 1. 完整构建
 
-| `output/YYYYMMDD/` 下的位置 | 产物 |
+本项目支持在本地 Linux 主机上从源码构建完整的可安装系统镜像，也支持通过 GitHub Actions 自动构建。两条链路调用**同一批脚本、同一批配置**，产物布局一致。
+
+### 本地构建
+
+**构建环境：**
+
+- Arch Linux x86_64，或 Ubuntu 26.04（x86_64 / aarch64）
+- 需要 `sudo`、可用的 mount namespace、loop 设备与 F2FS 内核支持
+- x86_64 主机必须先启用 `qemu-aarch64` binfmt（`systemctl restart systemd-binfmt`）；aarch64 主机不需要 QEMU，但**两种架构都要** `.build/aarch64-chroot`
+- 磁盘：8 GiB 系统镜像 + 一份同样大小的探测副本（默认 `/var/tmp`，可用 `--probe-dir` 改路径）+ 约 13 GiB `.build/`（本机实测值，非硬性上限；文档只承诺「tens of GiB」）
+
+**开始构建：**
+
+```bash
+git clone https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm.git
+cd xiaomi-mipad5pro-archlinuxarm
+```
+
+准确命令见 [本地完整构建指南](docs/rebuild.md#clean-host-build)，顺序固定：
+
+1. `bash scripts/build-rootfs.sh --resolve-only`：下载并验签 bootstrap、解析软件包闭包（不生成 rootfs）。
+2. `sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages '…'`：建立 ARM64 chroot，软件包列表见指南。
+3. `bash scripts/build-kernel.sh`：内核 `Image`、`Image.gz`、两块面板 DTB、`modules.tar.zst`、headers 归档。
+4. `PKG_BACKEND=chroot bash scripts/build-kernel-pkg.sh`：`linux-elish` 与 `linux-elish-headers` 软件包。
+5. `bash scripts/build-uboot.sh`：`u-boot.img`（含 elish 补丁与横屏控制台）。
+6. `build-local-pkgs.sh` / `build-hexagonrpcd.sh` / `build-schedplace.sh` / `build-qbootctl.sh`：设备专用程序，随后由 `sudo … bash scripts/build-rootfs.sh …` 组装 GNOME rootfs、initramfs 与两个 ESP 镜像（内部调用 `make-esp-image.sh`）。
+7. `make-f2fs-image-root.sh`：F2FS 系统镜像，含首次启动的 fsck 门禁。
+8. `bash scripts/collect-manifest.sh --date YYYYMMDD`：聚合 `MANIFEST` 与 `SHA256SUMS`。
+
+构建完成后，完整产物位于：
+
+```text
+output/YYYYMMDD/
+├── boot/
+│   ├── u-boot.img
+│   ├── vmlinuz-linux-elish
+│   ├── initramfs-linux-elish.img
+│   ├── initramfs-linux-elish-fallback.img
+│   ├── dtbs/qcom/*.dtb
+│   ├── esp-csot.img
+│   ├── esp-boe.img
+│   └── u-boot.inputs
+├── kernel/
+│   ├── Image / Image.gz
+│   ├── dtbs/qcom/*.dtb
+│   ├── modules.tar.zst
+│   ├── config-7.3.0
+│   ├── elish-patchset
+│   ├── headers/ 与 linux-headers-7.3.0.tar.zst
+│   ├── linux-elish-*.pkg.tar.zst
+│   ├── linux-elish-headers-*.pkg.tar.zst
+│   └── SHA256SUMS
+├── gnome-rootfs/
+│   ├── ArchLinux-aarch64-elish-gnome-rootfs.tar.zst
+│   ├── linux-rootfs-f2fs.img
+│   └── linux-rootfs-f2fs.img.sha256
+├── MANIFEST.kernel
+├── MANIFEST.boot
+├── MANIFEST.rootfs
+├── MANIFEST
+└── SHA256SUMS
+```
+
+其中：
+
+- `u-boot.img`：U-Boot 引导镜像，只写 `boot_b`。
+- `vmlinuz-linux-elish`、两个 `initramfs` 与 `dtbs/qcom/*.dtb`：ESP 内容，打包进 `esp-<panel>.img`。
+- `esp-csot.img` / `esp-boe.img`：CSOT / BOE 面板对应的 ESP 镜像（384 MiB，写 `esp` 分区）。
+- `dtbs/qcom/*.dtb` 与 `elish-patchset`、`config-7.3.0`：面板设备树、补丁集与最终配置，复现构建用。
+- `linux-rootfs-f2fs.img`：可直接 `fastboot flash linux` 的系统镜像。
+- `ArchLinux-aarch64-elish-gnome-rootfs.tar.zst`：rootfs 归档，**不能**当分区镜像刷写。
+
+**注意：** 本地构建不会刷写设备。文档给出的本地流程也不发布 Release；`scripts/build-release.sh` 默认会发布，需要只构建时加 `--no-publish`。
+
+### GitHub Actions 构建
+
+不希望配置本地交叉编译环境？可以直接使用 GitHub Actions。
+
+1. 打开仓库的 Actions 页面。
+2. 选择 `build-full-image`。
+3. 点击 `Run workflow`。
+4. 等待完整构建成功（两个作业：`build-boot` → `build-rootfs-and-image`）。
+5. 下载同一次构建产生的两个交付 Artifact：
+   - `elish-flashable-boot-YYYYMMDD`
+   - `elish-flashable-rootfs-YYYYMMDD`
+
+一次运行还会附带内部工件 `elish-boot-stage-YYYYMMDD`，供作业之间传递，**不是**交付物。
+
+两个交付 Artifact 必须来自同一次成功的构建。解压到**同一个日期目录**并保持相对路径，然后按顺序校验：
+
+```bash
+sha256sum -c SHA256SUMS.release
+sha256sum -c SHA256SUMS
+zstd -d gnome-rootfs/linux-rootfs-f2fs.img.zst
+sha256sum -c gnome-rootfs/linux-rootfs-f2fs.img.sha256
+```
+
+`.img.sha256` 校验的是**解压后的 `.img`**，不是下载到的 `.zst`（bug.md B-173）。CI 只提供 `.zst`，本地构建提供未压缩的 `.img`；`kernel/linux-headers-*.tar.zst` 是源码归档，不是 pacman 包。
+
+**注意：** `build-boot` 仅生成引导阶段产物，没有 rootfs、F2FS 镜像和 ESP，不构成可安装系统。
+
+**[GitHub Actions 完整构建指南 →](docs/rebuild.md#build-on-github-actions)**
+
+---
+
+## 2. 完整镜像刷写
+
+<sub>适用于已经解锁 Bootloader 的 Xiaomi Mi Pad 5 Pro。</sub>
+
+**前置条件（缺一不可）：**
+
+- 主机已安装 `fastboot`（`android-tools`），USB 线可稳定传输；
+- 设备处于 bootloader / fastboot 模式，`fastboot devices` 能看到序列号；
+- 已确认分区布局，并确认 Android 仍完整保留在槽位 `a`；
+- 已准备恢复路径（见下）。
+
+首次安装会覆盖 `linux` 分区并擦除 `dtbo_b`；它**不会**重新分区，也不会改动 Android 的 `userdata`。分区布局必须事先存在并已核对，刷写过程不负责准备 Android 数据分区。刷写前请备份重要数据。
+
+### 准备镜像
+
+面板标识**只能**从 **Android 系统（或恢复系统）** 的 `/proc/cmdline` 读取；本项目安装的 Linux 其 cmdline 里没有该字段。无法确认面板时，不要继续刷写。
+
+| 面板 | Android `/proc/cmdline` 标识 | 对应 ESP |
+|---|---|---|
+| CSOT | `42_02_0a` | `esp-csot.img` |
+| BOE | `35_02_0b` | `esp-boe.img` |
+
+进入仓库根目录，指定解压好的产物目录并选择面板：
+
+```bash
+D=output/YYYYMMDD
+read -r -p 'Confirmed panel (csot or boe): ' panel
+```
+
+### 执行刷写
+
+首次安装必须先擦除 `dtbo_b`：Android 的 dtbo 覆盖层会让面板 DTB 不生效。这一步**只做一次**，单独执行，并且必须同时带上两个确认：
+
+```bash
+bash scripts/flash-elish.sh --release-dir "$D" --panel "$panel" \
+     --erase dtbo_b --allow-dtbo-erase --dry-run
+
+bash scripts/flash-elish.sh --release-dir "$D" --panel "$panel" \
+     --erase dtbo_b --allow-dtbo-erase --execute --confirm-erase dtbo_b
+```
+
+日常刷写与再次刷写只使用下面这组参数，**不得**包含 `--erase`：
+
+```bash
+args=(--release-dir "$D" --panel "$panel" --manifest "$D/MANIFEST")
+bash scripts/flash-elish.sh "${args[@]}" --dry-run
+bash scripts/flash-elish.sh "${args[@]}" --execute
+```
+
+`--confirm-erase` 只在非交互运行时必需；有终端时脚本会要求手输 `dtbo_b`。
+
+检查预演结果，确认：
+
+- 目标面板正确；
+- `boot_b`、`esp`、`linux` 三个写入目标正确；
+- 仅擦除 `dtbo_b`；
+- 每行出现 `sha256 ok`。出现 `WARN no expected sha256` 时先用 `--boot-sha256` / `--esp-sha256` / `--root-sha256` 或补齐 sidecar，`--execute` 会拒绝无校验的镜像。
+
+分区容量**不在预演中检查**：`--execute` 时才用 `fastboot getvar partition-size:<part>` 比较，预演不读设备，因此预演不能证明容量足够。
+
+刷写完成后先确认槽位，再单独授权重启。两条路径互斥：
+
+- 在 fastboot 模式：`fastboot getvar current-slot` 确认是 `b`；若不是，单独授权后 `fastboot set_active b`，再复核一次。
+- 在已启动的 Linux 里：`qbootctl -a` 查看活动槽位，`sudo /usr/local/bin/qbootctl -s 1` 切到 `b`（0 = `a` = Android，1 = `b` = Linux）。
+
+写入 `boot_b` 本身不会让它成为活动槽位。`qbootctl -s` 只改 priority / active / retry，**不设置 success 位**；镜像内的 `elish-abl-mark-success.service` 会在挂载根文件系统后执行 `qbootctl -m 1`，ABL 才停止递减重试计数。开机后确认：
+
+```bash
+systemctl is-enabled elish-abl-mark-success.service
+sudo /usr/local/bin/qbootctl -n 1
+```
+
+**恢复路径同样要在刷写前确认：** Android 仍完整保留在槽位 `a`。需要回到 Android 时不要重刷镜像，用 `sudo /usr/local/bin/qbootctl -s 0`（或 fastboot 下 `fastboot set_active a`），复核槽位后再单独授权重启。无法确认槽位或 Android 状态时，停止操作。
+
+> `scripts/flash-elish.sh` 是唯一带完整门禁的刷写入口：默认只空跑（dry-run），实际写入必须显式 `--execute`，且只允许 `boot_b`、`esp`、`linux` 三个目标加 `dtbo_b` 的有门禁擦除。Release 说明里给出的裸 `fastboot flash` 序列等价于同样的写入，但**放弃**了镜像校验、容量检查与擦除确认，出问题时不会停下。
+
+### 已有 Linux 系统
+
+如果设备已经安装本项目，不需要直接重刷完整镜像。
+
+**内核更新：** 先确认 ESP 已挂载到 `/boot`（`findmnt --mountpoint /boot`），再安装软件包：
+
+```bash
+sudo pacman -U linux-elish*.pkg.tar.zst
+```
+
+该通配符只匹配 `linux-elish` 与 `linux-elish-headers` 两个包，不会匹配 `*.pkg.tar.zst.sha256` 校验文件（用 `*.pkg.tar.*` 会把 sidecar 交给 pacman，整笔事务失败）。
+
+`linux-elish` 携带 `80-elish-boot-kernel.hook`：它把 `/usr/lib/modules/<krel>/vmlinuz` 复制到引导器实际启动的 `/boot/vmlinuz-linux-elish`，随后 `90-mkinitcpio-install` 用新镜像重建 initramfs。安装后确认：
+
+```bash
+ls -l /boot/vmlinuz-linux-elish
+sudo pacman -Q linux-elish linux-elish-headers
+```
+
+重启后 `uname -r` 应显示新版本；若 `/boot` 没有挂载 ESP，钩子会告警而不会静默成功。
+
+> 该更新路径尚未在真机验证（见 [docs/device-verification.md](docs/device-verification.md) 的「Kernel update without reflashing `boot_b`」行）。
+
+其他维护操作只更新对应文件，不要重新分区或整块覆盖 `linux` 分区。
+
+---
+
+## 3. 系统说明
+
+- GDM 自动登录用户：`elish`
+- `elish` 用户默认具有免密 sudo 权限。
+- GNOME 51.2，Wayland 会话。
+- 提供 CSOT 与 BOE 两种面板对应的 ESP 引导镜像；**仅 CSOT 已在真机验证**，BOE 链路仍待验证。
+- 内核、设备程序和固件针对 `xiaomi-elish` 定制。
+- 镜像默认**已启用** `sshd.service`，且使用公开默认口令（`elish` / `elish`、`root` / `1234`）。
+
+**首次启动后必须立即修改这两个口令**，再接入网络或启用远程访问；暂不需要远程登录时可以先 `sudo systemctl mask --now sshd`。
+
+---
+
+## 4. 文档
+
+| 文档 | 内容 |
 |---|---|
-| `boot/` | 不含内核的 `u-boot.img`；`esp-csot.img`、`esp-boe.img` 均含 systemd-boot、内核、DTB 和 initramfs |
-| `kernel/` | `Image`、`Image.gz`、两种面板 DTB、`modules.tar.zst`、头文件归档、配置，以及 `linux-elish` 和 `linux-elish-headers` 两个 pacman 包 |
-| `gnome-rootfs/` | `ArchLinux-aarch64-elish-gnome-rootfs.tar.zst`（不能直接刷写）；`linux-rootfs-f2fs.img` 及原始镜像的 `.sha256` |
-| 日期目录本身 | `MANIFEST.kernel`、`MANIFEST.boot`、`MANIFEST.rootfs`、汇总 `MANIFEST` 与 `SHA256SUMS` |
+| [docs/rebuild.md](docs/rebuild.md) | 本地完整构建与 GitHub Actions |
+| [docs/flash-guide.md](docs/flash-guide.md) | 完整镜像刷写、内核更新及返回 Android |
+| [docs/partitioning.md](docs/partitioning.md) | GPT 分区布局与文件系统 |
+| [docs/gnome-desktop.md](docs/gnome-desktop.md) | GNOME 配置与首次启动 |
+| [docs/device-verification.md](docs/device-verification.md) | 实机验证记录 |
+| [docs/decisions.md](docs/decisions.md) | 技术决策及设计依据 |
+| [bug.md](bug.md) | 已知问题与缺陷记录 |
 
-在日期目录内验证 `SHA256SUMS`。CI 交付的是 `.img.zst`，与本地产出的原始镜像不同：先解压，再进入 `gnome-rootfs/` 验证 `linux-rootfs-f2fs.img.sha256`；这个摘要**不用于验证压缩文件**。`.build/` 只存放中间文件。
+---
 
-**首次登录：** GDM 自动登录 `elish`，该用户可免密使用 sudo。启用远程访问前，请在平板上修改用户和 root 的密码。参见 [GNOME 与首次启动](docs/gnome-desktop.md)和[实机验证清单](docs/device-verification.md)。
+## 5. 开源协议
 
-## 刷写指南（已解锁 bootloader 之后）
+本项目采用 **GNU General Public License v2.0 (GPL-2.0)** 开源协议。
 
-**已有 Linux：** 不要重新分区、擦除 `dtbo_b` 或重刷 `linux`。更新内核前先确认 ESP 已挂载到
-`/boot`，再用 `pacman -U` 安装对应的 `linux-elish` 包；其他维护只更新受影响的文件。
+你可以在遵守 GPL-2.0 条款的前提下使用、修改和分发本项目。
 
-**仅首次安装：** 写入前备份 Android 和 Linux 数据，确认能恢复设备。准备分区可能清空
-Android 的 `userdata`；写入 `linux` 会覆盖其整个文件系统。
-
-1. 在 Android 或 recovery shell 中读取 `/proc/cmdline`。`42_02_0a` 选 CSOT ESP，
-   `35_02_0b` 选 BOE ESP；两者共用内核，但默认 DTB 不同。无法确认面板就停止。
-   仅 CSOT 有实机验证。
-2. 按分区名核对[分区布局](docs/partitioning.md)：`esp` 为 512 MiB、GPT 类型为 ESP；
-   `linux` 不小于解压后的镜像。若布局不符，先停止，单独准备分区。不要照抄其他设备的
-   磁盘路径、分区号或 `userdata` 边界。
-3. 在主机仓库根目录按[首次安装步骤](docs/flash-guide.md#first-installation)操作：
-   核验所选构建（CI 产物必须来自同一次完整镜像构建），解压并校验原始镜像，再核对预演。
-   只允许擦除 `dtbo_b`，只写入 `boot_b`、`esp` 和 `linux`。
-4. 切槽与重启要分开确认。12 月 12 日这台 CSOT 的 `dtbo_b` 擦除和三个分区写入均成功
-   （`linux` 分八块）。链式命令中的下一条 `fastboot set_active b` 在主机侧失败，所以
-   `fastboot reboot` 没有执行；维护者手动物理重启后，设备从槽位 `b` 启动 Linux。
-   这次失败是主机侧 USB 线材/连接故障，不是设备限制：这台平板的 `a`/`b` 槽位切换与
-   重启都正常。该次运行**仅适用于这台设备和这个镜像**；不要据此推断其他平板的槽位或
-   BOE 面板，也不要重复刷写。使用确认良好的数据线和端口；任何一步报错都应停止并保存
-   输出。用 `fastboot getvar current-slot` 核对槽位，用 `fastboot set_active <slot>`
-   切槽（在 Linux 中：`/usr/local/bin/qbootctl -s 0|1`）。
-
-返回 Android 前先确认槽 `a` 上的 Android 完好，再参见[返回 Android](docs/flash-guide.md#back-to-android)。不需要刷写镜像。
-
-实机证据、各专题命令与已知缺陷见 [docs/device-verification.md](docs/device-verification.md)
-与 [bug.md](bug.md)；构建内部细节见 [docs/rebuild.md](docs/rebuild.md) 与
-[docs/decisions.md](docs/decisions.md)。
+完整协议见 [LICENSE](LICENSE)。
