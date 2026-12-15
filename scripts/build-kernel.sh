@@ -52,6 +52,9 @@ MANIFEST="${MANIFEST:-$(dirname "$OUT_DIR")/MANIFEST.kernel}"
 LOG_FILE="${LOG_FILE:-$BUILD_DIR/build.log}"
 JOBS="${JOBS:-16}"
 ARCH="${ARCH:-arm64}"
+# Tune for the Cortex-A77 performance cluster; the ISA baseline comes from the
+# kernel config (in-kernel -mcpu flags), so this stays portable to the A55s.
+ELISH_KCFLAGS="${ELISH_KCFLAGS:--mtune=cortex-a77}"
 HEADERS_SYSROOT="${HEADERS_SYSROOT:-$ROOT_DIR/.build/aarch64-chroot}"
 
 TARBALL="$DL_DIR/$KERNEL_SRC_NAME.tar.gz"
@@ -72,6 +75,8 @@ usage() { cat <<'EOF'
 环境变量覆盖: ROOT_DIR REPO_DIR DL_DIR BUILD_DIR SRC_DIR OBJ_DIR MODROOT TOOLS_DIR
              OUT_DIR MANIFEST JOBS ARCH KERNEL_TAG SRC_URL KERNEL_SHA512 CFG_IN FRAG_DIR PATCH_DIR
              KERNEL_W
+  ELISH_KCFLAGS    extra compiler flags passed as KCFLAGS to the kernel build
+                   (default: -mtune=cortex-a77)
   KERNEL_W=1       build with W=1 (wider warning coverage; pair with
                    scripts/check-kernel-quality.sh --w1-log on the build log)
   HEADERS_SYSROOT  aarch64 GCC sysroot used to rebuild the Kbuild helpers linux-elish-headers
@@ -351,6 +356,7 @@ build_kernel() {
   t0="$(date +%s)"
   set +e
   make -C "$SRC_DIR" O="$OBJ_DIR" ARCH="$ARCH" LLVM=1 -j"$JOBS" "${w_flags[@]}" \
+    KCFLAGS="$ELISH_KCFLAGS" \
     Image.gz dtbs modules 2>&1 | tee "$LOG_FILE"
   rc="${PIPESTATUS[0]}"
   set -e

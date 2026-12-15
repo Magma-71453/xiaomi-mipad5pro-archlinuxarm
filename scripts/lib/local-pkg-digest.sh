@@ -8,7 +8,7 @@
 # pkgver/pkgrel live in the PKGBUILD, so a bump invalidates the cache too.
 
 local_pkg_source_digest() { # $1=packages/local/<name>  -> prints the sha256
-    local dir=$1 p
+    local dir=$1 p cfg="$1/../../../configs/makepkg/90-elish.conf"
     {
         printf 'PKGBUILD\n'
         cat "$dir/PKGBUILD"
@@ -17,6 +17,10 @@ local_pkg_source_digest() { # $1=packages/local/<name>  -> prints the sha256
             printf 'patch %s\n' "$(basename "$p")"
             cat "$p"
         done
+        if [ -f "$cfg" ]; then
+            printf 'makepkg.conf.d 90-elish.conf\n'
+            cat "$cfg"
+        fi
     } | sha256sum | cut -d' ' -f1
 }
 

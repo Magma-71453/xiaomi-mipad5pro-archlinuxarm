@@ -9,3 +9,6 @@ CONFIG_SECURITY_LANDLOCK=y
 
 # GPU 冷却设备注册（DTS 的 gpu-top/bottom-thermal passive trip 依赖它）
 CONFIG_DEVFREQ_THERMAL=y
+
+# ThinLTO 内核（configs/kernel/fragments/95-elish-thinlto.config）
+CONFIG_LTO_CLANG_THIN=y

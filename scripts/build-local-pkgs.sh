@@ -17,6 +17,11 @@ OUT=${OUT:-$REPO_ROOT/.build/local-pkgs}
 [ -d "$CHROOT" ] || { echo "error: missing aarch64 chroot at $CHROOT" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || { echo "error: run as root: sudo bash scripts/build-local-pkgs.sh [pkgname...]" >&2; exit 1; }
 mkdir -p "$OUT"
+# Sync the repository's makepkg flags into the chroot so a reused chroot builds
+# with exactly the same profile as a freshly created one.
+install -d -m0755 "$CHROOT/etc/makepkg.conf.d"
+install -m0644 "$REPO_ROOT/configs/makepkg/90-elish.conf" \
+    "$CHROOT/etc/makepkg.conf.d/90-elish.conf"
 
 pkgs=("$@")
 [ ${#pkgs[@]} -gt 0 ] || pkgs=(libssc iio-sensor-proxy libgtop)

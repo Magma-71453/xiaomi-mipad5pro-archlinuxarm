@@ -212,4 +212,15 @@ printf 'pkgname=linux-elish\npkgver=1.0\npkgrel=1\n' >"$PKG/linux-elish/PKGBUILD
 expect_pass "linux-elish needs no cache entry"
 rm -rf "$PKG/linux-elish"
 
+# ------------------------------------------------------ compile profile -------
+emit "editing the elish compile profile invalidates the record"
+mkdir -p "$WORK/configs/makepkg"
+printf 'CFLAGS="-O2"\n' >"$WORK/configs/makepkg/90-elish.conf"
+write_pkgbuild 'patch -Np1 -i "$srcdir/fix.patch"'
+publish_fake_pkg "$PKGNAME" "package bytes v1"
+expect_pass "cache with compile profile recorded passes"
+printf 'CFLAGS="-O3"\n' >"$WORK/configs/makepkg/90-elish.conf"
+expect_stale "compile profile edit is stale" "different sources"
+rm -rf "$WORK/configs"
+
 summary "local package cache"

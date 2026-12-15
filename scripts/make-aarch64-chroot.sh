@@ -102,5 +102,10 @@ if [[ " $PKGS " == *" base-devel "* ]]; then
     [ -x "$CHROOT/usr/bin/makepkg" ] ||
         die "makepkg missing from $CHROOT: base-devel was requested but did not install"
 fi
+# Keep the chroot's makepkg flags identical to the repository's elish profile,
+# for both freshly created and reused chroots.
+install -d -m0755 "$CHROOT/etc/makepkg.conf.d"
+install -m0644 "$REPO_ROOT/configs/makepkg/90-elish.conf" \
+    "$CHROOT/etc/makepkg.conf.d/90-elish.conf"
 printf 'chroot ready: %s\n' "$CHROOT"
 [ -x "$CHROOT/usr/bin/makepkg" ] && printf '  makepkg:    %s\n' "$CHROOT/usr/bin/makepkg"

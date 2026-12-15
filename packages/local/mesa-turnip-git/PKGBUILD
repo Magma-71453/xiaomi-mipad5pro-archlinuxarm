@@ -24,6 +24,8 @@ _srcdir="mesa-${_commit}"
 
 build() {
   cd "$srcdir/$_srcdir"
+  export CFLAGS="${CFLAGS//-O2/-O3}"
+  export CXXFLAGS="${CXXFLAGS//-O2/-O3}"
   meson setup build \
     --prefix=/usr \
     --buildtype=release \
