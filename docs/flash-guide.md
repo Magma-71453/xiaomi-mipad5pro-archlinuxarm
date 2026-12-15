@@ -117,10 +117,12 @@ evidence for BOE or another tablet.
 ## ESP images
 
 `esp-csot.img` and `esp-boe.img` are 384 MiB FAT32 images with 4096-byte logical
-sectors. They carry `EFI/BOOT/BOOTAA64.EFI` (`systemd-boot`), `loader/loader.conf`,
-four loader entries, `/vmlinuz-linux-elish`, both initramfs images and the panel
-DTBs. The boot payload verifier checks the image’s BPB (4096-byte sectors, FAT32);
-a 512-byte-sector image is unreadable by U-Boot on this device. The `esp` partition must exist with GPT type `esp` and label `esp`
+sectors. They carry `EFI/BOOT/BOOTAA64.EFI` (`systemd-boot`), `loader/loader.conf`
+(`timeout 1`, D-021), four loader entries (using the shared cmdline from
+`scripts/lib/boot-cmdline`, D-020), `/vmlinuz-linux-elish`, both initramfs
+images and the panel DTBs. The boot payload verifier checks the image’s BPB
+(4096-byte sectors, FAT32); a 512-byte-sector image is unreadable by U-Boot on
+this device. The `esp` partition must exist with GPT type `esp` and label `esp`
 (see [partitioning.md](partitioning.md)).
 
 ## Updating an existing device
@@ -136,10 +138,13 @@ Do not repartition, erase `dtbo_b` or reflash `linux` for maintenance.
   `90-mkinitcpio-install` regenerates the initramfs from it (bug.md B-195). Verify the
   hook line in `/var/log/pacman.log`, the mtime of `/boot/vmlinuz-linux-elish`, both
   initramfs images, and `uname -r` after a separately authorised reboot. No `boot_b`
-  write is involved.
+  write is involved; see [kernel-update.md](kernel-update.md) for hook ordering,
+  external-module rebuilds and rollback.
 - **Loader entry, cmdline or configuration:** update only the affected files after
   approval. Verify content, ownership, mode and the running version; restart only the
   affected service when needed. Do not overwrite the whole ESP for a text-file change.
+  To change the default cmdline baked into new images, edit `scripts/lib/boot-cmdline`
+  (or build with `ELISH_BOOT_LOGLEVEL` / `ELISH_BOOT_QUIET`, D-020).
 - **U-Boot itself:** only if a bootloader update is specifically required and authorized,
   preview `bash scripts/flash-elish.sh --boot "$D/boot/u-boot.img" --manifest "$D/MANIFEST" --dry-run`.
   Verify digest, capacity and a single `boot_b` target; never use `--release-dir` for

@@ -60,7 +60,7 @@ sudo apt-get install --no-install-recommends build-essential git curl ca-certifi
   bc clang lld llvm flex bison pahole pkg-config device-tree-compiler libelf-dev libssl-dev \
   libncurses-dev swig python3-dev python3-setuptools libgnutls28-dev uuid-dev \
   openssl perl rsync patch file libarchive-tools cpio zstd gnupg systemd kmod \
-  util-linux e2fsprogs f2fs-tools dosfstools mtools liblz4-1
+  util-linux e2fsprogs f2fs-tools dosfstools mtools liblz4-1 python3-dtschema yamllint
 dpkg --compare-versions "$(pahole --version | sed 's/^v//')" ge 1.26
 if [ "$(uname -m)" = x86_64 ]; then
   sudo apt-get install qemu-user qemu-user-binfmt binutils-aarch64-linux-gnu
@@ -117,6 +117,16 @@ The `--packages` list is required for a full build, not just convenience:
 2026-12-14; re-running `make-aarch64-chroot.sh` with the list above adds the
 missing packages to an existing chroot without rebuilding it).
 
+`configs/makepkg/90-elish.conf` is the shared SM8250 makepkg compile profile:
+`CFLAGS`/`CXXFLAGS` target `-march=armv8.2-a+fp16+rcpc+dotprod+crypto
+-mtune=cortex-a77 -O2`, with `-flto=auto` and zstd packaging. Both
+`scripts/make-aarch64-chroot.sh` and `scripts/build-local-pkgs.sh` sync it to
+`$CHROOT/etc/makepkg.conf.d/90-elish.conf` (mode 0644), so new and reused
+chroots build with the same flags; `mesa-turnip-git` promotes `-O2` to `-O3` in
+its PKGBUILD. When the file exists, `scripts/lib/local-pkg-digest.sh` includes it
+in the local-package source digest, so changing the profile invalidates cached
+local packages instead of silently reusing old-flag builds.
+
 `--resolve-only` verifies the bootstrap signature and the signing key above,
 then resolves the package list; it does **not** produce a rootfs. The helper
 unpacks that bootstrap and installs build dependencies in a private mount
@@ -136,7 +146,9 @@ headers=("$O/kernel"/linux-headers-*.tar.zst)
 test "${#headers[@]}" -eq 1 && test -s "${headers[0]}" || exit 1
 PKG_BACKEND=chroot bash scripts/build-kernel-pkg.sh --kernel-out "$O/kernel" --modroot "$B/kbuild/modinstall" \
   --headers-tar "${headers[0]}" --out "$B/local-pkgs" --copy-to "$O/kernel"
-bash scripts/check-package-quality.sh --pkg "$B/local-pkgs"/linux-elish-*.pkg.tar.zst --require-namcap
+kpkgs=("$O/kernel"/linux-elish-[0-9]*-aarch64.pkg.tar.zst "$O/kernel"/linux-elish-headers-[0-9]*-aarch64.pkg.tar.zst)
+test "${#kpkgs[@]}" -eq 2 || exit 1
+bash scripts/check-package-quality.sh --pkg "${kpkgs[0]}" --pkg "${kpkgs[1]}" --require-namcap
 JOBS="$JOBS" bash scripts/build-uboot.sh --out-dir "$O/boot" --manifest "$O/MANIFEST.boot"
 ```
 
@@ -157,7 +169,13 @@ matching sources and gates do **not** promise byte-identical releases.
 `scripts/build-kernel.sh` runs `scripts/check-kernel-config.sh` against
 `configs/kernel/config-requirements` in its config stage, so a symbol silently
 dropped by `olddefconfig` fails the kernel build instead of surfacing at boot.
-The same assertion can be run by hand after a build:
+The fragments include `configs/kernel/fragments/95-elish-thinlto.config`
+(`CONFIG_LTO_CLANG_THIN=y`), which `config-requirements` asserts; **ThinLTO
+kernel device verification is pending a fresh full-flash test** (D-023).
+`ELISH_KCFLAGS` (default `-mtune=cortex-a77`) is passed as `KCFLAGS` by both
+`scripts/build-kernel.sh` and `packages/local/linux-elish/PKGBUILD`; override
+it in the environment for a different SM8250 tuning. The same assertion can be
+run by hand after a build:
 
 ```bash
 bash scripts/check-kernel-config.sh --config "$B/kbuild/obj/.config" \
@@ -166,12 +184,14 @@ bash scripts/check-kernel-config.sh --config "$B/kbuild/obj/.config" \
 
 `scripts/check-package-quality.sh` reads each package's `.PKGINFO` and asserts
 non-empty `pkgdesc`, `url` and `license`, then runs namcap and fails on any
-non-allowlisted `E:` line (warnings are printed). CI and local builds run the
-same script and arguments; the aarch64 chroot package list includes `namcap`, so
-on native aarch64 (CI) namcap runs inside that chroot. On the x86_64 cross host,
-where namcap is not installed on the host and the aarch64 chroot cannot execute
-it (no binfmt), pass `--allow-missing-namcap` instead of `--require-namcap`: the
-metadata assertions still run and the skip reason is printed.
+non-allowlisted `E:` line (warnings are printed). Pass one `--pkg` per file (or
+`--pkg-dir "$O/kernel"`). CI and local builds run the same script and arguments:
+it checks `namcap` on the host `PATH` first, and falls back to
+`$CHROOT/usr/bin/namcap` only when the host is native `aarch64`. On an x86_64
+host without `namcap` installed locally (Ubuntu x86_64, or Arch x86_64 before
+installing host `namcap`), pass `--allow-missing-namcap` instead of
+`--require-namcap`: the metadata assertions still run and the skip reason is
+printed.
 
 `scripts/check-kernel-quality.sh` holds the kernel patch gates. `--checkpatch`
 runs `scripts/checkpatch.pl --strict --no-signoff` in patch mode on every patch
@@ -454,9 +474,23 @@ checks the manifest mapping alone and therefore needs no ESP at all.
 `elish-pacman-keyring.service` runs on first boot: `pacman-key --init` →
 `--populate archlinux` → `--add drzee.key` → `--lsign-key`, then writes
 `/etc/pacman.d/gnupg/.elish-initialized` and orders itself before NetworkManager,
-GDM and sshd. A successful oneshot may be inactive, so judge by the journal plus
-the marker, not by `active` alone. On failure, fix the clock or the import root
-cause; never disable signature checking.
+GDM and sshd. When `/etc/pacman.d/elish-repo.key` is staged, it also imports it
+(and locally signs it when `ELISH_REPO_KEY_FPR` was set at build time, or
+auto-detected from the key file when unset; see
+[pacman-repo.md](pacman-repo.md) for optional `ELISH_PKG_REPO_URL` wiring). For
+the `[elish]` client entry, `ELISH_PKG_REPO_SERVER` sets an exact flat `Server`
+URL (for example the GitHub Release `pacman-latest` download URL) and
+`ELISH_PKG_REPO_URL` appends `/aarch64` for a base-path static host.
+`ELISH_ENABLE_REPO` defaults to `auto`: `0` leaves `pacman.conf` and `IgnorePkg`
+untouched, `1` forces the entry, and `auto` enables it when explicit server
+variables are set or `/etc/pacman.d/elish-repo.key` is staged (with no explicit
+URL, the default flat Release server is used). When enabled,
+`[elish]` is inserted immediately before `[core]` and only the
+`IgnorePkg = libssc iio-sensor-proxy libgtop` line is removed from the built
+image, keeping the kernel `IgnorePkg` and `NoExtract` guards. A successful
+oneshot may be inactive, so judge by the journal plus the marker, not by
+`active` alone. On failure, fix the clock or the import root cause; never
+disable signature checking.
 
 ## Local source builds
 
@@ -465,19 +499,33 @@ cause; never disable signature checking.
 | `scripts/build-kernel.sh` | patched kernel, DTBs, modules, headers, `Image` | LLVM toolchain |
 | `scripts/build-kernel-pkg.sh` | `linux-elish` + `linux-elish-headers` packages | `makepkg` on the host, or the aarch64 chroot (the script re-executes itself under `sudo` and runs makepkg as an unprivileged `builder` account — `PKG_BACKEND=host|chroot` forces one) |
 | `scripts/build-uboot.sh` | mainline U-Boot `v2026.10` → `u-boot.img` | `gcc` + `binutils` (GNU `ld.bfd`; cross builds also need `binutils-aarch64-linux-gnu`, which the script fetches on x86_64 — `ld.lld` is refused), `bison`, `flex`, `swig`, `python`, `openssl`, `gnutls`, `uuid` |
-| `scripts/make-esp-image.sh` | 384 MiB 4K FAT32 ESP images with `systemd-boot` | `dosfstools`, `mtools` |
-| `scripts/build-local-pkgs.sh` | libssc / iio-sensor-proxy / libgtop | `.build/aarch64-chroot` |
+| `scripts/make-esp-image.sh` | 384 MiB 4K FAT32 ESP images with `systemd-boot` (`timeout 1`, D-021; cmdline from `scripts/lib/boot-cmdline`, D-020) | `dosfstools`, `mtools` |
+| `scripts/build-local-pkgs.sh` | `libssc` / `iio-sensor-proxy` / `libgtop` (default); opt-in `mesa-turnip-git` when named explicitly ([gpu-turnip.md](gpu-turnip.md)) | `.build/aarch64-chroot` |
 | `scripts/build-hexagonrpcd.sh` | sensor DSP FastRPC daemon (pinned commit) | aarch64 chroot, qemu binfmt on x86_64 |
 | `scripts/build-schedplace.sh` | thread-placement daemon | aarch64 chroot |
 | `scripts/build-qbootctl.sh` | A/B slot switch helper (pinned commit + sha256, `/usr/local/bin/qbootctl`) | aarch64 chroot with `meson`+`ninja` |
 | `scripts/make-device-overlay.sh` | merges qbootctl, schedplace, hexagonrpcd into the `--overlay` tree | outputs above (`--bin-dir .build/qbootctl` is required) |
+| `scripts/check-kernel-config.sh` | asserts resolved kernel symbols against `configs/kernel/config-requirements` after `olddefconfig` | merged `.config`, `configs/kernel/config-requirements` |
 | `scripts/check-kernel-patches.sh` | proves the kernel tree carries the whole `configs/kernel/patches` series (static numbering, reverse-apply at fuzz 0) and records/compares its digest | a kernel tree, or a built artifact carrying `elish-patchset` |
-| `scripts/check-local-pkgs-cache.sh` | proves `.build/local-pkgs` was built from today's `packages/local` sources (source digest + package filename + package SHA256) | `packages/local`, the package cache |
+| `scripts/check-kernel-quality.sh` | kernel patch and DTB gates (`--checkpatch`, `--w1-log`, `--dt-binding-check`, `--dtbs-check`) with baselines under `configs/kernel/` | kernel source tree; `python3-dtschema` + `yamllint` for DTB schema checks |
+| `scripts/check-package-quality.sh` | asserts `.PKGINFO` metadata (`pkgdesc`, `url`, `license`) and runs `namcap` with `scripts/lib/namcap-allowlist.txt` | `bsdtar`; `namcap` on host `PATH` or native aarch64 chroot |
+| `scripts/check-local-pkgs-cache.sh` | proves `.build/local-pkgs` was built from today's `packages/local` sources (skips `.opt-in` packages) | `packages/local`, the package cache |
+| `scripts/publish-pacman-repo.sh` | builds the static `aarch64/` `[elish]` pacman repository database tree + `REPO-INFO` ([pacman-repo.md](pacman-repo.md)) | `repo-add`, `bsdtar`, `sha256sum` |
 | `scripts/fetch-hexagonfs.sh` / `scripts/fetch-gpu-firmware.sh` | device firmware trees (pinned commits). `fetch-gpu-firmware.sh --rootfs-out DIR` also writes the complete hexagonfs, so `--firmware DIR` supplies it and `fetch-hexagonfs.sh` is only the fallback | `git`, `rsync`, `curl` |
 
 The [full-image workflow](../.github/workflows/build-full-image.yml) splits these stages
 between two native arm64 runners; the [boot-only workflow](../.github/workflows/build-boot.yml)
-stops after kernel packages and U-Boot. A boot-only artifact has no ESP or rootfs.
+stops after kernel packages, U-Boot and the kernel/package quality gates (a boot-only
+artifact has no ESP or rootfs). [ci.yml](../.github/workflows/ci.yml) runs `tests/run.sh`,
+the host-only `checkpatch` gate and drzee resolution; `publish-pacman.yml`
+(push on main path-filtered plus `workflow_dispatch` with `scope=auto|all|kernel|local-pkgs|mesa-turnip-git`)
+builds the six-package `[elish]` repository (`linux-elish`,
+`linux-elish-headers`, `libssc`, `iio-sensor-proxy`, `libgtop`, opt-in
+`mesa-turnip-git`) with the same `KERNEL_W=1` build and
+`check-kernel-quality.sh` gates as `build-boot.yml`, verifies reused signed
+packages fail-closed, signs and verifies every package/database with the GPG
+preflight secrets, and publishes to the moving `pacman-latest` Release with a
+90-day rollback artifact ([pacman-repo.md](pacman-repo.md)).
 
 ### Build provenance
 

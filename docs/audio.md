@@ -18,9 +18,11 @@ All eight CS35L41 amps (TLH/TLL/TRH/TRL/BLH/BLL/BRH/BRL) are set identically to
 `865/20` with `PCM Source = DSP`. Do not bypass the protection path and do not
 raise gain "to be safe".
 
-## The seven kernel patches
+## The kernel patch series
 
-`0001`–`0007` apply in filename order with `-p1`. Audio-relevant ones:
+`0001`–`0009` apply in filename order with `-p1` (`0003`/`0004`/`0008`/`0009`
+cover camera and `0005`–`0007` cover display/HDR, built in the same pass).
+Audio-relevant ones:
 
 | Patch | Purpose |
 |---|---|

@@ -61,9 +61,9 @@ output/YYYYMMDD/
 │   ├── Image / Image.gz
 │   ├── dtbs/qcom/*.dtb
 │   ├── modules.tar.zst
-│   ├── config-7.3.0
+│   ├── config-7.3.8
 │   ├── elish-patchset
-│   ├── headers/ and linux-headers-7.3.0.tar.zst
+│   ├── headers/ and linux-headers-7.3.8.tar.zst
 │   ├── linux-elish-*.pkg.tar.zst
 │   ├── linux-elish-headers-*.pkg.tar.zst
 │   └── SHA256SUMS
@@ -83,11 +83,11 @@ What the pieces are:
 - `u-boot.img` — the bootloader payload; it is written to `boot_b` and nowhere else.
 - `vmlinuz-linux-elish`, the two `initramfs` images and `dtbs/qcom/*.dtb` — ESP contents, packed into `esp-<panel>.img`.
 - `esp-csot.img` / `esp-boe.img` — the CSOT / BOE ESP images (384 MiB, written to the `esp` partition).
-- `dtbs/qcom/*.dtb`, `elish-patchset` and `config-7.3.0` — panel device trees, patch set and final config, for reproducing the build.
+- `dtbs/qcom/*.dtb`, `elish-patchset` and `config-7.3.8` — panel device trees, patch set and final config, for reproducing the build.
 - `linux-rootfs-f2fs.img` — the system image you flash with `fastboot flash linux`.
 - `ArchLinux-aarch64-elish-gnome-rootfs.tar.zst` — rootfs archive; it **cannot** be used as a partition image.
 
-**Note:** a local build never flashes the device. The documented local route publishes nothing either; `scripts/build-release.sh` publishes by default, so add `--no-publish` to build only.
+**Note:** a local build never flashes the device. The documented local route publishes nothing either; `scripts/build-release.sh` publishes by default, so add `--no-publish` to build only. The default kernel source `elish-7.3.8` has its GitHub Release tarball upload pending (`docs/decisions.md` D-022): a clean checkout needs that release asset published (or `.build/dl/linux-elish-7.3.8.tar.gz` pre-populated locally) before building the kernel.
 
 ### GitHub Actions build
 
@@ -217,7 +217,7 @@ sudo pacman -Q linux-elish linux-elish-headers
 
 `uname -r` reports the new release after the reboot; if `/boot` is not the mounted ESP the hook warns instead of silently succeeding.
 
-> This update path is verified on hardware; see the "Kernel package update through the boot-kernel hook" section of [docs/device-verification.md](docs/device-verification.md). A release-crossing update (new tag) is still unverified.
+> Same-release `pacman -U` updates are verified on the CSOT tablet (`7.3.0-1` on 2026-12-14 and `7.3.8-1` on 2026-12-15; see [docs/device-verification.md](docs/device-verification.md) and [docs/kernel-update.md](docs/kernel-update.md)). A release-crossing `pacman -U` across tags without reflashing is still unverified.
 
 Every other maintenance action updates the affected files only — never repartition and never overwrite the whole `linux` partition.
 
@@ -242,6 +242,7 @@ Every other maintenance action updates the affected files only — never reparti
 |---|---|
 | [docs/rebuild.md](docs/rebuild.md) | Local full build and GitHub Actions |
 | [docs/flash-guide.md](docs/flash-guide.md) | Complete-image flashing, kernel updates, going back to Android |
+| [docs/kernel-update.md](docs/kernel-update.md) | On-device kernel package upgrades, external modules and rollback |
 | [docs/partitioning.md](docs/partitioning.md) | GPT partition layout and filesystems |
 | [docs/gnome-desktop.md](docs/gnome-desktop.md) | GNOME configuration and first boot |
 | [docs/device-verification.md](docs/device-verification.md) | Device verification record |

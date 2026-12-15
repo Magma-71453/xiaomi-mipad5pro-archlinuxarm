@@ -71,10 +71,12 @@ sudo pacman -U /tmp/elish-update/linux-elish-<krel>-<pkgrel>-aarch64.pkg.tar.zst
                /tmp/elish-update/linux-elish-headers-<krel>-<pkgrel>-aarch64.pkg.tar.zst
 ```
 
-Status: `pacman -U` of both 7.3.0-1 packages was verified on the tablet on
-2026-12-14 (docs/device-verification.md, bug.md B-195): exit 0,
+Status: same-release `pacman -U` updates were verified on the CSOT tablet on
+2026-12-14 (`7.3.0-1` reinstall, B-195) and 2026-12-15 (rebuilt `7.3.8-1`
+packages for B-201 and B-204; see `docs/device-verification.md`): exit 0,
 `80-elish-boot-kernel.hook` copied the image before the initramfs images were
-written, and the reboot came up on 7.3.0. A version-crossing update is still
+written, and the tablet rebooted onto the new `Image` with 0 failed units. A
+version-crossing `pacman -U` across kernel tags without reflashing is still
 pending verification.
 
 Confirm the files before rebooting:

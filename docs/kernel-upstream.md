@@ -1,4 +1,4 @@
-# Sending the seven elish kernel patches upstream
+# Sending the nine elish kernel patches upstream
 
 Status: **prepared only, nothing sent.** No `git send-email` was run and no
 mailing-list subscription or maintainer identity exists yet. This page is the
@@ -6,8 +6,9 @@ checklist for the "upstream the patch series" part of the kernel quality gate
 (candidate item 8).
 
 Maintainers and lists below come from
-`scripts/get_maintainer.pl --no-git --no-git-fallback --no-rolestats -f` in the
-7.3.0 tree; re-run it before sending, since maintainers change.
+`scripts/get_maintainer.pl --no-git --no-git-fallback --no-rolestats -f`
+(originally queried on 7.3.0 for `0001`–`0007` and on `elish-7.3.8` for
+`0008`–`0009`); re-run it before sending, since maintainers change.
 
 ## Per-patch target
 
@@ -20,6 +21,8 @@ Maintainers and lists below come from
 | `0005-drm-msm-dsi-publish-hdr-capabilities.patch` | `drivers/gpu/drm/msm/dsi/dsi_manager.c` | dri-devel, freedreno, linux-arm-msm; Rob Clark, Dmitry Baryshkov, Abhinav Kumar, Jessica Zhang, Sean Paul | bare diff; needs the BT.2100/colour-mode ABI discussion and user-space wiring (elish-hdr) in the cover letter |
 | `0006-drm-msm-dpu-tone-map-pq-for-bt2020.patch` | `disp/dpu1/dpu_crtc.c`, `dpu_crtc.h` | same DRM lists | bare diff; the PQ tables are uncalibrated and the `hdr_curve` module parameter is a debug knob — flag it as RFC; keep the B-197 state-caching fix as its own commit |
 | `0007-drm-panel-nt36523-round-up-elish-clock.patch` | `panel-novatek-nt36523.c` | dri-devel; Jianhua Lu, Neil Armstrong, Jessica Zhang, Maarten Lankhorst, Maxime Ripard | already has a Subject/description and passes checkpatch cleanly; still needs a Signed-off-by |
+| `0008-elish-camera-rotation-landscape.patch` | `sm8250-xiaomi-elish-common.dtsi` | as 0002 | already has a Subject/description and passes checkpatch cleanly; still needs a Signed-off-by and confirmation of the physical sensor mounting orientation against upstream DT bindings (B-204) |
+| `0009-ov8856-ov13b10-drop-flip-controls.patch` | `drivers/media/i2c/ov8856.c`, `drivers/media/i2c/ov13b10.c` | linux-media; Sakari Ailus, Mauro Carvalho Chehab, Arec Kao | device/user-space workaround (OV8856 VFLIP breaks 3280x2464 / 1080p streaming when libcamera drives sensor flips; B-204). Passes checkpatch cleanly, needs Signed-off-by; upstream should fix OV8856 VFLIP or handle it in libcamera rather than dropping V4L2 flip controls — keep local or mark as non-upstreamable workaround |
 
 ## Before any send
 
@@ -38,9 +41,12 @@ Maintainers and lists below come from
 
 ## Current local gate status
 
-- `scripts/check-kernel-quality.sh --checkpatch`: 0 ERROR, 12 WARNINGs, all
-  listed with reasons in `configs/kernel/checkpatch-baseline.txt`.
+- `scripts/check-kernel-quality.sh --checkpatch`: 0 ERROR, 12 WARNINGs across
+  all nine patches (`0001`–`0009`, verified on `elish-7.3.8`; `0007`–`0009`
+  produce 0 findings), all 12 listed with reasons in
+  `configs/kernel/checkpatch-baseline.txt`.
 - `scripts/check-kernel-quality.sh --dt-binding-check`: SKIP (no patch touches
   `Documentation/devicetree/bindings/` or `include/dt-bindings/`).
-- `scripts/check-kernel-quality.sh --w1-log`: no W=1 warning in the files the
-  series touches (host compile of the five touched objects with W=1, 0 warnings).
+- `scripts/check-kernel-quality.sh --w1-log`: 0 warnings on the five C objects
+  touched by `0001`–`0007` (host compile with `W=1`); full `KERNEL_W=1` check
+  covering `ov8856.c` / `ov13b10.c` (`0009`) runs on the next full `W=1` build.

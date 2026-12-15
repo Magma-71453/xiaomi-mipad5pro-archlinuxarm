@@ -15,6 +15,7 @@ current pipeline are kept here.
 | D-020 | Diagnostic boot cmdline: `loglevel=7`, no `quiet`, read from one shared `scripts/lib/boot-cmdline` | `scripts/lib/boot-cmdline`, the three boot generators |
 | D-021 | Boot critical path: BT address/autoconnect units are timer-triggered, systemd-boot menu timeout is 1 s, U-Boot `BOOTDELAY=0`, and `alsa-restore`/`archlinux-keyring-wkd-sync` are masked | `elish-bt-*.timer`, `scripts/make-esp-image.sh`, `configs/uboot/elish.config`, `scripts/build-rootfs.sh` |
 | D-022 | Kernel basis moves to `elish-7.3.8` (mainline v7.3.8 + fork sm8250-7.3.0 delta); HDR helper uses the atomic commit passed to `atomic_begin` | `scripts/build-kernel.sh`, `packages/local/linux-elish/PKGBUILD`, `configs/kernel/patches/0006` |
+| D-023 | SM8250 compile profile (`configs/makepkg/90-elish.conf`, ThinLTO fragment, `KCFLAGS=-mtune=cortex-a77`) and the GPG-signed six-package `[elish]` pacman repository on `pacman-latest` | `configs/makepkg/90-elish.conf`, `configs/kernel/fragments/95-elish-thinlto.config`, `scripts/build-kernel.sh`, `.github/workflows/publish-pacman.yml`, `scripts/publish-pacman-repo.sh` |
 
 ## D-009: a single gated `erase dtbo_b`, and a strict flash whitelist
 
@@ -227,18 +228,22 @@ when the filesystem already fills `PARTLABEL=linux`).
 
 ## D-022: kernel basis 7.3.8 and HDR helper state
 
-**Status:** active (local build/package gates verified; device smoke pending the
-next reflash).
+**Status:** active (local build/package gates and CSOT 7.3.8 device checks
+verified 2026-12-15; BOE hardware and GitHub source release upload remain
+pending).
 
 **Decision.** Move `linux-elish` from `sm8250-7.3.0` to `elish-7.3.8`:
 mainline v7.3.8 + the fork `sm8250-7.3.0` device delta (cumulative
 `patch-7.3.8.xz` applied with `--fuzz=0`, `qcom_smbx.c` merged by hand;
-`docs/kernel-7.3.8-review.md`, `docs/findings/kernel.md`). The seven local
-patches stay unchanged except patch 0006, which is fixed so the HDR helper uses
+`docs/kernel-7.3.8-review.md`, `docs/findings/kernel.md`). The original seven
+local patches (`0001`–`0007`) carried over with checkpatch cleanups on
+`0001`/`0007` and `0006` fixed so the HDR helper uses
 the atomic commit passed to `atomic_begin` instead of the `crtc_state->state`
 pointer that `swap_state()` clears (B-200), reserves the LM-paired DSPP blocks
 unconditionally, and reads the current connector states instead of only the
-commit's new connector states (B-201; device-verified with kprobes). The source mirror tarball
+commit's new connector states (B-201; device-verified with kprobes). Two camera
+orientation patches (`0008` and `0009`, B-204) were then added on 7.3.8,
+bringing the local series to nine patches (`0001`–`0009`). The source mirror tarball
 (`.build/dl/linux-elish-7.3.8.tar.gz`) and the `PKGBUILD`/`build-kernel.sh`
 defaults (`KERNEL_TAG=elish-7.3.8`, `CFG_REL_NAME=7.3.8`, `_tag=elish-7.3.8`)
 carry its sha512; publishing the GitHub mirror release asset is deferred, so
@@ -246,3 +251,68 @@ clean CI clones cannot fetch the tarball yet. Rollback keeps the 7.3.0
 artifacts in `.build/rollback-7.3.0/kernel`. After the B-201 fix the full
 release was rebuilt into `output/20261215`; the device was updated in place
 with the fixed `linux-elish` package (no rootfs reflash).
+
+## D-023: SM8250 compile profile and the signed `[elish]` pacman repository
+
+**Status:** active (local compile/config gates verified; ThinLTO kernel device
+verification is pending a fresh full-flash test; live signed Release publication
+requires the repository GPG secrets).
+
+**Context.** The tablet's SM8250 SoC combines four Cortex-A77 and four
+Cortex-A55 cores (ARMv8.2-A). Generic aarch64 packages and a generic kernel
+leave performance on the table, while the self-hosted `[elish]` repository still
+carried only the two kernel packages, unsigned databases and a manual-only
+publish path. Updating a device in place needs a trusted, signed apt-style
+pacman source for every locally built package and a way to publish incremental
+changes safely.
+
+**Decision.**
+
+- **Shared makepkg profile.** `configs/makepkg/90-elish.conf` sets
+  `CFLAGS="-march=armv8.2-a+fp16+rcpc+dotprod+crypto -mtune=cortex-a77 -O2
+  -pipe -fno-plt -fexceptions -Wp,-D_FORTIFY_SOURCE=3 -Wformat
+  -Werror=format-security -fstack-clash-protection -fno-omit-frame-pointer
+  -mno-omit-leaf-frame-pointer"`, matching `CXXFLAGS` with
+  `-Wp,-D_GLIBCXX_ASSERTIONS`, `LDFLAGS` with `-Wl,-z,relro,-z,now` and
+  `-Wl,-z,pack-relative-relocs`, `LTOFLAGS="-flto=auto"` and zstd compression.
+  Both `scripts/make-aarch64-chroot.sh` and `scripts/build-local-pkgs.sh` sync
+  it to `$CHROOT/etc/makepkg.conf.d/90-elish.conf` (mode 0644), so new and
+  reused chroots build with identical flags; `scripts/lib/local-pkg-digest.sh`
+  includes the profile in the local-package source digest when present.
+  `packages/local/mesa-turnip-git/PKGBUILD` promotes `-O2` to `-O3`.
+- **Kernel profile.** `configs/kernel/fragments/95-elish-thinlto.config` sets
+  `CONFIG_LTO_CLANG_THIN=y` (`# CONFIG_LTO_NONE is not set`), asserted in
+  `configs/kernel/config-requirements`. `scripts/build-kernel.sh` and
+  `packages/local/linux-elish/PKGBUILD` pass
+  `KCFLAGS="${ELISH_KCFLAGS:--mtune=cortex-a77}"` to the kernel build.
+  **ThinLTO kernel device verification is pending a fresh full-flash test.**
+- **Signed six-package repository.** The `[elish]` repository publishes
+  `linux-elish`, `linux-elish-headers`, `libssc`, `iio-sensor-proxy`,
+  `libgtop` and opt-in `mesa-turnip-git` to the moving GitHub Release tag
+  `pacman-latest`. `scripts/publish-pacman-repo.sh` requires `--sign-key` with
+  `--require-signed`, signs or re-verifies every package, signs the databases
+  with `repo-add -s`, verifies every `.sig` fail-closed, records `signed=yes`
+  and signature sha256s in `REPO-INFO`, and accepts a mode-600 passphrase file
+  via `--gpg-passphrase-file` (never on argv). The client entry uses the flat
+  Release `Server` via `ELISH_PKG_REPO_SERVER` (or `${ELISH_PKG_REPO_URL}/aarch64`),
+  is inserted immediately before `[core]`, removes only
+  `IgnorePkg = libssc iio-sensor-proxy libgtop` from the image, and is controlled
+  by `ELISH_ENABLE_REPO` (default `auto`; auto default server only when
+  `/etc/pacman.d/elish-repo.key` is staged).
+- **Incremental publishing.** `.github/workflows/publish-pacman.yml` runs on
+  `push` to `main` (filtered paths) and `workflow_dispatch` (`scope=auto|all|kernel|local-pkgs|mesa-turnip-git`).
+  A fail-closed GPG preflight requires the `ELISH_GPG_PRIVATE_KEY` and
+  `ELISH_GPG_KEY_FPR` secrets (optional `ELISH_GPG_PASSPHRASE`), verifies the
+  secret key and any staged `configs/rootfs/etc/pacman.d/elish-repo.key`, and
+  cleans the ephemeral GNUPGHOME in an `if: always()` step. Unchanged groups
+  reuse packages from `pacman-latest` only after `gpg --batch --verify`; any
+  missing asset or bad signature flips that group back to a rebuild.
+
+**Consequences.** Kernel and local-package artifacts are tuned for SM8250 and
+checked for consistent flags across host/CI. The repository is signed end to end
+and safe to enable on devices once the public key is staged; `pacman-latest`
+remains a moving tag with a 90-day Actions rollback artifact and pruning of
+stale assets. A failed preflight, verification or quality gate stops before
+upload. Because ThinLTO changes the kernel image globally, it must be validated
+with a fresh full-flash boot, audio/display/suspend checks before the profile is
+considered device-verified.

@@ -1,9 +1,28 @@
 # Self-hosted pacman repository
 
-This document describes the local-verifiable form of the elish system update
-service. The repository is built from ordinary pacman packages with `repo-add`
-and can be published later through a GitHub Release. This round only creates
-the tooling: it does not upload anything and does not create a signing key.
+This document describes the signed `[elish]` pacman repository published by
+`.github/workflows/publish-pacman.yml` to the moving GitHub Release tag
+`pacman-latest`. The repository is built from ordinary pacman packages with
+`repo-add`, signed with the elish repository GPG key, verified fail-closed before
+publication, and consumed by the image through a local key at
+`/etc/pacman.d/elish-repo.key`. No key or passphrase is committed here.
+
+## Published packages
+
+The repository publishes six packages:
+
+| Package | Source | Notes |
+|---|---|---|
+| `linux-elish` | `packages/local/linux-elish` | kernel, modules, DTBs, EFI-stub `vmlinuz`; owns `/boot/vmlinuz-linux-elish` through the boot-kernel hook (B-195) |
+| `linux-elish-headers` | `packages/local/linux-elish` | aarch64 headers and Kbuild helpers |
+| `libssc` | `packages/local/libssc` | Qualcomm sensor library with error-propagation fix |
+| `iio-sensor-proxy` | `packages/local/iio-sensor-proxy` | sensor daemon with claim-race fix |
+| `libgtop` | `packages/local/libgtop` | arm64 CPU model name fix for the GNOME About page |
+| `mesa-turnip-git` | `packages/local/mesa-turnip-git` | opt-in Turnip snapshot; `provides=('vulkan-freedreno')`, `conflicts=('vulkan-freedreno')` ([gpu-turnip.md](gpu-turnip.md)) |
+
+`mesa-turnip-git` carries `.opt-in`: the default image still ships the
+repository `vulkan-freedreno` package, while the published repository contains
+`mesa-turnip-git` for devices that explicitly switch to Turnip.
 
 ## Repository layout
 
@@ -15,70 +34,110 @@ the tooling: it does not upload anything and does not create a signing key.
 | `elish.db.tar.gz` | package database (real file) |
 | `elish.files.tar.gz` | file-list database (real file) |
 | `elish.db`, `elish.files` | symlinks to the real databases, created by `repo-add` |
-| `linux-elish-*.pkg.tar.zst`, `linux-elish-headers-*.pkg.tar.zst` | the published packages |
-| `*.sig` | database signatures with `--sign-key`; package signatures copied when supplied |
-| `REPO-INFO` | audit record: repo name, UTC date, packages and sha256, signing state |
+| `*.pkg.tar.zst` | the six published packages |
+| `*.pkg.tar.zst.sig` | detached package signatures (signed or verified during publish) |
+| `elish.db.tar.gz.sig`, `elish.files.tar.gz.sig` | database signatures from `repo-add -s` |
+| `elish.db.sig`, `elish.files.sig` | symlinks to the real database signatures when signed |
+| `REPO-INFO` | audit record: repo name, UTC date, packages, signature sha256s and signing state |
 
-Example invocation:
+Example invocation with mandatory fail-closed signing:
 
 ```bash
 bash scripts/publish-pacman-repo.sh \
-  --pkgdir output/<YYYYMMDD>/kernel \
+  --pkgdir .build/pacman-stage \
   --out .build/pacman-repo \
-  --repo elish
-bash scripts/publish-pacman-repo.sh --pkgdir <dir> --out <dir> --sign-key <fpr>
+  --repo elish \
+  --sign-key <40-hex-fingerprint> \
+  --require-signed
 ```
+
+`--require-signed` rejects a run without `--sign-key` (exit non-zero). When
+`--sign-key` is given, each package in `--pkgdir` is either signed (using
+`--pinentry-mode loopback` with the passphrase file when supplied) or, if a
+pre-signed package `.sig` was reused from `pacman-latest`, verified against the
+package; a missing or invalid signature
+fails closed. The databases are signed with `repo-add -s -k <fingerprint>`, and
+every package, database and files signature is verified with `gpg --batch
+--verify` before the script succeeds. For a passphrase-protected key, pass
+`--gpg-passphrase-file <file>`; never put a passphrase on the command line.
+Without `--require-signed`, omitting `--sign-key` produces an unsigned local
+test tree with `signed=no` in `REPO-INFO` and a warning.
 
 `REPO-INFO` is plain `key=value` text, for example:
 
 ```text
 repo=elish
 generated_utc=20261215
-signed=no
-package=<sha256> linux-elish-7.3.0-1-aarch64.pkg.tar.zst
-package=<sha256> linux-elish-headers-7.3.0-1-aarch64.pkg.tar.zst
+signed=yes
+sign_key=<40-hex-fingerprint>
+package=<sha256> linux-elish-7.3.8-1-aarch64.pkg.tar.zst
+package=<sha256> linux-elish-headers-7.3.8-1-aarch64.pkg.tar.zst
+package=<sha256> libssc-0.4.4-3-aarch64.pkg.tar.zst
+package=<sha256> iio-sensor-proxy-3.9-3-aarch64.pkg.tar.zst
+package=<sha256> libgtop-2.41.4-2-aarch64.pkg.tar.zst
+package=<sha256> mesa-turnip-git-27.0.0devel.42859b98-1-aarch64.pkg.tar.zst
+package_sig=<sha256> linux-elish-7.3.8-1-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> linux-elish-headers-7.3.8-1-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> libssc-0.4.4-3-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> iio-sensor-proxy-3.9-3-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> libgtop-2.41.4-2-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> mesa-turnip-git-27.0.0devel.42859b98-1-aarch64.pkg.tar.zst.sig
 ```
 
-Database filenames never carry a date. Clients use one fixed Server URL, and
-the moving release tag `pacman-latest` replaces the assets on every publish;
-the publish date lives in `REPO-INFO` and the release record instead. This
-keeps the client configuration stable and avoids a growing set of dated
-database names that pacman would never request. The trade-off is that the
-moving tag has no implicit history: keep the rollback copy described below.
+Database filenames never carry a date. Clients use one fixed `Server` URL, and
+the moving release tag `pacman-latest` replaces the assets on every publish; the
+publish date lives in `REPO-INFO` and the release record instead. This keeps the
+client configuration stable and avoids a growing set of dated database names
+that pacman would never request. The trade-off is that the moving tag has no
+implicit history: keep the rollback artifact described below.
 
-## Server URL shape
+## Client entry and Server URL
 
-The client entry appended by `scripts/build-rootfs.sh` is:
+The build injects the `[elish]` section into the assembled image's
+`/etc/pacman.conf` immediately **before `[core]`**, so packages from the local
+repository resolve before the upstream `[core]`, `[extra]` and `[forge]`
+databases:
 
 ```ini
 [elish]
 SigLevel = Required DatabaseOptional
-Server = ${ELISH_PKG_REPO_URL}/aarch64
+Server = https://github.com/<owner>/<repo>/releases/download/pacman-latest
 ```
 
-`ELISH_PKG_REPO_URL` is the base URL that serves the repository root; the
-script appends `/aarch64`. When the variable is unset **no `[elish]` entry is
-written**, so the default image keeps only the drzee repositories and a
-`pacman -Sy` on the device cannot be stranded by an unreachable placeholder.
-A static host serving `<out>/` at `https://<host>/elish-pacman/` therefore
-builds with `ELISH_PKG_REPO_URL=https://<host>/elish-pacman` and gets
-`Server = https://<host>/elish-pacman/aarch64`.
+`ELISH_PKG_REPO_SERVER` supplies an exact flat `Server` URL (for example the
+GitHub Release download URL above, with no `/aarch64` component).
+`ELISH_PKG_REPO_URL` remains supported for a tree served under a base path: the
+script appends `/aarch64` to produce `<base>/aarch64`. The publish workflow uses
+the flat Release layout, where pacman appends `/elish.db` and the other asset
+names directly to the Release download URL.
 
-GitHub Release assets are flat: the fixed download URL for the moving release
-is `https://github.com/<owner>/<repo>/releases/download/pacman-latest`, with
-no `/aarch64` path component. To use that Release directly, the Server line
-would be the release download URL itself (pacman appends `/elish.db` etc.). To
-keep the `build-rootfs.sh` default unchanged, put a mirror or proxy in front
-that maps `<base>/aarch64/` to the Release assets. The `publish-pacman.yml`
-workflow uploads the flat files to the Release; the local tree keeps the
-`aarch64/` directory for a direct static server or mirror.
+`ELISH_ENABLE_REPO` controls injection (default `auto`):
+
+- `ELISH_ENABLE_REPO=0` leaves the image's `pacman.conf` untouched: no `[elish]`
+  section is inserted and the `IgnorePkg` line below is not removed.
+- `ELISH_ENABLE_REPO=1` forces `[elish]` injection; with no explicit server
+  variable it uses the default flat Release server.
+- `auto` enables `[elish]` when `ELISH_PKG_REPO_SERVER` or `ELISH_PKG_REPO_URL` is
+  set, or, with neither set, when `/etc/pacman.d/elish-repo.key` is staged in the
+  tree. Builds without the public key or an explicit URL stay drzee-only and
+  cannot fail on an unreachable or untrusted repository.
+- When `[elish]` is enabled, the builder removes only the local-package line
+  `IgnorePkg = libssc iio-sensor-proxy libgtop` from the built image's
+  `pacman.conf`, so updates can come from `[elish]`. The static
+  `configs/rootfs/etc/pacman.conf` is untouched, and the kernel guards
+  (`IgnorePkg = linux ...`, `IgnorePkg = linux-mainline ...`) and all `NoExtract`
+  entries stay intact.
+
+A static host serving `<out>/` at `https://<host>/elish-pacman/` can still be
+used with `ELISH_PKG_REPO_URL=https://<host>/elish-pacman`, producing
+`Server = https://<host>/elish-pacman/aarch64`.
 
 ## Signing and trust chain
 
 ### Keys on the client
 
-`/etc/pacman.d/elish-repo.key` is the public key of the repository. The
-keyring script generated by `scripts/build-rootfs.sh`
+`/etc/pacman.d/elish-repo.key` is the public key of the repository. The keyring
+script generated by `scripts/build-rootfs.sh`
 (`/usr/local/libexec/elish-init-pacman-keyring`) adds and locally signs it in
 two extra steps, only when the key file exists:
 
@@ -87,17 +146,36 @@ pacman-key --add /etc/pacman.d/elish-repo.key
 pacman-key --lsign-key <fingerprint>
 ```
 
-The fingerprint comes from the `ELISH_REPO_KEY_FPR` environment variable at
-build time (a runtime value can still override it); it is never hardcoded. If
-it is missing, the step is skipped and the script prints why.
+`install_keyring_setup()` auto-detects the 40-hex fingerprint from the staged
+public key when `ELISH_REPO_KEY_FPR` is unset (using
+`gpg --show-keys --with-colons`); an explicit `ELISH_REPO_KEY_FPR` overrides the
+auto-detection and must be a 40-hex fingerprint. If no key file is staged, the
+step is skipped and the script prints why.
 
 ### Signing during publish
 
-* `--sign-key <fpr>` runs `repo-add -s -k <fpr>`, producing the signed
-  database files and their `.sig` files. Package `.sig` files found next to a
-  package in `--pkgdir` are copied too.
-* Without `--sign-key`, the databases are published unsigned, the script
-  prints a warning, and `REPO-INFO` records `signed=no`.
+`.github/workflows/publish-pacman.yml` requires three repository secrets:
+
+| Secret | Required | Purpose |
+|---|---|---|
+| `ELISH_GPG_PRIVATE_KEY` | yes | ASCII-armored private signing key; imported into an ephemeral `GNUPGHOME="$RUNNER_TEMP/elish-gnupg"` (mode 700) |
+| `ELISH_GPG_KEY_FPR` | yes | 40-hex fingerprint; preflight asserts the imported secret key matches it and, when present, that `configs/rootfs/etc/pacman.d/elish-repo.key` matches it too |
+| `ELISH_GPG_PASSPHRASE` | no | optional passphrase; written with mode 600 to `$RUNNER_TEMP/gpg-passphrase` and passed only as `--gpg-passphrase-file` (never on argv, never echoed) |
+
+The preflight is fail-closed and runs immediately after checkout and parameter
+resolution: a missing key, missing fingerprint, malformed fingerprint, failed
+import, or mismatched public key stops the run before any build or upload. The
+ephemeral `gpg.conf` enables `pinentry-mode loopback`, `gpg-agent.conf` enables
+`allow-loopback-pinentry`, and an `if: always()` cleanup step kills the agent
+and deletes the GPG home and passphrase file.
+
+`--sign-key <fpr>` runs `repo-add -s -k <fpr>`, producing the signed database
+files and their `.sig` files. Package `.pkg.tar.zst.sig` files either come from
+the build (detached signature created by `publish-pacman-repo.sh`) or are copied
+from the verified reused package and re-verified before publishing. `REPO-INFO`
+records `signed=yes`, `sign_key=<fpr>`, one `package=` line per package and one
+`package_sig=` line per signature. Unsigned publishing is a local-testing path
+only and records `signed=no`.
 
 ### Trust-chain trade-off
 
@@ -110,21 +188,21 @@ The trust chain is: repository GPG key -> public key at
 `/etc/pacman.d/elish-repo.key` -> `pacman-key --add` -> `pacman-key --lsign-key`
 -> pacman verifies the database and packages. With the image default
 (`Required DatabaseOptional`) a package without a valid signature is refused;
-the unsigned publishing default is therefore only suitable for local
-verification with the relaxed `Optional TrustAll` setting. Enabling signing
-requires a key created outside this repository (for example in a protected
-GitHub Actions secret), importing it before `repo-add`, and setting
-`ELISH_REPO_KEY_FPR` to its fingerprint. No key is created or committed here.
+the unsigned local default is therefore only suitable for local verification
+with the relaxed `Optional TrustAll` setting. The repository key is created
+outside this repository (for example in a protected CI secret) and its public
+half is staged as `configs/rootfs/etc/pacman.d/elish-repo.key`; no key is
+created or committed here.
 
 ## Client configuration
 
-Add the repository on the device or a root host:
+Add the repository on the device or a root host before `[core]`:
 
 ```ini
 # /etc/pacman.conf
 [elish]
 SigLevel = Required DatabaseOptional
-Server = https://<host>/elish-pacman/aarch64
+Server = https://github.com/<owner>/<repo>/releases/download/pacman-latest
 ```
 
 For a local unsigned test repository, point at a local path and relax the
@@ -145,42 +223,106 @@ sudo cp elish-repo.key /etc/pacman.d/elish-repo.key
 sudo pacman-key --add /etc/pacman.d/elish-repo.key
 sudo pacman-key --lsign-key <fingerprint>
 sudo pacman -Sy
-pacman -Si linux-elish
-sudo pacman -S linux-elish linux-elish-headers
+pacman -Si linux-elish libssc iio-sensor-proxy libgtop
+sudo pacman -S linux-elish linux-elish-headers libssc iio-sensor-proxy libgtop
+# opt-in Turnip snapshot (replaces the repository vulkan-freedreno package):
+sudo pacman -S mesa-turnip-git
 ```
 
 ## Publishing
 
-Local check before publishing:
+Local pre-publication check (offline GPG test in `tests/test-pacman-repo.sh`
+covers the fail-closed signing paths):
 
 ```bash
 bash scripts/check-package-quality.sh --pkg <pkg> --pkg <headers-pkg> --require-namcap
-bash scripts/publish-pacman-repo.sh --pkgdir output/<YYYYMMDD>/kernel --out .build/pacman-repo
+bash scripts/publish-pacman-repo.sh --pkgdir <dir> --out .build/pacman-repo \
+  --repo elish --sign-key <fpr> --require-signed
 bsdtar -tf .build/pacman-repo/aarch64/elish.db.tar.gz | grep 'linux-elish'
 cat .build/pacman-repo/aarch64/REPO-INFO
 ```
 
 `scripts/check-package-quality.sh` accepts `--allow-missing-namcap` where
-namcap is unavailable; the GitHub runner uses that flag. On a host with
-namcap (or an aarch64 chroot carrying it), use `--require-namcap`.
+namcap is unavailable; the GitHub workflow prepares the aarch64 chroot with
+`namcap` and requires it (`--require-namcap`) for the kernel and local packages.
 
-The GitHub Actions workflow `.github/workflows/publish-pacman.yml` is manual
-only (`workflow_dispatch`) and needs `contents: write`:
+`.github/workflows/publish-pacman.yml` triggers:
+
+1. `push` on `main` when a path under `configs/kernel/**`, `configs/makepkg/**`,
+   `packages/local/**`, the listed build/quality/publish scripts (including the
+   transitive `scripts/check-kernel-headers.sh`, `scripts/chroot-dev.sh`,
+   `scripts/build-rootfs.sh` and `scripts/lib/elf-arch.sh`) or
+   `.github/workflows/publish-pacman.yml` changes; and
+2. `workflow_dispatch` with `scope` (`auto`, `all`, `kernel`, `local-pkgs`,
+   `mesa-turnip-git`; default `auto`), `output_date` and `jobs` (default `4`).
+
+The workflow checks out full history (`fetch-depth: 0`). On `push` it diffs the
+whole pushed range `github.event.before..HEAD` (fetching the base commit if
+needed; an all-zero or unavailable `before` forces a full rebuild) so a
+multi-commit push cannot skip an earlier package change. On `workflow_dispatch`
+(or when no push base exists) it falls back to `HEAD~1` when available. It then
+computes three build groups:
+
+| Group | Packages |
+|---|---|
+| `BUILD_KERNEL` | `linux-elish`, `linux-elish-headers` |
+| `BUILD_LOCAL_PKGS` | `libssc`, `iio-sensor-proxy`, `libgtop` |
+| `BUILD_TURNIP` | `mesa-turnip-git` |
+
+All three groups rebuild when `scope=all`, when `pacman-latest` does not exist
+yet, or when a global build file changes (`configs/makepkg/**`,
+`scripts/make-aarch64-chroot.sh`, `scripts/chroot-dev.sh`,
+`scripts/build-rootfs.sh`, `scripts/publish-pacman-repo.sh`,
+`scripts/lib/local-pkg-digest.sh`, `.github/workflows/publish-pacman.yml`), or
+when the package-quality gate changes (`scripts/check-package-quality.sh`,
+`scripts/lib/namcap-allowlist.txt`). The kernel group also maps
+`configs/kernel/**`, `packages/local/linux-elish/**`, `scripts/build-kernel.sh`,
+`scripts/build-kernel-pkg.sh`, `scripts/check-kernel-config.sh`,
+`scripts/check-kernel-headers.sh`, `scripts/check-kernel-patches.sh`,
+`scripts/check-kernel-quality.sh` and `scripts/lib/elf-arch.sh`; the local and
+Turnip groups map their `packages/local/<name>/**` and
+`scripts/build-local-pkgs.sh`.
+Otherwise a `workflow_dispatch` with `scope=kernel|local-pkgs|mesa-turnip-git`
+enables only that group, while `push` or `scope=auto` maps changed paths to the
+affected groups (falling back to all groups if the base diff is unavailable). A
+group with `BUILD_*=false` downloads its matching `.pkg.tar.zst` and
+`.pkg.tar.zst.sig` assets from `pacman-latest` into `$STAGE_DIR` and verifies
+each with `gpg --batch --status-fd 1 --verify`, requiring a `VALIDSIG`
+fingerprint matching `ELISH_GPG_KEY_FPR` (this rejects a valid signature from a
+second key in a multi-key bundle); if any expected asset or signature is missing
+or fails verification, the group automatically flips to rebuild and its partial
+downloads are deleted.
+
+Each built group uses the same scripts and flags as `build-boot.yml` /
+`docs/rebuild.md`: `scripts/build-kernel.sh` with `KERNEL_W=1`,
+`scripts/check-kernel-patches.sh`, `scripts/check-kernel-quality.sh`
+(`--checkpatch`, `--dt-binding-check`, `--w1-log`, `--dtbs-check`) with the
+baseline files under `configs/kernel/`, `scripts/build-rootfs.sh --resolve-only`
+plus `scripts/make-aarch64-chroot.sh`, `scripts/build-kernel-pkg.sh`,
+`scripts/build-local-pkgs.sh` and `scripts/check-package-quality.sh`
+(`--require-namcap`). The workflow then runs `publish-pacman-repo.sh` with
+`--sign-key`, `--require-signed` and (when the passphrase secret is set)
+`--gpg-passphrase-file`, verifies all six package entries in `elish.db.tar.gz`
+and verifies every package and database/files signature with `gpg --batch
+--status-fd 1 --verify`, requiring a `VALIDSIG` fingerprint matching
+`ELISH_GPG_KEY_FPR`. It uploads a 90-day rollback artifact
+`elish-pacman-repo-<date>`, copies the repository files with `cp -L` into a
+staging directory (dereferencing `elish.db`, `elish.db.sig`, `elish.files`,
+`elish.files.sig` into regular files), uploads them to `pacman-latest` with
+`--clobber`, prunes stale remote assets and verifies the remote asset list
+matches the staging directory.
+
+Example manual run:
 
 ```bash
-gh workflow run publish-pacman.yml
+gh workflow run publish-pacman.yml -f scope=auto
 gh run list --workflow=publish-pacman.yml --limit 1
 gh run watch <run-id> --exit-status
 ```
 
-A maintainer with write access must start and approve the run; configuring a
+A maintainer with write access starts and approves the run; configuring a
 protected GitHub environment with required reviewers on this workflow is
-recommended. The workflow builds the kernel and the two packages with the same
-scripts and flags as `build-boot.yml`, runs `check-package-quality.sh`, runs
-`publish-pacman-repo.sh`, checks `elish.db` contains both packages, uploads a
-rollback copy as an Actions artifact, and replaces the assets on the moving
-Release tag `pacman-latest` (upload with `--clobber`, then prune assets that
-are no longer in the tree). The Release upload is not run in this round.
+recommended.
 
 ## Rollback
 
@@ -189,7 +331,8 @@ assets and prunes stale package filenames. To roll back:
 
 1. Download the previous Actions artifact `elish-pacman-repo-<date>`
    (retained for 90 days) or re-run the workflow from the previous commit/tag,
-   then republish that tree; verify its `REPO-INFO` package sha256 values first.
+   then republish that tree; verify its `REPO-INFO` package and signature
+   sha256 values first.
 2. Or restore a locally saved `<out>/aarch64/` tree and upload it to the
    `pacman-latest` release, or point `Server` at a pinned copy of the old tree.
 3. On a client, remove or comment out the `[elish]` section to stop updates, or
@@ -197,14 +340,15 @@ assets and prunes stale package filenames. To roll back:
    checksums.
 
 Never mix packages from different `REPO-INFO` records: each file records the
-exact package sha256 set of that publish.
+exact package and signature sha256 set of that publish.
 
 ## Verification status
 
-Local checks performed without root: `bash -n` on the scripts, a synthetic
-`.pkg.tar.zst` published with `publish-pacman-repo.sh` and listed from
-`elish.db.tar.gz` with `bsdtar -tf`, and `bash scripts/build-rootfs.sh --help`.
-`pacman -Sy` needs root and was not run; the commands above are the
-reproducible client procedure. The repository has not been tested on the
-device and the publish workflow has not run.
-
+Offline host checks cover `bash -n` on the scripts, signed and tampered
+signature paths in `tests/test-pacman-repo.sh`, the `[elish]` `pacman.conf`
+transformation (placement before `[core]`, selective `IgnorePkg` removal), and
+the workflow/test parity gates. The live GitHub Actions publish with repository
+secrets, the `pacman-latest` Release upload, and an on-device `pacman -Sy` from
+that Release have not been executed in this round; they require the protected
+secrets and an approved device test. ThinLTO kernel device verification is
+pending a fresh full-flash test ([decisions.md](decisions.md), D-023).

@@ -61,9 +61,9 @@ output/YYYYMMDD/
 │   ├── Image / Image.gz
 │   ├── dtbs/qcom/*.dtb
 │   ├── modules.tar.zst
-│   ├── config-7.3.0
+│   ├── config-7.3.8
 │   ├── elish-patchset
-│   ├── headers/ 与 linux-headers-7.3.0.tar.zst
+│   ├── headers/ 与 linux-headers-7.3.8.tar.zst
 │   ├── linux-elish-*.pkg.tar.zst
 │   ├── linux-elish-headers-*.pkg.tar.zst
 │   └── SHA256SUMS
@@ -83,11 +83,11 @@ output/YYYYMMDD/
 - `u-boot.img`：U-Boot 引导镜像，只写 `boot_b`。
 - `vmlinuz-linux-elish`、两个 `initramfs` 与 `dtbs/qcom/*.dtb`：ESP 内容，打包进 `esp-<panel>.img`。
 - `esp-csot.img` / `esp-boe.img`：CSOT / BOE 面板对应的 ESP 镜像（384 MiB，写 `esp` 分区）。
-- `dtbs/qcom/*.dtb` 与 `elish-patchset`、`config-7.3.0`：面板设备树、补丁集与最终配置，复现构建用。
+- `dtbs/qcom/*.dtb` 与 `elish-patchset`、`config-7.3.8`：面板设备树、补丁集与最终配置，复现构建用。
 - `linux-rootfs-f2fs.img`：可直接 `fastboot flash linux` 的系统镜像。
 - `ArchLinux-aarch64-elish-gnome-rootfs.tar.zst`：rootfs 归档，**不能**当分区镜像刷写。
 
-**注意：** 本地构建不会刷写设备。文档给出的本地流程也不发布 Release；`scripts/build-release.sh` 默认会发布，需要只构建时加 `--no-publish`。
+**注意：** 本地构建不会刷写设备。文档给出的本地流程也不发布 Release；`scripts/build-release.sh` 默认会发布，需要只构建时加 `--no-publish`。默认内核基线 `elish-7.3.8` 的 GitHub Release 源码归档尚未上传（`docs/decisions.md` D-022）：干净环境构建前需先发布该 Release 资产（或在本地预置 `.build/dl/linux-elish-7.3.8.tar.gz`）。
 
 ### GitHub Actions 构建
 
@@ -217,7 +217,7 @@ sudo pacman -Q linux-elish linux-elish-headers
 
 重启后 `uname -r` 应显示新版本；若 `/boot` 没有挂载 ESP，钩子会告警而不会静默成功。
 
-> 该更新路径尚未在真机验证（见 [docs/device-verification.md](docs/device-verification.md) 的「Kernel update without reflashing `boot_b`」行）。
+> 同版本 `pacman -U` 内核包更新已在 CSOT 真机验证（2026-12-14 的 `7.3.0-1` 与 2026-12-15 的 `7.3.8-1`，见 [docs/device-verification.md](docs/device-verification.md) 与 [docs/kernel-update.md](docs/kernel-update.md)）；跨标签版本原地 `pacman -U`（不重刷镜像）仍待验证。
 
 其他维护操作只更新对应文件，不要重新分区或整块覆盖 `linux` 分区。
 
@@ -242,6 +242,7 @@ sudo pacman -Q linux-elish linux-elish-headers
 |---|---|
 | [docs/rebuild.md](docs/rebuild.md) | 本地完整构建与 GitHub Actions |
 | [docs/flash-guide.md](docs/flash-guide.md) | 完整镜像刷写、内核更新及返回 Android |
+| [docs/kernel-update.md](docs/kernel-update.md) | 设备端内核包更新、外置模块重编与回滚 |
 | [docs/partitioning.md](docs/partitioning.md) | GPT 分区布局与文件系统 |
 | [docs/gnome-desktop.md](docs/gnome-desktop.md) | GNOME 配置与首次启动 |
 | [docs/device-verification.md](docs/device-verification.md) | 实机验证记录 |

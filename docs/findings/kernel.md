@@ -1,7 +1,7 @@
 # Kernel: hardware baseline
 
 The kernel keeps the `main` branch `configs/kernel` contract: the postmarketOS
-SM8250 config, seven local patches and four fragments. A desktop change is not new
+SM8250 config, nine local patches (`0001`–`0009`) and five fragments. A desktop change is not new
 hardware verification; do not touch the kernel contract when changing user space.
 
 | File | Purpose |
@@ -14,14 +14,19 @@ hardware verification; do not touch the kernel contract when changing user space
 | `patches/0005-drm-msm-dsi-publish-hdr-capabilities.patch` | connector publishes Colorspace / HDR_OUTPUT_METADATA + synthetic EDID |
 | `patches/0006-drm-msm-dpu-tone-map-pq-for-bt2020.patch` | program DSPP GC/PCC automatically in BT2020 |
 | `patches/0007-drm-panel-nt36523-round-up-elish-clock.patch` | round the 120 Hz panel pixel clock up; quiet the per-frame HDR log |
+| `patches/0008-elish-camera-rotation-landscape.patch` | set front OV8856 `rotation = <180>` and rear OV13B10 `rotation = <0>` for landscape UI (B-204) |
+| `patches/0009-ov8856-ov13b10-drop-flip-controls.patch` | omit `V4L2_CID_HFLIP`/`VFLIP` on OV8856/OV13B10 so libcamera keeps rotation in PipeWire tags instead of triggering broken OV8856 vflip (B-204) |
 | `fragments/50-f2fs-builtin.config` | f2fs available before the root mount |
 | `fragments/60-bluetooth-full.config` | RFCOMM/BNEP/MSFTEXT/AOSPEXT for full BT support (B-049) |
 | `fragments/70-thp-madvise.config` | THP `madvise` policy |
 | `fragments/80-landlock-sandbox.config` | `CONFIG_SECURITY_LANDLOCK=y` so pacman 7 can run its download sandbox |
+| `fragments/90-devfreq-thermal.config` | `CONFIG_DEVFREQ_THERMAL=y` so the Adreno 650 GPU registers as a thermal cooling device (B-196) |
 
 Patches apply in filename order with `-p1`; fragments merge in filename order.
-There is no `0008`: the CS35L41 reference-clock fix is part of `0001`, which keeps
-the channel map and the sysclk call in a single `for_each_rtd_codec_dais` loop.
+The CS35L41 reference-clock fix stays inside `0001` (not a separate patch),
+keeping the channel map and the sysclk call in a single
+`for_each_rtd_codec_dais` loop; `0008` and `0009` are the later camera
+orientation patches (B-204).
 
 ## Packaging
 
@@ -57,7 +62,8 @@ an unusable generic one.
   (the `linux-elish` EFI payload) and asserts after patching that the channel map
   and the component sysclk are inside `TERTIARY_TDM_RX_0`, that exactly one
   `for_each_rtd_codec_dais` exists there, that `right_slot = 2` is the default, and
-  that `CONFIG_SECURITY_LANDLOCK=y` survived `olddefconfig`.
+  that every symbol in `configs/kernel/config-requirements` (`CONFIG_SECURITY_LANDLOCK=y`,
+  `CONFIG_DEVFREQ_THERMAL=y`) survived `olddefconfig` (`scripts/check-kernel-config.sh`).
 - Module archives must match the boot kernel version. The rootfs gets the full
   `modules.tar.zst`; the initramfs gets only the curated early set.
 
@@ -82,7 +88,9 @@ other upstream v7.3.8 fixes, so the resolution keeps the fork file and adds the
 missing v7.3.8 ordering fix: `CHARGING_ENABLE_CMD` is programmed after
 `CHGR_CFG2` in `smb2_init_seq`. `sound/soc/qcom/qdsp6/q6afe.c` and
 `q6dsp-lpass-clocks.c` were reported reversed/already-applied — the fork
-already contains those hunks. The seven local patches apply cleanly on top.
+already contains those hunks. The seven local patches present at the rebase
+applied cleanly on top; patches `0008` and `0009` were later added for camera
+orientation (B-204).
 Source mirror tarball: `.build/dl/linux-elish-7.3.8.tar.gz`, sha512
 `3b9d89effded10222a842794a3d62a3aa47babadc95fd0fd3eb82c25e017ba8fb5efc1f3a9d8872760de2511ae3044aa8c759b89b151aa74a270fc3b54397ddf`
 (publication of the GitHub mirror is deferred).

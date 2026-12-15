@@ -4,7 +4,7 @@
 
 Build an Arch Linux aarch64 + GNOME tablet system for the Xiaomi Mi Pad 5 Pro
 (`xiaomi-elish`, SM8250 / Snapdragon 870). The kernel contract (`configs/kernel`:
-baseline config, `0001`–`0007`, fragments) is carried over unchanged from `main`;
+baseline config, `0001`–`0009`, fragments) is carried over and extended from `main`;
 the user space is rewritten as **drzee core/extra/forge → GNOME → GDM on Wayland
 with auto-login as `elish`**.
 
@@ -69,7 +69,8 @@ restore them.
 
 | Path | Purpose |
 |---|---|
-| `configs/kernel/` | baseline config, `patches/0001`–`0007`, `fragments/` |
+| `configs/kernel/` | baseline config, `patches/0001`–`0009`, `fragments/` (including `95-elish-thinlto.config` ThinLTO, pending fresh full-flash device test), `config-requirements`, quality baselines |
+| `configs/makepkg/90-elish.conf` | SM8250 makepkg compile profile (`-march=armv8.2-a+fp16+rcpc+dotprod+crypto -mtune=cortex-a77`, LTO), synced into the aarch64 chroot as `/etc/makepkg.conf.d/90-elish.conf` by `make-aarch64-chroot.sh` and `build-local-pkgs.sh` |
 | `configs/uboot/elish.config` | U-Boot delta merged on top of `qcom_defconfig` + `board/qualcomm/qcom-phone.config` (linked with GNU `ld.bfd`, never `ld.lld`) |
 | `configs/rootfs/packages.list` | explicit package list; dependencies go to the resolver |
 | `configs/rootfs/{etc,usr,home}/` | rootfs overlay source of truth |
@@ -103,11 +104,12 @@ rolls, so that hash cannot be pinned forever).
 |---|---|
 | resolve | `build-rootfs.sh --resolve-only`: verify the drzee key, resolve the closure (historical: 126 bootstrap records, 451 pending packages, 0 of 52 explicit packages missing); rerun for current evidence |
 | keyring | fingerprint `9B2C213B21883BB65CE2FB900CF25682E6BA0751`; `elish-pacman-keyring.service` runs init/populate/add/lsign and writes the `/etc/pacman.d/gnupg/.elish-initialized` marker |
-| kernel | `build-kernel.sh` → `Image`, `Image.gz`, both panel DTBs, `modules.tar.zst`, headers, `config-<krel>`; config-requirements asserted by `check-kernel-config.sh` |
-| kernel packages | `build-kernel-pkg.sh` → `linux-elish` and `linux-elish-headers`; stages the boot-kernel hook and asserts both files are in the package |
+| kernel | `build-kernel.sh` → `Image`, `Image.gz`, both panel DTBs, `modules.tar.zst`, headers, `config-<krel>`; `config-requirements` asserted by `check-kernel-config.sh`; `95-elish-thinlto.config` enables ThinLTO (device verification pending fresh full-flash test); `ELISH_KCFLAGS` defaults to `-mtune=cortex-a77`; patch/DTB gates in `check-kernel-quality.sh` |
+| kernel packages | `build-kernel-pkg.sh` → `linux-elish` and `linux-elish-headers`; stages the boot-kernel hook and asserts both files are in the package; metadata + namcap checked by `check-package-quality.sh` |
 | boot kernel copy | `80-elish-boot-kernel.hook` + `usr/lib/elish/elish-sync-boot-kernel` (shipped in `linux-elish`) copy `/usr/lib/modules/<krel>/vmlinuz` to `/boot/vmlinuz-linux-elish` before `90-mkinitcpio-install` regenerates the initramfs — the bootloader starts the ESP copy, so nothing else may own that write (B-195) |
 | U-Boot | `build-uboot.sh` → `u-boot.img` (pinned `v2026.10`, no-padding DTB, D-018) |
-| local packages | `build-local-pkgs.sh` (libssc, iio-sensor-proxy, libgtop) inside `.build/aarch64-chroot` |
+| local packages | `build-local-pkgs.sh` (`libssc`, `iio-sensor-proxy`, `libgtop`; opt-in `mesa-turnip-git` carries `.opt-in` and is skipped by default) inside `.build/aarch64-chroot` with `configs/makepkg/90-elish.conf` |
+| pacman repo | GPG-signed 6-package `[elish]` repository (`linux-elish`, `linux-elish-headers`, `libssc`, `iio-sensor-proxy`, `libgtop`, opt-in `mesa-turnip-git`) via `publish-pacman.yml` + `publish-pacman-repo.sh` (`--sign-key`, `--require-signed`, ephemeral GNUPGHOME); flat `ELISH_PKG_REPO_SERVER` entry before `[core]`, incremental `push`/`workflow_dispatch` with fail-closed verified reuse ([docs/pacman-repo.md](docs/pacman-repo.md)) |
 | rootfs | `build-rootfs.sh --kernel-pkg <dir> --firmware <dir> --overlay <dir> --tar-only`: bootstrap, closure, overlay, users, systemd, dconf, keyring, kernel package, firmware, hexagonfs; then `mkinitcpio -p linux-elish` and `make-esp-image.sh` |
 | root image | `make-f2fs-image-root.sh`: root/loop/`tar` rebuild, default 8 GiB, host-side fsck gate |
 | manifest | `collect-manifest.sh --date YYYYMMDD`; refuses stale module fragments |
@@ -186,11 +188,11 @@ legacy IPC or an external keyboard.
 | Area | Files and constraints |
 |---|---|
 | UCM2 | `usr/share/alsa/ucm2/Xiaomi/elish/HiFi.conf`: 8 amps `Digital=865` / `Analog=20`, DSP + DRE; B-036 protection must not be raised or removed (B-174 explains the +6 dB choice) |
-| Kernel audio | seven patches `0001`–`0007`; the merged `0001` sets the TDM channel map **and** the CS35L41 component sysclk in a single `for_each_rtd_codec_dais` loop inside `TERTIARY_TDM_RX_0`, with `right_slot=2` and `TDM_BCLK_RATE` 12.288 MHz (B-176) |
+| Kernel patches | nine patches `0001`–`0009` (`0001`–`0002` audio, `0003`/`0004`/`0008`/`0009` camera, `0005`–`0007` display/HDR); the merged `0001` sets the TDM channel map **and** the CS35L41 component sysclk in a single `for_each_rtd_codec_dais` loop inside `TERTIARY_TDM_RX_0`, with `right_slot=2` and `TDM_BCLK_RATE` 12.288 MHz (B-176) |
 | Microphone | ADC1/ADC4 switches, separate MultiMedia2 FE (B-131/B-132); `61-elish-mic-format.conf` forces S16LE for the mic source only |
 | TDM | `0001` and UCM are one contract; preserve B-034/B-059 right-channel behaviour; `0002` adds WCD938x capture |
 | Wi-Fi | `etc/NetworkManager/conf.d/10-mac-random.conf`: `cloned-mac-address=permanent` (the interface's own serial-derived address) + scan randomisation; `stable-ssid` is retired because it depended on a per-install `secret_key` and never covered connections created in GNOME |
-| BT | `elish-bt-mac`, `elish-bt-autoconnect`, `usr/local/bin/elish-mac-address`; addresses derive from device identity, never hardcoded |
+| BT | `elish-bt-mac.timer` / `elish-bt-autoconnect.timer` (`OnBootSec=2s`, D-021 / B-199), `elish-bt-mac`, `elish-bt-autoconnect`, `usr/local/bin/elish-mac-address`; addresses derive from device identity, never hardcoded |
 | Logging | `etc/log2ram.conf`, `log2ram.service`, `journald.conf.d/10-log2ram.conf`; check `/var/hdd.log` before lowering `SIZE` |
 | Fast charge | `elish-fastcharge` enabled via a static `multi-user.target.wants` link in the overlay, not in the `apply_systemd` list; real behaviour depends on bq2597x/power sysfs |
 | Rotation/DSP | iio-sensor-proxy + `81-libssc-xiaomi-elish.rules`; `hexagonrpcd-sdsp.service` is configuration only — the daemon is built by `build-hexagonrpcd.sh` and injected through the device overlay |
@@ -252,7 +254,7 @@ systemctl is-enabled fstrim.timer
 findmnt /var/log
 findmnt /boot
 bootctl status
-systemctl status log2ram elish-bt-mac --no-pager
+systemctl status log2ram elish-bt-mac.timer elish-bt-mac --no-pager
 nmcli device status
 ip link show wlp1s0
 bluetoothctl list
