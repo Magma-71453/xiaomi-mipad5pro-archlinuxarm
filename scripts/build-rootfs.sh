@@ -937,6 +937,13 @@ enable_user_unit_link() {
 
 install_keyring_setup() {
   local unit_dir=$TREE/etc/systemd/system
+  local repo_key_fpr=${ELISH_REPO_KEY_FPR:-}
+  if [ -n "$repo_key_fpr" ] && ! [[ "$repo_key_fpr" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+    die "ELISH_REPO_KEY_FPR must be a 40-digit hex fingerprint"
+  fi
+  if [ -z "$repo_key_fpr" ]; then
+    warn "ELISH_REPO_KEY_FPR not set: /etc/pacman.d/elish-repo.key (when present) is imported but not locally signed"
+  fi
   [ -s "$TREE/usr/share/pacman/keyrings/archlinux.gpg" ] || die "archlinux-keyring payload missing"
   install -D -m 644 "$DRZEE_KEY" "$TREE/etc/pacman.d/drzee.key"
   install -d "$TREE/usr/local/libexec"
@@ -967,8 +974,24 @@ run_step 'initialize pacman keyring' /usr/bin/pacman-key --init
 run_step 'populate Arch Linux keys' /usr/bin/pacman-key --populate archlinux
 run_step 'import drzee key' /usr/bin/pacman-key --add /etc/pacman.d/drzee.key
 run_step 'locally sign drzee key' /usr/bin/pacman-key --lsign-key 9B2C213B21883BB65CE2FB900CF25682E6BA0751
+if [ -f /etc/pacman.d/elish-repo.key ]; then
+    run_step 'import elish repo key' /usr/bin/pacman-key --add /etc/pacman.d/elish-repo.key
+    elish_repo_fpr=${ELISH_REPO_KEY_FPR:-__ELISH_REPO_KEY_FPR__}
+    if [ -n "$elish_repo_fpr" ]; then
+        run_step 'locally sign elish repo key' /usr/bin/pacman-key --lsign-key "$elish_repo_fpr"
+    else
+        printf 'keyring: ELISH_REPO_KEY_FPR is not set; skipping local signing of the elish repo key\n' >&2
+    fi
+else
+    printf 'keyring: /etc/pacman.d/elish-repo.key not present; skipping elish repo key\n' >&2
+fi
 run_step 'write completion marker' /usr/bin/touch /etc/pacman.d/gnupg/.elish-initialized
 EOF
+  if [ -n "$repo_key_fpr" ]; then
+    sed -i "s/__ELISH_REPO_KEY_FPR__/$repo_key_fpr/" "$TREE/usr/local/libexec/elish-init-pacman-keyring"
+  else
+    sed -i "s/__ELISH_REPO_KEY_FPR__//" "$TREE/usr/local/libexec/elish-init-pacman-keyring"
+  fi
   chmod 755 "$TREE/usr/local/libexec/elish-init-pacman-keyring"
   mkdir -p "$unit_dir"
   cat > "$unit_dir/elish-pacman-keyring.service" <<'EOF'
@@ -1744,6 +1767,23 @@ verify_rootfs_payload() {
     [ -s "$TREE/usr/lib/systemd/system/schedplace.service" ] || die "missing schedplace.service"
   fi
   grep -q '^rtkit ' "$inventory" || die "missing rtkit package"
+  # Optional self-hosted [elish] entry (docs/pacman-repo.md). It is written
+  # only when ELISH_PKG_REPO_URL is set: a placeholder Server that cannot be
+  # reached would make every pacman -Sy on the device fail, so the default image
+  # keeps the drzee repositories only. Server is ${ELISH_PKG_REPO_URL}/aarch64.
+  local elish_repo_base=${ELISH_PKG_REPO_URL:-}
+  if [ -n "$elish_repo_base" ]; then
+    elish_repo_base=${elish_repo_base%/}
+    if ! grep -q '^\[elish\]' "$TREE/etc/pacman.conf"; then
+      {
+        printf '\n[elish]\n'
+        printf '# Self-hosted update repository (docs/pacman-repo.md): the same entry\n'
+        printf '# is used for local verification and for published releases.\n'
+        printf 'SigLevel = Required DatabaseOptional\n'
+        printf 'Server = %s/aarch64\n' "$elish_repo_base"
+      } >> "$TREE/etc/pacman.conf"
+    fi
+  fi
   grep -Eq '^IgnorePkg\s*=.*\blinux\b.*\blinux-headers\b' "$TREE/etc/pacman.conf" || die "missing kernel IgnorePkg guard"
   grep -Eq '^NoExtract\s*=.*usr/share/alsa/ucm2/Xiaomi/elish/\*' "$TREE/etc/pacman.conf" || die "missing UCM2 NoExtract guard"
   if grep -Eq '^[[:space:]]*DisableSandbox' "$TREE/etc/pacman.conf"; then die "pacman sandbox disabled"; fi
