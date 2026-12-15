@@ -309,6 +309,22 @@ run_flash rel-missing.log --release-dir "$WORK/does-not-exist"
 assert_eq "a missing --release-dir is refused (exit 1)" 1 "$?"
 assert_eq "missing release dir made no fastboot call" 0 "$(mock_calls rel-missing.log)"
 
+# --release-dir defaults MANIFEST_DIR to the release directory itself (not
+# output/<today>), so flashing an earlier day's release verifies against its
+# own MANIFEST without needing --manifest.
+printf 'boot/u-boot.img | boot_b | %s | %s | 2026-12-15T00:00:00Z\n' "$BOOT_SHA" "$(stat -c %s "$WORK/boot.img")" > "$WORK/rel/MANIFEST"
+printf 'boot/esp-csot.img | esp | %s | %s | 2026-12-15T00:00:00Z\n' "$ESP_SHA" "$(stat -c %s "$WORK/esp.img")" >> "$WORK/rel/MANIFEST"
+printf 'gnome-rootfs/linux-rootfs-f2fs.img | linux | %s | %s | 2026-12-15T00:00:00Z\n' "$ROOT_SHA" "$(stat -c %s "$WORK/root.img")" >> "$WORK/rel/MANIFEST"
+rm -f "$WORK/rel-manifest.log"
+env -u MANIFEST_DIR OUTPUT_DATE=19990101 MOCK_LOG="$WORK/rel-manifest.log" MOCK_CAPACITY=0x1000000 \
+    FLASH_LOG="$WORK/LOG-rel-manifest" PATH="$WORK/bin:$PATH" \
+    bash "$SCRIPT" --execute --release-dir "$WORK/rel" --panel csot \
+    < /dev/null > "$WORK/rel-manifest.log.out" 2> "$WORK/rel-manifest.log.err"
+assert_eq "--release-dir resolves digests from its own MANIFEST even on another OUTPUT_DATE" 0 "$?"
+assert_contains "--release-dir MANIFEST verifies esp digest" "sha256 ok (esp): $ESP_SHA" "$WORK/rel-manifest.log.out"
+assert_eq "--release-dir MANIFEST --execute issued 6 fastboot calls (3 getvar + 3 flash)" 6 "$(mock_calls rel-manifest.log)"
+rm -f "$WORK/rel/MANIFEST"
+
 # --- 9c: static guarantees ---------------------------------------------------
 assert_eq "flash whitelist constant lists boot_b, esp and linux" 1 "$(grep -c 'ALLOWED_PARTITIONS="boot_b esp linux"' "$SCRIPT")"
 assert_eq "erase whitelist constant is dtbo_b" 'ERASE_ALLOWPART=dtbo_b' "$(grep -o 'ERASE_ALLOWPART=dtbo_b' "$SCRIPT")"

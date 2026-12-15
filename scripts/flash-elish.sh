@@ -54,7 +54,12 @@ ROOT_SHA=
 PANEL=
 RELEASE_DIR=
 MANIFEST=
-MANIFEST_DIR=${MANIFEST_DIR:-$REPO_ROOT/output/${OUTPUT_DATE}}
+MANIFEST_DIR_EXPLICIT=0
+if [ -n "${MANIFEST_DIR:-}" ]; then
+    MANIFEST_DIR_EXPLICIT=1
+else
+    MANIFEST_DIR=$REPO_ROOT/output/${OUTPUT_DATE}
+fi
 REBOOT_BOOTLOADER=0
 ALLOW_DTBO_ERASE=0
 CONFIRM_ERASE=
@@ -99,7 +104,8 @@ usage: flash-elish.sh [options]
   --esp-sha256 HEX       expected digest for --esp (else sidecar/MANIFEST)
   --root-sha256 HEX      expected digest for --root (else sidecar/MANIFEST)
   --manifest PATH        use exactly this MANIFEST (no default search)
-                         default search order: output/<date>/MANIFEST, then
+                         default search order: <release-dir>/MANIFEST (when
+                         --release-dir is set) or output/<date>/MANIFEST, then
                          MANIFEST.boot, then every MANIFEST.* fragment; a
                          '<image>.sha256' sidecar is always tried first
   --fastboot PATH        fastboot binary (default: fastboot)
@@ -220,6 +226,9 @@ case "${PANEL:-}" in
 esac
 if [ -n "$RELEASE_DIR" ]; then
     [ -d "$RELEASE_DIR" ] || die_runtime "release directory does not exist: $RELEASE_DIR"
+    if [ "$MANIFEST_EXPLICIT" -eq 0 ] && [ "$MANIFEST_DIR_EXPLICIT" -eq 0 ]; then
+        MANIFEST_DIR=$RELEASE_DIR
+    fi
     [ -n "$BOOT_IMG" ] || BOOT_IMG=$RELEASE_DIR/boot/u-boot.img
     [ -n "$ROOT_IMG" ] || ROOT_IMG=$RELEASE_DIR/gnome-rootfs/linux-rootfs-f2fs.img
     if [ -z "$ESP_IMG" ]; then
