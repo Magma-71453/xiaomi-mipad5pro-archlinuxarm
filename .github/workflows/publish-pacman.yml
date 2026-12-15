@@ -1,32 +1,77 @@
 # =============================================================================
-# publish-pacman.yml - build the two elish packages and publish the self-hosted
-#                      pacman repository to the moving GitHub Release tag
-#                      pacman-latest
+# publish-pacman.yml - build the elish packages and publish the signed
+#                      self-hosted [elish] pacman repository to the moving
+#                      GitHub Release tag pacman-latest
 #
-# Manual only (workflow_dispatch): a publish replaces release assets, so a
-# maintainer must start and approve the run. It needs contents: write.
+# Triggers:
+#   push on main with paths covering configs/kernel/**, configs/makepkg/**,
+#     packages/local/**, the build/quality/publish scripts and this workflow
+#   workflow_dispatch with scope (auto|all|kernel|local-pkgs|mesa-turnip-git),
+#     output_date and jobs
 #
 # Chain (same scripts and flags as build-boot.yml / docs/rebuild.md):
 #   scripts/build-kernel.sh          kernel Image/Image.gz/dtbs/modules/headers
 #   scripts/check-kernel-patches.sh  patch-set gate after the kernel build
-#   scripts/make-aarch64-chroot.sh   aarch64 makepkg chroot (drzee base-devel)
+#   scripts/build-rootfs.sh          --resolve-only bootstrap fetch for the chroot
+#   scripts/make-aarch64-chroot.sh   aarch64 makepkg chroot (drzee + namcap deps)
 #   scripts/build-kernel-pkg.sh      linux-elish + linux-elish-headers packages
+#   scripts/build-local-pkgs.sh      libssc / iio-sensor-proxy / libgtop,
+#                                    opt-in mesa-turnip-git
 #   scripts/check-package-quality.sh package metadata / namcap gate
-#   scripts/publish-pacman-repo.sh   repo-add database tree + REPO-INFO
+#   scripts/publish-pacman-repo.sh   signed repo-add database tree + REPO-INFO
 #   gh release upload                replace assets on tag pacman-latest
+#
+# Mandatory fail-closed GPG signing uses repository secrets:
+#   ELISH_GPG_PRIVATE_KEY   private signing key (imported into $RUNNER_TEMP)
+#   ELISH_GPG_KEY_FPR       40-hex key fingerprint matching the secret key
+#   ELISH_GPG_PASSPHRASE    optional passphrase, written to a mode-600 file
 #
 # Dependencies (checked against the source files, no guesses):
 #   scripts/build-kernel.sh        bc clang ld.lld llvm-ar llvm-nm llvm-objcopy
 #                                  pahole flex bison make python3 perl
 #   scripts/build-kernel-pkg.sh    makepkg inside the aarch64 chroot
 #   scripts/publish-pacman-repo.sh repo-add (pacman-package-manager on Ubuntu),
-#                                  bsdtar (libarchive-tools), sha256sum
+#                                  bsdtar (libarchive-tools), sha256sum, gpg
 # =============================================================================
 name: publish-pacman
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'configs/kernel/**'
+      - 'configs/makepkg/**'
+      - 'packages/local/**'
+      - 'scripts/build-kernel.sh'
+      - 'scripts/build-kernel-pkg.sh'
+      - 'scripts/build-local-pkgs.sh'
+      - 'scripts/build-rootfs.sh'
+      - 'scripts/chroot-dev.sh'
+      - 'scripts/make-aarch64-chroot.sh'
+      - 'scripts/check-kernel-config.sh'
+      - 'scripts/check-kernel-headers.sh'
+      - 'scripts/check-kernel-patches.sh'
+      - 'scripts/check-kernel-quality.sh'
+      - 'scripts/check-package-quality.sh'
+      - 'scripts/publish-pacman-repo.sh'
+      - 'scripts/lib/elf-arch.sh'
+      - 'scripts/lib/local-pkg-digest.sh'
+      - 'scripts/lib/namcap-allowlist.txt'
+      - '.github/workflows/publish-pacman.yml'
   workflow_dispatch:
     inputs:
+      scope:
+        description: "package groups to rebuild (auto|all|kernel|local-pkgs|mesa-turnip-git)"
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - all
+          - kernel
+          - local-pkgs
+          - mesa-turnip-git
       output_date:
         description: "output/<YYYYMMDD> directory name; empty = today (UTC)"
         required: false
@@ -54,13 +99,25 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # Full history so a push can diff github.event.before..HEAD.
+          fetch-depth: 0
 
       - name: Resolve build parameters
         env:
+          INPUT_SCOPE: ${{ inputs.scope }}
           INPUT_OUTPUT_DATE: ${{ inputs.output_date }}
           INPUT_JOBS: ${{ inputs.jobs }}
         run: |
           set -euo pipefail
+          scope_value="${INPUT_SCOPE:-auto}"
+          case "$scope_value" in
+            auto|all|kernel|local-pkgs|mesa-turnip-git) ;;
+            *)
+              echo "invalid scope: $scope_value" >&2
+              exit 1
+              ;;
+          esac
           date_value="${INPUT_OUTPUT_DATE:-}"
           if [ -z "$date_value" ]; then
             date_value="$(date -u +%Y%m%d)"
@@ -80,10 +137,321 @@ jobs:
             jobs_value="$vcpu"
           fi
           {
+            printf 'SCOPE=%s\n' "$scope_value"
             printf 'OUTPUT_DATE=%s\n' "$date_value"
             printf 'JOBS=%s\n' "$jobs_value"
+            printf 'STAGE_DIR=%s\n' "$GITHUB_WORKSPACE/.build/pacman-stage"
+            printf 'KERNEL_PKGS=%s\n' 'linux-elish linux-elish-headers'
+            printf 'LOCAL_PKGS=%s\n' 'libssc iio-sensor-proxy libgtop'
+            printf 'TURNIP_PKGS=%s\n' 'mesa-turnip-git'
+            printf 'ALL_PKGS=%s\n' 'linux-elish linux-elish-headers libssc iio-sensor-proxy libgtop mesa-turnip-git'
           } >> "$GITHUB_ENV"
-          echo "output_date=$date_value jobs=$jobs_value (vCPU=$vcpu)"
+          echo "scope=$scope_value output_date=$date_value jobs=$jobs_value (vCPU=$vcpu)"
+
+      - name: GPG preflight (fail closed)
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.ELISH_GPG_PRIVATE_KEY }}
+          GPG_KEY_FPR: ${{ secrets.ELISH_GPG_KEY_FPR }}
+          GPG_PASSPHRASE: ${{ secrets.ELISH_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "${GPG_PRIVATE_KEY:-}" ]; then
+            echo "error: repository secret ELISH_GPG_PRIVATE_KEY is missing; refusing to publish" >&2
+            exit 1
+          fi
+          if [ -z "${GPG_KEY_FPR:-}" ]; then
+            echo "error: repository secret ELISH_GPG_KEY_FPR is missing; refusing to publish" >&2
+            exit 1
+          fi
+          fpr="$(printf '%s' "$GPG_KEY_FPR" | tr 'a-f' 'A-F')"
+          if ! printf '%s' "$fpr" | grep -Eq '^[0-9A-F]{40}$'; then
+            echo "error: ELISH_GPG_KEY_FPR must be a 40-character hex fingerprint" >&2
+            exit 1
+          fi
+          gnupghome="$RUNNER_TEMP/elish-gnupg"
+          rm -rf -- "$gnupghome"
+          mkdir -p -- "$gnupghome"
+          chmod 700 "$gnupghome"
+          printf '%s\n' 'pinentry-mode loopback' 'no-tty' > "$gnupghome/gpg.conf"
+          printf '%s\n' 'allow-loopback-pinentry' > "$gnupghome/gpg-agent.conf"
+          chmod 600 "$gnupghome/gpg.conf" "$gnupghome/gpg-agent.conf"
+          export GNUPGHOME="$gnupghome"
+          pass_file="$RUNNER_TEMP/gpg-passphrase"
+          rm -f -- "$pass_file"
+          has_pass=false
+          import_args=(--batch --import)
+          if [ -n "${GPG_PASSPHRASE:-}" ]; then
+            printf '%s' "$GPG_PASSPHRASE" > "$pass_file"
+            chmod 600 "$pass_file"
+            has_pass=true
+            import_args=(--batch --pinentry-mode loopback --passphrase-file "$pass_file" --import)
+          fi
+          if ! printf '%s\n' "$GPG_PRIVATE_KEY" | gpg "${import_args[@]}" >/dev/null 2>&1; then
+            echo "error: failed to import ELISH_GPG_PRIVATE_KEY" >&2
+            exit 1
+          fi
+          secret_fprs="$(gpg --batch --with-colons --list-secret-keys | \
+            awk -F: '$1 == "fpr" { print $10 }' | tr 'a-f' 'A-F')"
+          if ! printf '%s\n' "$secret_fprs" | grep -qx "$fpr"; then
+            echo "error: imported secret key fingerprint does not match ELISH_GPG_KEY_FPR" >&2
+            exit 1
+          fi
+          repo_key="configs/rootfs/etc/pacman.d/elish-repo.key"
+          if [ -f "$repo_key" ]; then
+            pub_fprs="$(gpg --batch --no-options --no-autostart --no-default-keyring \
+              --show-keys --with-colons "$repo_key" | \
+              awk -F: '$1 == "fpr" { print $10 }' | tr 'a-f' 'A-F')"
+            if ! printf '%s\n' "$pub_fprs" | grep -qx "$fpr"; then
+              echo "error: $repo_key does not contain a public key matching ELISH_GPG_KEY_FPR" >&2
+              exit 1
+            fi
+          fi
+          {
+            printf 'GNUPGHOME=%s\n' "$gnupghome"
+            printf 'ELISH_GPG_KEY_FPR=%s\n' "$fpr"
+            printf 'HAS_GPG_PASSPHRASE=%s\n' "$has_pass"
+          } >> "$GITHUB_ENV"
+          echo "GPG preflight ok: secret key matches ELISH_GPG_KEY_FPR (passphrase file: $has_pass)"
+
+      - name: Detect incremental scope and reuse verified packages
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          scope="${SCOPE:-auto}"
+          push_before="${PUSH_BEFORE:-}"
+          head1_ok=1
+          changed=""
+          if [ "$EVENT_NAME" = "push" ]; then
+            if [ -z "$push_before" ] || printf '%s' "$push_before" | grep -Eq '^0+$'; then
+              # All-zero or missing before: no trusted base, refuse an incremental decision.
+              head1_ok=0
+            else
+              if ! git cat-file -e "${push_before}^{commit}" 2>/dev/null; then
+                git fetch --no-tags --quiet origin "$push_before" >/dev/null 2>&1 || true
+              fi
+              if git cat-file -e "${push_before}^{commit}" 2>/dev/null; then
+                if ! changed="$(git diff --name-only "$push_before" HEAD)"; then
+                  echo "error: git diff $push_before HEAD failed" >&2
+                  exit 1
+                fi
+              else
+                echo "warning: push base $push_before is unavailable; refusing incremental decision" >&2
+                head1_ok=0
+              fi
+            fi
+          else
+            # workflow_dispatch (or no push base): use HEAD~1 when available.
+            if git rev-parse --verify -q HEAD~1 >/dev/null 2>&1; then
+              if ! changed="$(git diff --name-only HEAD~1 HEAD)"; then
+                echo "error: git diff HEAD~1 HEAD failed" >&2
+                exit 1
+              fi
+            else
+              head1_ok=0
+            fi
+          fi
+
+          rm -rf -- "$STAGE_DIR"
+          mkdir -p -- "$STAGE_DIR"
+
+          release_exists=1
+          if ! gh release view pacman-latest --json assets >"$RUNNER_TEMP/pacman-latest.json" \
+              2>"$RUNNER_TEMP/pacman-latest.err"; then
+            if grep -qiE 'release not found|HTTP 404|not found' "$RUNNER_TEMP/pacman-latest.err"; then
+              release_exists=0
+            else
+              cat "$RUNNER_TEMP/pacman-latest.err" >&2
+              echo "error: cannot inspect release pacman-latest" >&2
+              exit 1
+            fi
+          fi
+          if [ "$release_exists" -eq 1 ]; then
+            gh release view pacman-latest --json assets --jq '.assets[].name' \
+              > "$RUNNER_TEMP/release-assets.txt"
+          else
+            : > "$RUNNER_TEMP/release-assets.txt"
+          fi
+
+          build_kernel=false
+          build_local=false
+          build_turnip=false
+          all_groups=false
+          reason=""
+
+          if [ "$scope" = "all" ]; then
+            all_groups=true
+            reason="scope=all"
+          elif [ "$release_exists" -eq 0 ]; then
+            all_groups=true
+            reason="release pacman-latest does not exist yet"
+          elif [ "$scope" = "auto" ] && [ "$head1_ok" -eq 0 ]; then
+            all_groups=true
+            reason="HEAD~1 unavailable; refusing an incremental decision"
+          elif [ "$head1_ok" -eq 1 ] && printf '%s\n' "$changed" | grep -Eq \
+              '^(configs/makepkg/|scripts/make-aarch64-chroot\.sh$|scripts/chroot-dev\.sh$|scripts/build-rootfs\.sh$|scripts/publish-pacman-repo\.sh$|scripts/lib/local-pkg-digest\.sh$|\.github/workflows/publish-pacman\.yml$)'; then
+            all_groups=true
+            reason="global build file changed"
+          elif [ "$head1_ok" -eq 1 ] && printf '%s\n' "$changed" | grep -Eq \
+              '^(scripts/check-package-quality\.sh|scripts/lib/namcap-allowlist\.txt)$'; then
+            all_groups=true
+            reason="package quality gate changed"
+          fi
+
+          if [ "$all_groups" = true ]; then
+            build_kernel=true
+            build_local=true
+            build_turnip=true
+            echo "scope: rebuilding all groups ($reason)"
+          else
+            case "$scope" in
+              kernel)
+                build_kernel=true
+                reason="workflow_dispatch scope=kernel"
+                ;;
+              local-pkgs)
+                build_local=true
+                reason="workflow_dispatch scope=local-pkgs"
+                ;;
+              mesa-turnip-git)
+                build_turnip=true
+                reason="workflow_dispatch scope=mesa-turnip-git"
+                ;;
+              auto)
+                [ "$head1_ok" -eq 1 ] || { echo "error: scope=auto requires HEAD~1" >&2; exit 1; }
+                while IFS= read -r f; do
+                  [ -n "$f" ] || continue
+                  case "$f" in
+                    configs/kernel/*|packages/local/linux-elish/*|scripts/build-kernel.sh|scripts/build-kernel-pkg.sh|scripts/check-kernel-config.sh|scripts/check-kernel-headers.sh|scripts/check-kernel-patches.sh|scripts/check-kernel-quality.sh|scripts/lib/elf-arch.sh)
+                      build_kernel=true
+                      ;;
+                  esac
+                  case "$f" in
+                    scripts/build-local-pkgs.sh|packages/local/libssc/*|packages/local/iio-sensor-proxy/*|packages/local/libgtop/*)
+                      build_local=true
+                      ;;
+                  esac
+                  case "$f" in
+                    scripts/build-local-pkgs.sh|packages/local/mesa-turnip-git/*)
+                      build_turnip=true
+                      ;;
+                  esac
+                  case "$f" in
+                    packages/local/*)
+                      case "$f" in
+                        packages/local/linux-elish/*|packages/local/libssc/*|packages/local/iio-sensor-proxy/*|packages/local/libgtop/*|packages/local/mesa-turnip-git/*) ;;
+                        *)
+                          build_kernel=true
+                          build_local=true
+                          build_turnip=true
+                          ;;
+                      esac
+                      ;;
+                  esac
+                done <<< "$changed"
+                reason="changed paths: $(printf '%s\n' "$changed" | tr '\n' ' ')"
+                ;;
+              *)
+                echo "error: invalid scope: $scope" >&2
+                exit 1
+                ;;
+            esac
+            echo "scope: kernel=$build_kernel local-pkgs=$build_local mesa-turnip-git=$build_turnip ($reason)"
+          fi
+
+          # Reuse from pacman-latest only after GPG verification. Any missing
+          # asset or failed signature flips that group back to a rebuild and
+          # removes the partial downloads.
+          verify_signed_by_key() { # $1=sig $2=data; require VALIDSIG matching ELISH_GPG_KEY_FPR
+            local sig=$1 data=$2 status rc=0
+            status="$(gpg --batch --status-fd 1 --verify "$sig" "$data" 2>/dev/null)" || rc=$?
+            [ "$rc" -eq 0 ] || return 1
+            printf '%s\n' "$status" | awk -v key="${ELISH_GPG_KEY_FPR:-}" '
+              BEGIN { key = toupper(key); ok = 0 }
+              $1 == "[GNUPG:]" && $2 == "VALIDSIG" {
+                for (i = 3; i <= NF; i++) {
+                  if (toupper($i) == key) ok = 1
+                }
+              }
+              END { exit !ok }
+            '
+          }
+
+          verify_and_reuse() { # $1=group name, rest=expected package names
+            local group=$1
+            shift
+            local -a names=("$@")
+            local name pkg sig failed=0
+            local -a matches=()
+            for name in "${names[@]}"; do
+              mapfile -t matches < <(grep -E "^${name}-[0-9][^/]*[.]pkg[.]tar[.]zst$" \
+                "$RUNNER_TEMP/release-assets.txt" || true)
+              if [ "${#matches[@]}" -ne 1 ]; then
+                echo "reuse $group: expected exactly one $name package asset, found ${#matches[@]}" >&2
+                failed=1
+                break
+              fi
+              pkg="${matches[0]}"
+              sig="${pkg}.sig"
+              if ! grep -qxF -- "$sig" "$RUNNER_TEMP/release-assets.txt"; then
+                echo "reuse $group: missing signature asset $sig" >&2
+                failed=1
+                break
+              fi
+              if ! gh release download pacman-latest --pattern "$pkg" --pattern "$sig" \
+                   --dir "$STAGE_DIR" --clobber; then
+                echo "reuse $group: download failed for $pkg / $sig" >&2
+                failed=1
+                break
+              fi
+              if [ ! -s "$STAGE_DIR/$pkg" ] || [ ! -s "$STAGE_DIR/$sig" ]; then
+                echo "reuse $group: downloaded assets missing for $pkg" >&2
+                failed=1
+                break
+              fi
+              if ! verify_signed_by_key "$STAGE_DIR/$sig" "$STAGE_DIR/$pkg"; then
+                echo "reuse $group: GPG verification failed for $pkg" >&2
+                failed=1
+                break
+              fi
+              echo "reuse $group: verified $pkg"
+            done
+            if [ "$failed" -ne 0 ]; then
+              for name in "${names[@]}"; do
+                rm -f -- "$STAGE_DIR/$name"-[0-9]*.pkg.tar.zst \
+                         "$STAGE_DIR/$name"-[0-9]*.pkg.tar.zst.sig
+              done
+              return 1
+            fi
+            return 0
+          }
+
+          if [ "$build_kernel" = false ]; then
+            if ! verify_and_reuse kernel linux-elish linux-elish-headers; then
+              build_kernel=true
+            fi
+          fi
+          if [ "$build_local" = false ]; then
+            if ! verify_and_reuse local-pkgs libssc iio-sensor-proxy libgtop; then
+              build_local=true
+            fi
+          fi
+          if [ "$build_turnip" = false ]; then
+            if ! verify_and_reuse mesa-turnip-git mesa-turnip-git; then
+              build_turnip=true
+            fi
+          fi
+
+          {
+            printf 'BUILD_KERNEL=%s\n' "$build_kernel"
+            printf 'BUILD_LOCAL_PKGS=%s\n' "$build_local"
+            printf 'BUILD_TURNIP=%s\n' "$build_turnip"
+          } >> "$GITHUB_ENV"
+          echo "final scope: kernel=$build_kernel local-pkgs=$build_local mesa-turnip-git=$build_turnip"
 
       - name: Free disk space
         run: |
@@ -103,17 +471,18 @@ jobs:
             swig python3-dev python3-setuptools libgnutls28-dev uuid-dev \
             dosfstools mtools \
             patch cpio zstd gzip libarchive-tools python3 perl curl tar rsync kmod gnupg pkg-config git \
-            pacman-package-manager
+            python3-dtschema yamllint pacman-package-manager
 
       - name: Verify toolchain is complete
         run: |
           set -euo pipefail
           echo /usr/bin >> "$GITHUB_PATH"
           export PATH="/usr/bin:$PATH"
+          dpkg --compare-versions "$(pahole --version | sed 's/^v//')" ge 1.26
           missing=""
           for tool in clang ld.lld llvm-ar llvm-nm llvm-objcopy bc dtc flex bison \
                       make perl pahole python3 curl bsdtar cpio zstd gzip patch \
-                      rsync depmod swig gcc ld ld.bfd repo-add; do
+                      rsync depmod swig gcc ld ld.bfd repo-add gpg gpgconf; do
             command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
           done
           if [ -n "$missing" ]; then
@@ -132,6 +501,7 @@ jobs:
           key: sources-${{ hashFiles('scripts/build-kernel.sh') }}
 
       - name: Build kernel (LLVM=1, out-of-tree)
+        if: env.BUILD_KERNEL == 'true'
         timeout-minutes: 300
         run: |
           set -euo pipefail
@@ -142,9 +512,11 @@ jobs:
           OUT_DIR="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/kernel" \
           MANIFEST="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/MANIFEST.kernel" \
           JOBS="$JOBS" \
+          KERNEL_W=1 \
             bash scripts/build-kernel.sh
 
       - name: Verify the compiled kernel patch set
+        if: env.BUILD_KERNEL == 'true'
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -153,15 +525,51 @@ jobs:
             || { echo "expected exactly one kernel source tree, found ${#trees[@]}" >&2; exit 1; }
           bash scripts/check-kernel-patches.sh --patches configs/kernel/patches --tree "${trees[0]}"
 
-      - name: Prepare the aarch64 makepkg chroot
+      - name: Kernel patch quality gates (checkpatch, dt-bindings)
+        if: env.BUILD_KERNEL == 'true'
         timeout-minutes: 30
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          trees=("$GITHUB_WORKSPACE"/.build/kbuild/src/linux-*)
+          [ "${#trees[@]}" -eq 1 ] \
+            || { echo "expected exactly one kernel source tree, found ${#trees[@]}: ${trees[*]}" >&2; exit 1; }
+          bash scripts/check-kernel-quality.sh --checkpatch --tree "${trees[0]}"
+          bash scripts/check-kernel-quality.sh --dt-binding-check --tree "${trees[0]}" \
+            --obj "$GITHUB_WORKSPACE/.build/kbuild/obj"
+          bash scripts/check-kernel-quality.sh --w1-log "$GITHUB_WORKSPACE/.build/kbuild/build.log" \
+            --patches configs/kernel/patches
+
+      - name: Device tree schema check (baseline-gated)
+        if: env.BUILD_KERNEL == 'true'
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          trees=("$GITHUB_WORKSPACE"/.build/kbuild/src/linux-*)
+          [ "${#trees[@]}" -eq 1 ] \
+            || { echo "expected exactly one kernel source tree, found ${#trees[@]}: ${trees[*]}" >&2; exit 1; }
+          bash scripts/check-kernel-quality.sh --dtbs-check --tree "${trees[0]}" \
+            --obj "$GITHUB_WORKSPACE/.build/kbuild/obj"
+
+      - name: Prepare the aarch64 makepkg chroot
+        if: env.BUILD_KERNEL == 'true' || env.BUILD_LOCAL_PKGS == 'true' || env.BUILD_TURNIP == 'true'
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          pkgs="base-devel namcap"
+          if [ "$BUILD_LOCAL_PKGS" = "true" ] || [ "$BUILD_TURNIP" = "true" ]; then
+            pkgs="$pkgs meson ninja glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib libgudev polkit systemd intltool gobject-introspection libxml2 gettext perl-xml-parser"
+          fi
+          if [ "$BUILD_TURNIP" = "true" ]; then
+            pkgs="$pkgs python-mako python-yaml python-packaging libdrm libdisplay-info wayland wayland-protocols vulkan-headers glslang spirv-tools expat zlib"
+          fi
           bash scripts/build-rootfs.sh --resolve-only
           CHROOT="$GITHUB_WORKSPACE/.build/aarch64-chroot"
-          sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages base-devel
+          sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages "$pkgs"
 
       - name: Build linux-elish and linux-elish-headers packages
+        if: env.BUILD_KERNEL == 'true'
         timeout-minutes: 90
         run: |
           set -euo pipefail
@@ -181,34 +589,145 @@ jobs:
           [ "${#hdrpkgs[@]}" -eq 1 ] || { echo 'expected exactly one linux-elish-headers package' >&2; exit 1; }
           printf 'ELISH_PKG=%s\nELISH_HEADERS_PKG=%s\n' "${pkgs[0]}" "${hdrpkgs[0]}" >> "$GITHUB_ENV"
 
-      - name: Check package quality
+      - name: Check kernel package quality
+        if: env.BUILD_KERNEL == 'true'
         run: |
           set -euo pipefail
           bash scripts/check-package-quality.sh \
             --pkg "$ELISH_PKG" \
             --pkg "$ELISH_HEADERS_PKG" \
-            --allow-missing-namcap
+            --require-namcap
 
-      - name: Build the pacman repository tree
+      - name: Stage kernel packages
+        if: env.BUILD_KERNEL == 'true'
         run: |
           set -euo pipefail
-          bash scripts/publish-pacman-repo.sh \
-            --pkgdir "$GITHUB_WORKSPACE/output/$OUTPUT_DATE/kernel" \
-            --out "$GITHUB_WORKSPACE/.build/pacman-repo" \
+          install -m 0644 "$ELISH_PKG" "$ELISH_HEADERS_PKG" "$STAGE_DIR/"
+
+      - name: Build local packages
+        if: env.BUILD_LOCAL_PKGS == 'true' || env.BUILD_TURNIP == 'true'
+        timeout-minutes: 90
+        run: |
+          set -euo pipefail
+          CHROOT="$GITHUB_WORKSPACE/.build/aarch64-chroot"
+          OUT="$GITHUB_WORKSPACE/.build/local-pkgs"
+          if [ "$BUILD_LOCAL_PKGS" = "true" ]; then
+            sudo env CHROOT="$CHROOT" OUT="$OUT" \
+              bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop
+          fi
+          if [ "$BUILD_TURNIP" = "true" ]; then
+            sudo env CHROOT="$CHROOT" OUT="$OUT" \
+              bash scripts/build-local-pkgs.sh mesa-turnip-git
+          fi
+          sudo chown -R "$(id -u):$(id -g)" "$OUT"
+
+      - name: Check local package quality and stage packages
+        if: env.BUILD_LOCAL_PKGS == 'true' || env.BUILD_TURNIP == 'true'
+        run: |
+          set -euo pipefail
+          local_out="$GITHUB_WORKSPACE/.build/local-pkgs"
+          names=()
+          if [ "$BUILD_LOCAL_PKGS" = "true" ]; then
+            names+=(libssc iio-sensor-proxy libgtop)
+          fi
+          if [ "$BUILD_TURNIP" = "true" ]; then
+            names+=(mesa-turnip-git)
+          fi
+          shopt -s nullglob
+          pkgs=()
+          for name in "${names[@]}"; do
+            found=("$local_out/$name"-[0-9]*-aarch64.pkg.tar.zst)
+            [ "${#found[@]}" -eq 1 ] \
+              || { echo "expected exactly one built package for $name, found ${#found[@]}" >&2; exit 1; }
+            pkgs+=("${found[0]}")
+          done
+          quality_args=(--require-namcap)
+          for p in "${pkgs[@]}"; do
+            quality_args+=(--pkg "$p")
+          done
+          bash scripts/check-package-quality.sh "${quality_args[@]}"
+          for p in "${pkgs[@]}"; do
+            install -m 0644 "$p" "$STAGE_DIR/"
+          done
+
+      - name: Build and sign the pacman repository
+        run: |
+          set -euo pipefail
+          repo_args=(
+            --pkgdir "$STAGE_DIR"
+            --out "$GITHUB_WORKSPACE/.build/pacman-repo"
             --repo elish
+            --sign-key "$ELISH_GPG_KEY_FPR"
+            --require-signed
+          )
+          if [ "${HAS_GPG_PASSPHRASE:-false}" = "true" ]; then
+            repo_args+=(--gpg-passphrase-file "$RUNNER_TEMP/gpg-passphrase")
+          fi
+          bash scripts/publish-pacman-repo.sh "${repo_args[@]}"
 
-      - name: Verify the repository tree
+      - name: Verify signed repository tree
         run: |
           set -euo pipefail
+          verify_signed_by_key() { # $1=sig $2=data; require VALIDSIG matching ELISH_GPG_KEY_FPR
+            local sig=$1 data=$2 status rc=0
+            status="$(gpg --batch --status-fd 1 --verify "$sig" "$data" 2>/dev/null)" || rc=$?
+            [ "$rc" -eq 0 ] || return 1
+            printf '%s\n' "$status" | awk -v key="${ELISH_GPG_KEY_FPR:-}" '
+              BEGIN { key = toupper(key); ok = 0 }
+              $1 == "[GNUPG:]" && $2 == "VALIDSIG" {
+                for (i = 3; i <= NF; i++) {
+                  if (toupper($i) == key) ok = 1
+                }
+              }
+              END { exit !ok }
+            '
+          }
           repo_dir="$GITHUB_WORKSPACE/.build/pacman-repo/aarch64"
           for f in elish.db.tar.gz elish.files.tar.gz elish.db elish.files REPO-INFO; do
             [ -e "$repo_dir/$f" ] || { echo "missing $f in $repo_dir" >&2; exit 1; }
           done
-          bsdtar -tf "$repo_dir/elish.db.tar.gz" > "$RUNNER_TEMP/elish.db.list"
-          grep -Eq '(^|/)linux-elish-[0-9][^/]*/desc$' "$RUNNER_TEMP/elish.db.list" \
-            || { echo 'linux-elish missing from elish.db' >&2; exit 1; }
-          grep -Eq '(^|/)linux-elish-headers-[0-9][^/]*/desc$' "$RUNNER_TEMP/elish.db.list" \
-            || { echo 'linux-elish-headers missing from elish.db' >&2; exit 1; }
+          grep -qx 'signed=yes' "$repo_dir/REPO-INFO" \
+            || { echo 'REPO-INFO does not record signed=yes' >&2; exit 1; }
+
+          mapfile -t repo_pkgs < <(find "$repo_dir" -maxdepth 1 -type f -name '*.pkg.tar.zst' -print | LC_ALL=C sort)
+          [ "${#repo_pkgs[@]}" -eq 6 ] \
+            || { echo "expected 6 packages in $repo_dir, found ${#repo_pkgs[@]}" >&2; exit 1; }
+
+          db_extract="$RUNNER_TEMP/elish-db"
+          rm -rf -- "$db_extract"
+          mkdir -p -- "$db_extract"
+          bsdtar -xf "$repo_dir/elish.db.tar.gz" -C "$db_extract"
+          for pkg in $ALL_PKGS; do
+            count=0
+            while IFS= read -r desc; do
+              name="$(awk '/^%NAME%$/ { getline; print; exit }' "$desc")"
+              if [ "$name" = "$pkg" ]; then
+                count=$((count + 1))
+              fi
+            done < <(find "$db_extract" -type f -name desc)
+            [ "$count" -eq 1 ] \
+              || { echo "expected exactly one $pkg entry in elish.db.tar.gz, found $count" >&2; exit 1; }
+          done
+
+          for pkg in "${repo_pkgs[@]}"; do
+            sig="$pkg.sig"
+            [ -s "$sig" ] || { echo "missing package signature: ${sig##*/}" >&2; exit 1; }
+            verify_signed_by_key "$sig" "$pkg" \
+              || { echo "GPG verification failed: ${pkg##*/}" >&2; exit 1; }
+          done
+          for pair in \
+            "elish.db.tar.gz.sig:elish.db.tar.gz" \
+            "elish.db.sig:elish.db" \
+            "elish.files.tar.gz.sig:elish.files.tar.gz" \
+            "elish.files.sig:elish.files"; do
+            sig="${pair%%:*}"
+            data="${pair#*:}"
+            [ -e "$repo_dir/$sig" ] || { echo "missing $sig in $repo_dir" >&2; exit 1; }
+            [ -e "$repo_dir/$data" ] || { echo "missing $data in $repo_dir" >&2; exit 1; }
+            verify_signed_by_key "$repo_dir/$sig" "$repo_dir/$data" \
+              || { echo "GPG verification failed for $sig" >&2; exit 1; }
+          done
+
           cat "$repo_dir/REPO-INFO"
           {
             echo '### elish pacman repository'
@@ -233,22 +752,50 @@ jobs:
         run: |
           set -euo pipefail
           repo_dir="$GITHUB_WORKSPACE/.build/pacman-repo/aarch64"
+          upload_dir="$RUNNER_TEMP/elish-pacman-upload"
+          rm -rf -- "$upload_dir"
+          mkdir -p -- "$upload_dir"
+          # cp -L dereferences elish.db / elish.db.sig / elish.files /
+          # elish.files.sig so gh release upload sends regular files.
+          cp -L -p "$repo_dir"/* "$upload_dir/"
+          find "$upload_dir" -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort \
+            > "$RUNNER_TEMP/upload-assets.txt"
+          [ -s "$RUNNER_TEMP/upload-assets.txt" ] \
+            || { echo "no repository assets in $upload_dir" >&2; exit 1; }
+
           if ! gh release view pacman-latest >/dev/null 2>&1; then
             gh release create pacman-latest \
               --title "elish pacman repository (pacman-latest)" \
-              --notes "Moving repository release for the elish [elish] pacman repository (docs/pacman-repo.md). REPO-INFO records the UTC publish date, package sha256s and signing state." \
+              --notes "Moving signed repository release for the elish [elish] pacman repository (docs/pacman-repo.md). REPO-INFO records the UTC publish date, package and signature sha256s and signing state." \
               --target "$GITHUB_SHA"
           fi
-          mapfile -d '' -t assets < <(find "$repo_dir" -maxdepth 1 \( -type f -o -type l \) -print0 | LC_ALL=C sort -z)
-          [ "${#assets[@]}" -gt 0 ] || { echo "no repository assets in $repo_dir" >&2; exit 1; }
+          mapfile -d '' -t assets < <(find "$upload_dir" -maxdepth 1 -type f -print0 | LC_ALL=C sort -z)
+          [ "${#assets[@]}" -gt 0 ] || { echo "no repository assets in $upload_dir" >&2; exit 1; }
           gh release upload pacman-latest "${assets[@]}" --clobber
-          gh release view pacman-latest --json assets --jq '.assets[].name' > "$RUNNER_TEMP/remote-assets.txt"
+          gh release view pacman-latest --json assets --jq '.assets[].name' \
+            > "$RUNNER_TEMP/remote-assets.txt"
           while IFS= read -r asset; do
             [ -n "$asset" ] || continue
-            if [ ! -e "$repo_dir/$asset" ]; then
+            if [ ! -f "$upload_dir/$asset" ]; then
               echo "removing stale release asset: $asset"
               gh release delete-asset pacman-latest "$asset" --yes
             fi
           done < "$RUNNER_TEMP/remote-assets.txt"
-          gh release view pacman-latest --json url,assets --jq '.url'
+          gh release view pacman-latest --json assets --jq '.assets[].name' | LC_ALL=C sort \
+            > "$RUNNER_TEMP/remote-assets.sorted"
+          if ! diff -u "$RUNNER_TEMP/upload-assets.txt" "$RUNNER_TEMP/remote-assets.sorted"; then
+            echo "error: remote pacman-latest assets do not match the published tree" >&2
+            exit 1
+          fi
+          gh release view pacman-latest --json url --jq '.url'
 
+      - name: Clean up ephemeral GPG material
+        if: always()
+        run: |
+          set -euo pipefail
+          gnupghome="${GNUPGHOME:-$RUNNER_TEMP/elish-gnupg}"
+          if command -v gpgconf >/dev/null 2>&1; then
+            gpgconf --homedir "$gnupghome" --kill all >/dev/null 2>&1 || true
+          fi
+          rm -rf -- "$gnupghome" "$RUNNER_TEMP/elish-gnupg" "$RUNNER_TEMP/elish-pacman-upload"
+          rm -f -- "$RUNNER_TEMP/gpg-passphrase"

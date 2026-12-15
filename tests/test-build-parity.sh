@@ -94,7 +94,7 @@ before() { # $1=calls file $2=job $3=earlier $4=later $5=description
 # ------------------------------------------------------------ 1) existence -----
 emit "every script a workflow calls exists and is executable"
 : >"$WORK/all.calls"
-for wf in "$FULL" "$BOOT" "$WF/ci.yml"; do
+for wf in "$FULL" "$BOOT" "$WF/ci.yml" "$WF/publish-pacman.yml"; do
     list_calls "$wf" | sed "s|^|$(basename "$wf") |" >>"$WORK/all.calls"
 done
 missing=0
@@ -170,7 +170,7 @@ done
 
 # ------------------------------------------------- 4) gate after every build ---
 emit "every job that compiles the kernel also runs the patch-set gate"
-for wf in build-full-image.yml build-boot.yml; do
+for wf in build-full-image.yml build-boot.yml publish-pacman.yml; do
     build_calls "$WF/$wf" >"$WORK/one.calls"
     while read -r job line name; do
         [ "${name:-}" = build-kernel.sh ] || continue

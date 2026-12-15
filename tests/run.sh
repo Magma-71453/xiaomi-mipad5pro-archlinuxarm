@@ -50,6 +50,13 @@ static_checks() {
             rc=1
         fi
     done
+    local makepkg_conf="$REPO/configs/makepkg/90-elish.conf"
+    if [ -f "$makepkg_conf" ] && bash -n "$makepkg_conf"; then
+        printf '  ok  bash -n configs/makepkg/90-elish.conf\n'
+    else
+        printf '  FAIL bash -n configs/makepkg/90-elish.conf\n'
+        rc=1
+    fi
     local pys=("$REPO"/scripts/*.py "$REPO"/scripts/lib/*.py "$REPO"/configs/rootfs/usr/local/bin/elish-rotate)
     for file in "${pys[@]}"; do
         [ -f "$file" ] || continue
@@ -111,6 +118,14 @@ static_checks() {
         printf '  ok  kernel fragment enables CONFIG_SECURITY_LANDLOCK=y\n'
     else
         printf '  FAIL configs/kernel/fragments/80-landlock-sandbox.config is missing CONFIG_SECURITY_LANDLOCK=y\n'
+        rc=1
+    fi
+
+    local thinlto="$REPO/configs/kernel/fragments/95-elish-thinlto.config"
+    if [ -f "$thinlto" ] && grep -qx 'CONFIG_LTO_CLANG_THIN=y' "$thinlto"; then
+        printf '  ok  kernel fragment enables CONFIG_LTO_CLANG_THIN=y\n'
+    else
+        printf '  FAIL configs/kernel/fragments/95-elish-thinlto.config is missing CONFIG_LTO_CLANG_THIN=y\n'
         rc=1
     fi
 
@@ -303,7 +318,8 @@ static_checks() {
     local provenance
     for provenance in test-kernel-patch-gate.sh test-local-pkgs-cache.sh \
                       test-kernel-headers.sh test-external-module.sh test-build-parity.sh \
-                      test-manifest-provenance.sh test-release-preflight.sh; do
+                      test-manifest-provenance.sh test-release-preflight.sh \
+                      test-pacman-repo.sh; do
         if bash "$REPO/tests/$provenance"; then
             printf '  ok  %s\n' "$provenance"
         else
