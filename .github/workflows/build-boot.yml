@@ -109,11 +109,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc clang lld llvm gcc binutils flex bison make pahole device-tree-compiler \
-            libelf-dev libssl-dev openssl libncurses-dev \
-            swig python3-dev python3-setuptools libgnutls28-dev uuid-dev \
+            libelf-dev libfdt-dev libssl-dev openssl libncurses-dev \
+            swig python3-dev python3-pip python3-setuptools libgnutls28-dev uuid-dev \
             dosfstools mtools \
             patch cpio zstd gzip libarchive-tools python3 perl curl tar rsync kmod gnupg pkg-config git \
-            python3-dtschema yamllint
+            yamllint
+          sudo /usr/bin/python3 -m pip install --break-system-packages --no-cache-dir dtschema
 
       - name: Verify toolchain is complete
         run: |

@@ -57,10 +57,11 @@ pahole 1.25 is not the full-build toolchain:
 ```bash
 sudo apt-get update
 sudo apt-get install --no-install-recommends build-essential git curl ca-certificates \
-  bc clang lld llvm flex bison pahole pkg-config device-tree-compiler libelf-dev libssl-dev \
-  libncurses-dev swig python3-dev python3-setuptools libgnutls28-dev uuid-dev \
+  bc clang lld llvm flex bison pahole pkg-config device-tree-compiler libelf-dev libfdt-dev libssl-dev \
+  libncurses-dev swig python3-dev python3-pip python3-setuptools libgnutls28-dev uuid-dev \
   openssl perl rsync patch file libarchive-tools cpio zstd gnupg systemd kmod \
-  util-linux e2fsprogs f2fs-tools dosfstools mtools liblz4-1 python3-dtschema yamllint
+  util-linux e2fsprogs f2fs-tools dosfstools mtools liblz4-1 yamllint
+sudo /usr/bin/python3 -m pip install --break-system-packages --no-cache-dir dtschema
 dpkg --compare-versions "$(pahole --version | sed 's/^v//')" ge 1.26
 if [ "$(uname -m)" = x86_64 ]; then
   sudo apt-get install qemu-user qemu-user-binfmt binutils-aarch64-linux-gnu
@@ -507,7 +508,7 @@ disable signature checking.
 | `scripts/make-device-overlay.sh` | merges qbootctl, schedplace, hexagonrpcd into the `--overlay` tree | outputs above (`--bin-dir .build/qbootctl` is required) |
 | `scripts/check-kernel-config.sh` | asserts resolved kernel symbols against `configs/kernel/config-requirements` after `olddefconfig` | merged `.config`, `configs/kernel/config-requirements` |
 | `scripts/check-kernel-patches.sh` | proves the kernel tree carries the whole `configs/kernel/patches` series (static numbering, reverse-apply at fuzz 0) and records/compares its digest | a kernel tree, or a built artifact carrying `elish-patchset` |
-| `scripts/check-kernel-quality.sh` | kernel patch and DTB gates (`--checkpatch`, `--w1-log`, `--dt-binding-check`, `--dtbs-check`) with baselines under `configs/kernel/` | kernel source tree; `python3-dtschema` + `yamllint` for DTB schema checks |
+| `scripts/check-kernel-quality.sh` | kernel patch and DTB gates (`--checkpatch`, `--w1-log`, `--dt-binding-check`, `--dtbs-check`) with baselines under `configs/kernel/` | kernel source tree; `dtschema` (PyPI on Ubuntu) + `yamllint` for DTB schema checks |
 | `scripts/check-package-quality.sh` | asserts `.PKGINFO` metadata (`pkgdesc`, `url`, `license`) and runs `namcap` with `scripts/lib/namcap-allowlist.txt` | `bsdtar`; `namcap` on host `PATH` or native aarch64 chroot |
 | `scripts/check-local-pkgs-cache.sh` | proves `.build/local-pkgs` was built from today's `packages/local` sources (skips `.opt-in` packages) | `packages/local`, the package cache |
 | `scripts/publish-pacman-repo.sh` | builds the static `aarch64/` `[elish]` pacman repository database tree + `REPO-INFO` ([pacman-repo.md](pacman-repo.md)) | `repo-add`, `bsdtar`, `sha256sum` |
