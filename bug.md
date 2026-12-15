@@ -1307,6 +1307,85 @@ patch, and removes the list; all must fail. No device behaviour is changed.
   baselined / 0 new, `W=1` `dpu_crtc.o` 0 warnings, `tests/run.sh` 9/0,
   package quality gate OK.
 
+### B-202 — camera capture works but libcamera falls back to uncalibrated defaults
+
+- Symptom (device, 2026-12-15, 7.3.8): `cam -l` lists both cameras and capture
+  succeeds (rear OV13B10 4200x3120, front OV8856 3272x2464 PPM), but every
+  libcamera run logs `Unable to get rectangle 2/1/0 on pad 0/0: Inappropriate
+  ioctl for device` for `ov13b10 20-0010` and `ov8856 23-0010`, then defaults
+  PixelArraySize/ActiveArea/crop; plus `Failed to create camera sensor helper
+  for ov13b10/ov8856` and `No static properties`. The simple IPA falls back to
+  `uncalibrated.yaml` and the front capture has a green/grey cast.
+- Root cause: the kernel sensor drivers do not implement `get_selection`
+  (V4L2_SEL_TGT_CROP_BOUNDS/CROP_DEFAULT/CROP), and libcamera 0.7.2 has no
+  `CameraSensorHelper`/static-properties entry for these sensors; no
+  EEPROM/calibration node exists in DT or driver.
+- Status: OPEN (known limitation, M3). Capture and per-camera rotation
+  metadata work (B-204); image quality needs libcamera helpers and/or sensor
+  driver selection support plus calibration data.
+- Evidence: `docs/camera-bringup.md` section 7.
+
+### B-203 — camera flash LED is not exposed through the V4L2 flash class
+
+- Symptom (device, 2026-12-15, 7.3.8): `/sys/class/leds/white:flash` exists
+  with brightness/flash_brightness/flash_strobe/flash_timeout and a brightness
+  write works (8 -> 0), but there is no V4L2 flash subdev/controls
+  (`V4L2_CID_FLASH_*`), and neither sensor references the LED.
+- Root cause: `# CONFIG_V4L2_FLASH_LED_CLASS is not set`; `leds-qcom-flash`
+  only registers its v4l2_flash subdev when that class is enabled, and the
+  sensor DT nodes have no `leds` link to the LED, so no v4l2 subdev/notifier
+  connects the flash to the camera.
+- Experiment (reverted): an earlier host build added a
+  `configs/kernel/fragments/91-camera-flash.config` fragment
+  (`CONFIG_V4L2_FLASH_LED_CLASS=y`) plus a `config-requirements` assertion.
+  Enabling the Kconfig symbol alone leaves the flash's v4l2 subdev unbound
+  (no `v4l2_device`/notifier link and no sensor `leds` link), so it exposes
+  no usable devnode; the fragment and assertion were removed from the tree
+  and the earlier Image/package hashes are stale. Hardware was not changed.
+- Status: OPEN (M3). The flash LED remains usable only through
+  `/sys/class/leds/white:flash`; an application-facing V4L2 flash requires
+  wiring the sensor/`leds` link and a v4l2 notifier path, not just the
+  Kconfig symbol.
+- Evidence: `docs/camera-bringup.md` sections 7-8.
+
+### B-204 — camera preview/photo orientation wrong in landscape UI
+
+- Symptom (device, 2026-12-15, 7.3.8): in the default landscape UI, Snapshot
+  51.0 showed the front camera as a portrait, sideways preview/photo; after
+  changing the DT rotation to 180 the rear camera was upside down (laptop
+  screen below the keyboard).
+- Root cause: Snapshot 51.0 ignores `api.libcamera.rotation` and only follows
+  PipeWire's `image-orientation` tag (GNOME Snapshot #364); libcamera derives
+  that tag from the DT rotation via the sensor mounting orientation. With
+  the upstream `rotation = <270>` both cameras got a rotate-90 tag and
+  rendered portrait. The sensors also have opposite native output relative
+  to landscape: OV8856 front is upside down (needs 180) while OV13B10 rear
+  is already upright (needs 0). Applying 180 through sensor VFLIP is not
+  usable for OV8856: vflip breaks its 3280x2464 mode and front streaming
+  hangs at 1920x1080.
+- Fix: kernel patch 0008 sets `rotation = <180>` for OV8856 and
+  `rotation = <0>` for OV13B10 (depth hi556 stays 270); patch 0009 removes
+  the V4L2_CID_HFLIP/VFLIP controls from both sensor drivers so libcamera
+  leaves frames untouched and reports the mounting orientation as the
+  PipeWire tag. PipeWire now exposes rotate-180 for front and rotate-0 for
+  rear, matching Snapshot's preview and JPEG EXIF handling.
+- Verification (device, CSOT, kernel 7.3.8 Image `90de99b2…`, package
+  `5ecfe71c…`): sensor controls report `camera_sensor_rotation=180` (front)
+  / `0` (rear) and no horizontal/vertical flip controls; PipeWire
+  `api.libcamera.rotation` is front 180 / back 0; `gst pipewiresrc
+  target-object=<serial>` reports `videotransform: 2 / rotate-180` for front
+  and `0 / rotate-0` for rear; 1920x1080 captures succeed on both; Snapshot
+  user check confirmed both previews correct and a rear photo saved as
+  1920x1080 EXIF Orientation=1 with upright pixels. The deprecated
+  `pipewiresrc path=` selector falls back to the default (front) node, which
+  caused an earlier misdiagnosis.
+- Remaining limitation: Snapshot/Aperture does not compensate for the
+  display's current transform; rotating the screen to portrait or turning
+  the tablet 180° leaves the camera in the default landscape logic (upstream
+  GNOME Snapshot #364). Fixing that needs an application-side change.
+- Evidence: `docs/camera-bringup.md` section 9, `docs/device-verification.md`
+  camera section.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |
