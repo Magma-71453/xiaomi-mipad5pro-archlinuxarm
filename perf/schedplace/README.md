@@ -9,6 +9,8 @@
 
 It does **not** lock frequencies, offline cores, change governors, touch CPU hotplug, or alter `SCHED_*` policies. Frequency scaling and power efficiency remain under the kernel's `schedutil` + EAS scheduler.
 
+`cluster = keep` is a matched exemption, not a placement on a reserved core: it never changes a cpuset or `nice`, and if the thread inherits an affinity mask that is a proper subset of the online CPUs, the daemon restores the full online mask.
+
 ## Build, test, and install
 
 Build artifacts always live outside the repository (default `../../../.build/perf/schedplace`), configurable via `BUILD_DIR=`:
@@ -64,7 +66,7 @@ for t in /proc/*/task/*; do c=$(cat "$t/comm" 2>/dev/null) || continue;
   case "$c" in gnome-shell*|Mutter*|KMS*|gsd-*) echo "$c";; esac; done | sort | uniq -c | sort -rn
 ```
 
-`configs/perf/schedplace.conf` targets GNOME 51 / Mutter threads (`Mutter Input`, `KMS thread`, `gsd-*`) and session processes (`gnome-shell`, `gnome-session`, `xdg-desktop-portal*`). Interactive desktop threads default to `big ∪ prime`, while background workloads (indexers, packaging, `tracker-miner`, `flatpak`) stay on the little cluster.
+`configs/perf/schedplace.conf` targets GNOME 51 / Mutter threads (`Mutter Input`, `KMS thread`, `gsd-*`) and session processes (`gnome-shell`, `gnome-session`, `xdg-desktop-portal*`). Interactive desktop threads default to `big ∪ prime`, while background workloads (indexers, package managers, `tracker-miner`, `flatpak`) stay on the little cluster. Build drivers (`makepkg`, `paru`, `yay`, `pamac-manager`) are not moved to the background cpuset; compile threads (`make`, `ninja`, `cc1*`, `lto1`, `ld*`, `clang*`) hit `compile-keep`.
 
 On an x86_64 host, end-to-end tests that read real `/proc` cannot run under `qemu-user` (`scan failed: /proc produced no readable processes`). Host checks can still compile, parse rules, and inspect topology:
 

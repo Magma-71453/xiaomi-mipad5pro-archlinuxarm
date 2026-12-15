@@ -32,8 +32,13 @@ policy — frequency and energy still belong to schedutil + EAS.
 `configs/perf/schedplace.conf` targets the threads GNOME 51 actually creates
 (`Mutter Input`, `KMS thread`, `gsd-*`) and processes (`gnome-shell`,
 `gnome-session`, `xdg-desktop-portal*`) on `big ∪ prime`; background work
-(indexers, packaging, tracker-miner, flatpak) goes to the little cores. Thread
-names must come from the target device — never guess them from a version number.
+(indexers, package managers, `tracker-miner`, `flatpak`) goes to the little
+cores. Build drivers (`makepkg`, `paru`, `yay`, `pamac-manager`) are not moved
+to the background cpuset, and compile threads (`make`, `ninja`, `cc1*`, `lto1`,
+`ld*`, `clang*`) are exempted by `compile-keep`: they never get a cgroup or nice
+change, and an affinity mask inherited as a proper subset of the online CPUs is
+restored to the full online set. Thread names must come from the target device —
+never guess them from a version number.
 
 ```sh
 for t in /proc/*/task/*; do c=$(cat "$t/comm" 2>/dev/null) || continue;

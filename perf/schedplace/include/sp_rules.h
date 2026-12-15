@@ -13,7 +13,7 @@ enum sp_cluster {
     SP_CLUSTER_BIG = 1,    /* middle level (== prime when only two levels exist) */
     SP_CLUSTER_PRIME = 2,  /* fastest level */
     SP_CLUSTER_PERF = 3,   /* big | prime: the whole "performance" side */
-    SP_CLUSTER_KEEP = 4,   /* explicit exemption: matched, deliberately untouched */
+    SP_CLUSTER_KEEP = 4,   /* exemption: lift inherited restricted affinity, no cgroup/nice */
     SP_CLUSTER_AUTO = 5    /* resolve from the rule profile */
 };
 

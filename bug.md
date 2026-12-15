@@ -1115,6 +1115,35 @@ patch, and removes the list; all must fail. No device behaviour is changed.
   `gpu-top-thermal` `emul_temp` raised `cur_state` 0→1 and lowered devfreq
   `max_freq` 670→587 MHz; `emul_temp=0` restored `cur_state=0` and 670 MHz.
 
+### B-198 — compile tasks were still placed on little cores by their parents
+
+- Symptom: `make`, `cc1`, `clang`, `ld` and friends were supposed to be skipped
+  by `schedplace`, yet a package build ran on the little-core cluster.
+- Root cause: two paths bypassed a keep rule. (1) `background-pkg` matched
+  `makepkg`, `paru`, `yay` and `pamac-manager` and put them in the
+  `background` cpuset; children forked afterwards inherit the cgroup, so the
+  compiler threads were already cpuset-limited when the scanner saw them.
+  (2) `cluster = keep` returned without writing anything, so a thread that
+  inherited a restricted affinity mask from a bound parent (for example a
+  terminal placed on `big`) stayed restricted.
+- Fix: `configs/perf/schedplace.conf` gets a top-most `[rule compile-keep]`
+  (`cluster = keep`, process regex for make/ninja/cc1/lto1/ld/clang) and
+  `background-pkg` no longer matches build drivers (`makepkg`, `paru`,
+  `yay`, `pamac-manager`). In `perf/schedplace/lib/sp_apply.c` the keep
+  branch now restores `topo->online` when the thread's current affinity is a
+  proper subset of the online set (dry-run reports it without writing); cgroup
+  and nice are still never touched. `perf/schedplace/tests/test_keep.c` covers
+  the exemption, the restore, and that packaging still hits `background-pkg`.
+- Verification (host): `make -C perf/schedplace test` → 7 suites, all passed
+  (test_keep 117 checks); `schedplace --check-config --config
+  configs/perf/schedplace.conf` → 17 rules, 16 enabled.
+- Verification (device, 2026-12-15, `output/20261214` image): schedplace
+  active; a copy of `sleep` started as `/tmp/cc1` under `taskset -c 0-3` was
+  logged by the daemon as `rule=compile-keep profile=background cluster=keep
+  old_mask=0-3 new_mask=0-7 result=applied` and `taskset -pc` then reported
+  `0-7`; kgx terminal threads landed on `4-6`. A real `make -j` build was
+  not exercised on the device.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |

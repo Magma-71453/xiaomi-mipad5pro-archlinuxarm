@@ -350,8 +350,38 @@ int sp_apply_thread(const struct sp_config *cfg, const struct sp_topology *topo,
 
     if (rule->cluster == SP_CLUSTER_KEEP) {
         out->result = SP_RESULT_KEEP;
-        if (sp_log_level() >= SP_LOG_DEBUG)
-            log_decision(cfg, topo, thread, rule, SP_RESULT_KEEP, NULL, 0);
+        /* A keep thread must not stay trapped by an affinity mask inherited from a
+         * parent that another rule restricted. Only a proper subset of the online CPU
+         * set is a trap: lift it back to every online CPU. cgroup and nice are never
+         * touched here. */
+        bool restricted = thread->affinity_valid &&
+                          sp_cpuset_subset(&thread->affinity, &topo->online) &&
+                          !sp_cpuset_equal(&thread->affinity, &topo->online);
+        if (!restricted) {
+            if (sp_log_level() >= SP_LOG_DEBUG)
+                log_decision(cfg, topo, thread, rule, SP_RESULT_KEEP, NULL, 0);
+            return 0;
+        }
+        if (cfg->dry_run) {
+            out->mask = topo->online;
+            out->has_mask = true;
+            out->result = SP_RESULT_DRY_RUN;
+            log_decision(cfg, topo, thread, rule, SP_RESULT_DRY_RUN, &topo->online, 0);
+            return 0;
+        }
+        if (sched_setaffinity(thread->tid, sizeof(topo->online), &topo->online) == 0) {
+            out->mask = topo->online;
+            out->has_mask = true;
+            out->result = SP_RESULT_APPLIED;
+            ++stats->affinity_applied;
+            log_decision(cfg, topo, thread, rule, SP_RESULT_APPLIED, &topo->online, 0);
+            return 0;
+        }
+        int restore_error = errno;
+        out->err = restore_error;
+        ++stats->errors;
+        sp_logf(SP_LOG_WARN, "sched_setaffinity(tid=%ld) restore to online failed: %s",
+                (long)thread->tid, strerror(restore_error));
         return 0;
     }
     cpu_set_t desired;
