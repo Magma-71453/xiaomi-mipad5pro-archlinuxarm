@@ -949,10 +949,17 @@ enable_user_unit_link() {
 install_keyring_setup() {
   local unit_dir=$TREE/etc/systemd/system
   local repo_key_fpr=${ELISH_REPO_KEY_FPR:-}
+  local gpgdir
   if [ -z "$repo_key_fpr" ] && [ -f "$TREE/etc/pacman.d/elish-repo.key" ]; then
-    repo_key_fpr=$(gpg --batch --no-options --no-autostart --show-keys --with-colons \
-      "$TREE/etc/pacman.d/elish-repo.key" 2>/dev/null |
-      awk -F: '$1=="pub"{want=1} $1=="fpr" && want{print $10; exit}') || true
+    gpgdir=$(mktemp -d)
+    chmod 700 "$gpgdir"
+    repo_key_fpr=$(
+      trap 'gpgconf --homedir "$gpgdir" --kill all >/dev/null 2>&1 || true; rm -rf -- "$gpgdir"' EXIT
+      gpg --batch --no-options --no-autostart --no-default-keyring --homedir "$gpgdir" \
+        --show-keys --with-colons "$TREE/etc/pacman.d/elish-repo.key" 2>/dev/null |
+      awk -F: '$1=="pub"{want=1} $1=="fpr" && want{print $10; exit}'
+    ) || true
+    rm -rf -- "$gpgdir"
     if [ -z "$repo_key_fpr" ]; then
       die "could not read a fingerprint from /etc/pacman.d/elish-repo.key; set ELISH_REPO_KEY_FPR explicitly"
     fi

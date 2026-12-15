@@ -365,6 +365,51 @@ assert_contains "legacy URL resolves /aarch64 Server" \
 assert_contains "static pacman.conf keeps local IgnorePkg untouched" \
     "IgnorePkg = libssc iio-sensor-proxy libgtop" "$STATIC_CONF"
 
+# 5f) install_keyring_setup auto-detects elish-repo.key fingerprint even when
+# HOME and GNUPGHOME are unwritable/nonexistent (e.g. sudo env FAKEROOTKEY=1 on CI)
+awk '
+    /^install_keyring_setup\(\) \{$/ { on = 1 }
+    on {
+        print
+        if (heredoc) {
+            if ($0 == "EOF") heredoc = 0
+        } else if ($0 ~ /<<\x27EOF\x27/) {
+            heredoc = 1
+        } else if ($0 == "}") {
+            exit
+        }
+    }
+' "$ROOTFS" > "$WORK/install-keyring-setup.sh"
+if [ -s "$WORK/install-keyring-setup.sh" ] && bash -n "$WORK/install-keyring-setup.sh"; then
+    pass "extracted install_keyring_setup from build-rootfs.sh"
+else
+    bad "could not extract install_keyring_setup from build-rootfs.sh"
+fi
+
+TF=$(new_tree tree-f)
+mkdir -p "$TF/etc/pacman.d" "$TF/usr/share/pacman/keyrings"
+printf 'dummy-keyring\n' > "$TF/usr/share/pacman/keyrings/archlinux.gpg"
+gpg --homedir "$GNUPGHOME" --batch --armor --export "$FPR" > "$TF/etc/pacman.d/elish-repo.key"
+DRZEE_DUMMY="$WORK/drzee-dummy.key"
+printf 'dummy-drzee\n' > "$DRZEE_DUMMY"
+if env -u ELISH_REPO_KEY_FPR HOME=/nonexistent GNUPGHOME=/nonexistent \
+    TREE="$TF" DRZEE_KEY="$DRZEE_DUMMY" KEYRING_FN="$WORK/install-keyring-setup.sh" \
+    bash -c '
+        set -euo pipefail
+        log() { :; }
+        warn() { printf "WARN: %s\n" "$*" >&2; }
+        die() { printf "FATAL: %s\n" "$*" >&2; exit 1; }
+        . "$KEYRING_FN"
+        install_keyring_setup
+    ' > "$WORK/t11.log" 2>&1; then
+    pass "install_keyring_setup reads elish-repo.key with unwritable HOME/GNUPGHOME"
+else
+    bad "install_keyring_setup failed with unwritable HOME/GNUPGHOME: $(cat "$WORK/t11.log")"
+fi
+assert_contains "install_keyring_setup embeds auto-detected fingerprint" \
+    "elish_repo_fpr=\${ELISH_REPO_KEY_FPR:-$FPR}" \
+    "$TF/usr/local/libexec/elish-init-pacman-keyring"
+
 # ------------------------------------------------ 6) makepkg config syntax gate
 emit "makepkg 90-elish.conf syntax check"
 MAKEPKG_CONF="$REPO/configs/makepkg/90-elish.conf"
