@@ -3,6 +3,9 @@
 # 构建产物出口（build-*.sh 会重新创建）
 output/
 
+# 计划
+plan.md
+
 # 镜像与打包产物
 *.img
 *.img.gz
