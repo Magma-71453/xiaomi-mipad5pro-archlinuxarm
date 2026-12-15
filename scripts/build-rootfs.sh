@@ -71,6 +71,17 @@
 #   --clean          remove the assembler work tree and rebuild from scratch
 #   -h, --help       show this help
 #
+# Environment:
+#   ELISH_PKG_REPO_SERVER  exact flat Server URL of the self-hosted [elish]
+#                          pacman repository (e.g. the GitHub Release
+#                          pacman-latest download URL, no /aarch64 appended)
+#   ELISH_PKG_REPO_URL     legacy repository root URL; /aarch64 is appended
+#   ELISH_REPO_KEY_FPR     40-hex fingerprint of /etc/pacman.d/elish-repo.key;
+#                          auto-detected from that key when unset
+#   ELISH_ENABLE_REPO      auto (default), 1 or 0: auto enables [elish] only
+#                          when a repository URL is set or the public key
+#                          /etc/pacman.d/elish-repo.key exists
+#
 # Exit status 0 means: every artifact was produced and verified.
 # =============================================================================
 set -euo pipefail
@@ -938,6 +949,15 @@ enable_user_unit_link() {
 install_keyring_setup() {
   local unit_dir=$TREE/etc/systemd/system
   local repo_key_fpr=${ELISH_REPO_KEY_FPR:-}
+  if [ -z "$repo_key_fpr" ] && [ -f "$TREE/etc/pacman.d/elish-repo.key" ]; then
+    repo_key_fpr=$(gpg --batch --no-options --no-autostart --show-keys --with-colons \
+      "$TREE/etc/pacman.d/elish-repo.key" 2>/dev/null |
+      awk -F: '$1=="pub"{want=1} $1=="fpr" && want{print $10; exit}') || true
+    if [ -z "$repo_key_fpr" ]; then
+      die "could not read a fingerprint from /etc/pacman.d/elish-repo.key; set ELISH_REPO_KEY_FPR explicitly"
+    fi
+    log "auto-detected ELISH_REPO_KEY_FPR=$repo_key_fpr from /etc/pacman.d/elish-repo.key"
+  fi
   if [ -n "$repo_key_fpr" ] && ! [[ "$repo_key_fpr" =~ ^[0-9A-Fa-f]{40}$ ]]; then
     die "ELISH_REPO_KEY_FPR must be a 40-digit hex fingerprint"
   fi
@@ -1743,6 +1763,78 @@ write_package_inventory() {
   chmod 644 "$inventory"
 }
 
+# Configure the self-hosted [elish] repository in /etc/pacman.conf
+# (docs/pacman-repo.md). ELISH_ENABLE_REPO=auto enables it only when
+# ELISH_PKG_REPO_SERVER/ELISH_PKG_REPO_URL is set or the repository public key
+# /etc/pacman.d/elish-repo.key exists; 0 leaves pacman.conf untouched and 1
+# forces it. The section is inserted immediately before [core] (idempotently),
+# and only the local-package IgnorePkg line is dropped when enabled.
+apply_elish_pacman_repo() {
+  local conf=$TREE/etc/pacman.conf
+  local default_server=https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm/releases/download/pacman-latest
+  local server_raw=${ELISH_PKG_REPO_SERVER:-}
+  local base_url=${ELISH_PKG_REPO_URL:-}
+  local enabled=0 server
+  case "${ELISH_ENABLE_REPO:-auto}" in
+    0|no|false|off)
+      return 0
+      ;;
+    1|yes|true|on)
+      enabled=1
+      ;;
+    auto)
+      if [ -n "$server_raw" ] || [ -n "$base_url" ] || [ -f "$TREE/etc/pacman.d/elish-repo.key" ]; then
+        enabled=1
+      fi
+      ;;
+    *)
+      die "invalid ELISH_ENABLE_REPO: ${ELISH_ENABLE_REPO:-} (expected auto, 1 or 0)"
+      ;;
+  esac
+  [ "$enabled" -eq 1 ] || return 0
+  if [ -n "$server_raw" ]; then
+    server=${server_raw%/}
+  elif [ -n "$base_url" ]; then
+    server="${base_url%/}/aarch64"
+  else
+    server=$default_server
+  fi
+  [ -n "$server" ] || die "the [elish] repository server URL is empty"
+  [ -f "$conf" ] || die "missing $conf"
+  python3 - "$conf" "$server" <<'PYEOF'
+import re
+import sys
+
+conf, server = sys.argv[1], sys.argv[2]
+with open(conf, "r", encoding="utf-8") as fh:
+    lines = fh.readlines()
+
+# Drop ONLY the locally built packages IgnorePkg line; keep the kernel guards.
+ignore_re = re.compile(r"^\s*IgnorePkg\s*=\s*libssc\s+iio-sensor-proxy\s+libgtop\s*$")
+lines = [line for line in lines if not ignore_re.match(line.rstrip("\n"))]
+
+if not any(re.match(r"^\s*\[elish\]\s*$", line) for line in lines):
+    try:
+        idx = next(i for i, line in enumerate(lines) if re.match(r"^\s*\[core\]\s*$", line))
+    except StopIteration:
+        sys.exit("cannot insert [elish]: [core] section not found in " + conf)
+    block = [
+        "[elish]\n",
+        "# Self-hosted update repository (docs/pacman-repo.md): the same entry\n",
+        "# is used for local verification and for published releases.\n",
+        "SigLevel = Required DatabaseOptional\n",
+        "Server = %s\n" % server,
+        "\n",
+    ]
+    lines[idx:idx] = block
+
+with open(conf, "w", encoding="utf-8") as fh:
+    fh.writelines(lines)
+PYEOF
+  grep -q '^\[elish\]' "$conf" || die "failed to configure [elish] in $conf"
+  log "configured [elish] pacman repository: Server = $server"
+}
+
 # The full image and Actions use the same final-tree checks. Partial builds may
 # omit the kernel, device overlay or local packages explicitly.
 verify_rootfs_payload() {
@@ -1767,23 +1859,11 @@ verify_rootfs_payload() {
     [ -s "$TREE/usr/lib/systemd/system/schedplace.service" ] || die "missing schedplace.service"
   fi
   grep -q '^rtkit ' "$inventory" || die "missing rtkit package"
-  # Optional self-hosted [elish] entry (docs/pacman-repo.md). It is written
-  # only when ELISH_PKG_REPO_URL is set: a placeholder Server that cannot be
-  # reached would make every pacman -Sy on the device fail, so the default image
-  # keeps the drzee repositories only. Server is ${ELISH_PKG_REPO_URL}/aarch64.
-  local elish_repo_base=${ELISH_PKG_REPO_URL:-}
-  if [ -n "$elish_repo_base" ]; then
-    elish_repo_base=${elish_repo_base%/}
-    if ! grep -q '^\[elish\]' "$TREE/etc/pacman.conf"; then
-      {
-        printf '\n[elish]\n'
-        printf '# Self-hosted update repository (docs/pacman-repo.md): the same entry\n'
-        printf '# is used for local verification and for published releases.\n'
-        printf 'SigLevel = Required DatabaseOptional\n'
-        printf 'Server = %s/aarch64\n' "$elish_repo_base"
-      } >> "$TREE/etc/pacman.conf"
-    fi
-  fi
+  # Optional self-hosted [elish] entry (docs/pacman-repo.md). Handled by
+  # apply_elish_pacman_repo: auto-enabled only when a repository URL is set or
+  # the repository public key is present, so an unreachable Server never
+  # strands the default drzee-only image.
+  apply_elish_pacman_repo
   grep -Eq '^IgnorePkg\s*=.*\blinux\b.*\blinux-headers\b' "$TREE/etc/pacman.conf" || die "missing kernel IgnorePkg guard"
   grep -Eq '^NoExtract\s*=.*usr/share/alsa/ucm2/Xiaomi/elish/\*' "$TREE/etc/pacman.conf" || die "missing UCM2 NoExtract guard"
   if grep -Eq '^[[:space:]]*DisableSandbox' "$TREE/etc/pacman.conf"; then die "pacman sandbox disabled"; fi
