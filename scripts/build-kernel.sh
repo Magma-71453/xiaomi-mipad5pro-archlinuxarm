@@ -71,6 +71,9 @@ usage() { cat <<'EOF'
   --fetch    强制重新下载源码归档
 环境变量覆盖: ROOT_DIR REPO_DIR DL_DIR BUILD_DIR SRC_DIR OBJ_DIR MODROOT TOOLS_DIR
              OUT_DIR MANIFEST JOBS ARCH KERNEL_TAG SRC_URL KERNEL_SHA512 CFG_IN FRAG_DIR PATCH_DIR
+             KERNEL_W
+  KERNEL_W=1       build with W=1 (wider warning coverage; pair with
+                   scripts/check-kernel-quality.sh --w1-log on the build log)
   HEADERS_SYSROOT  aarch64 GCC sysroot used to rebuild the Kbuild helpers linux-elish-headers
                    ships (default: .build/aarch64-chroot; required on an x86_64 host)
 EOF
@@ -340,10 +343,15 @@ build_kernel() {
   if [ -s "$LOG_FILE" ]; then mv -f "$LOG_FILE" "$LOG_FILE.prev"; fi
   : > "$LOG_FILE"
   local t0 t1 rc
+  # KERNEL_W=1 turns on the kernel's wider warning coverage (W=1); the build log
+  # is then checked by scripts/check-kernel-quality.sh --w1-log. It is opt-in:
+  # W=1 rebuilds every object whose command line changes.
+  local w_flags=()
+  [ "${KERNEL_W:-0}" = 1 ] && w_flags=(W=1)
   t0="$(date +%s)"
   set +e
-  make -C "$SRC_DIR" O="$OBJ_DIR" ARCH="$ARCH" LLVM=1 -j"$JOBS" Image.gz dtbs modules \
-    2>&1 | tee "$LOG_FILE"
+  make -C "$SRC_DIR" O="$OBJ_DIR" ARCH="$ARCH" LLVM=1 -j"$JOBS" "${w_flags[@]}" \
+    Image.gz dtbs modules 2>&1 | tee "$LOG_FILE"
   rc="${PIPESTATUS[0]}"
   set -e
   t1="$(date +%s)"

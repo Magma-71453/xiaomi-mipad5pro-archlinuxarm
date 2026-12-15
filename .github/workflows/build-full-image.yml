@@ -128,7 +128,8 @@ jobs:
             libelf-dev libssl-dev openssl libncurses-dev \
             swig python3-dev python3-setuptools libgnutls28-dev uuid-dev \
             dosfstools mtools \
-            patch cpio zstd gzip libarchive-tools python3 perl curl tar rsync kmod gnupg pkg-config git
+            patch cpio zstd gzip libarchive-tools python3 perl curl tar rsync kmod gnupg pkg-config git \
+            python3-dtschema yamllint
 
       - name: Verify toolchain is complete
         run: |
@@ -173,6 +174,7 @@ jobs:
           OUT_DIR="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/kernel" \
           MANIFEST="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/MANIFEST.kernel" \
           JOBS="$JOBS" \
+          KERNEL_W=1 \
             bash scripts/build-kernel.sh
 
       - name: Prepare the aarch64 makepkg chroot
@@ -186,7 +188,7 @@ jobs:
           set -euo pipefail
           bash scripts/build-rootfs.sh --resolve-only
           CHROOT="$GITHUB_WORKSPACE/.build/aarch64-chroot"
-          sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages base-devel
+          sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages 'base-devel namcap'
 
       - name: Build linux-elish and linux-elish-headers packages
         timeout-minutes: 90
@@ -211,6 +213,18 @@ jobs:
           bsdtar -tf "${kernel[0]}" | grep -qx usr/lib/elish/elish-sync-boot-kernel
           bsdtar -tf "${kernel[0]}" | grep -qx usr/share/libalpm/hooks/80-elish-boot-kernel.hook
           echo 'boot-kernel hook present in the kernel package'
+
+      - name: Check package quality
+        run: |
+          set -euo pipefail
+          kernel_out="$GITHUB_WORKSPACE/output/$OUTPUT_DATE/kernel"
+          shopt -s nullglob
+          pkgs=("$kernel_out"/linux-elish-[0-9]*-aarch64.pkg.tar.zst \
+                "$kernel_out"/linux-elish-headers-[0-9]*-aarch64.pkg.tar.zst)
+          [ "${#pkgs[@]}" -eq 2 ] || { echo 'expected kernel and headers packages for the quality gate' >&2; exit 1; }
+          # Same command as a local build: .PKGINFO metadata plus namcap from
+          # the chroot built above with the namcap package installed.
+          bash scripts/check-package-quality.sh --pkg "${pkgs[0]}" --pkg "${pkgs[1]}" --require-namcap
 
       - name: Build mainline U-Boot
         timeout-minutes: 60
@@ -252,6 +266,33 @@ jobs:
             sha256sum configs/kernel/patches/*.patch
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Kernel patch quality gates (checkpatch, dt-bindings)
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          trees=("$GITHUB_WORKSPACE"/.build/kbuild/src/linux-*)
+          [ "${#trees[@]}" -eq 1 ] \
+            || { echo "expected exactly one kernel source tree, found ${#trees[@]}: ${trees[*]}" >&2; exit 1; }
+          bash scripts/check-kernel-quality.sh --checkpatch --tree "${trees[0]}"
+          bash scripts/check-kernel-quality.sh --dt-binding-check --tree "${trees[0]}" \
+            --obj "$GITHUB_WORKSPACE/.build/kbuild/obj"
+          # The build above runs with KERNEL_W=1; fail on new W=1 warnings in
+          # the files the local patch series touches.
+          bash scripts/check-kernel-quality.sh --w1-log "$GITHUB_WORKSPACE/.build/kbuild/build.log" \
+            --patches configs/kernel/patches
+
+      - name: Device tree schema check (baseline-gated)
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          trees=("$GITHUB_WORKSPACE"/.build/kbuild/src/linux-*)
+          [ "${#trees[@]}" -eq 1 ] \
+            || { echo "expected exactly one kernel source tree, found ${#trees[@]}: ${trees[*]}" >&2; exit 1; }
+          bash scripts/check-kernel-quality.sh --dtbs-check --tree "${trees[0]}" \
+            --obj "$GITHUB_WORKSPACE/.build/kbuild/obj"
 
       - name: Upload boot stage tree for Job 2
         uses: actions/upload-artifact@v7

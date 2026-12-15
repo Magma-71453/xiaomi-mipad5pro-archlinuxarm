@@ -30,7 +30,7 @@
 + *
 + *   modprobe snd_soc_sm8250 left_slot=0 right_slot=2
 + */
-+static int left_slot = 0;
++static int left_slot;
 +module_param(left_slot, int, 0644);
 +MODULE_PARM_DESC(left_slot, "RX channel select for the left-hand amplifiers");
 +
@@ -54,7 +54,7 @@
 +module_param(tdm_width, int, 0644);
 +MODULE_PARM_DESC(tdm_width, "TDM slot width in bits");
 +
-+static int amp_slot_mode = 0;
++static int amp_slot_mode;
 +module_param(amp_slot_mode, int, 0644);
 +MODULE_PARM_DESC(amp_slot_mode, "0 = left/right halves, 1 = one slot per amplifier");
 +

@@ -107,7 +107,7 @@ df -h . /var/tmp
 
 bash scripts/build-rootfs.sh --resolve-only
 sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages \
-  'base-devel meson ninja glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib libgudev polkit systemd intltool gobject-introspection libxml2 gettext perl-xml-parser'
+  'base-devel namcap meson ninja glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib libgudev polkit systemd intltool gobject-introspection libxml2 gettext perl-xml-parser'
 sudo chroot "$CHROOT" /usr/bin/bash -c 'test -x /usr/bin/makepkg'
 ```
 
@@ -136,6 +136,7 @@ headers=("$O/kernel"/linux-headers-*.tar.zst)
 test "${#headers[@]}" -eq 1 && test -s "${headers[0]}" || exit 1
 PKG_BACKEND=chroot bash scripts/build-kernel-pkg.sh --kernel-out "$O/kernel" --modroot "$B/kbuild/modinstall" \
   --headers-tar "${headers[0]}" --out "$B/local-pkgs" --copy-to "$O/kernel"
+bash scripts/check-package-quality.sh --pkg "$B/local-pkgs"/linux-elish-*.pkg.tar.zst --require-namcap
 JOBS="$JOBS" bash scripts/build-uboot.sh --out-dir "$O/boot" --manifest "$O/MANIFEST.boot"
 ```
 
@@ -161,6 +162,40 @@ The same assertion can be run by hand after a build:
 ```bash
 bash scripts/check-kernel-config.sh --config "$B/kbuild/obj/.config" \
   --requirements configs/kernel/config-requirements
+```
+
+`scripts/check-package-quality.sh` reads each package's `.PKGINFO` and asserts
+non-empty `pkgdesc`, `url` and `license`, then runs namcap and fails on any
+non-allowlisted `E:` line (warnings are printed). CI and local builds run the
+same script and arguments; the aarch64 chroot package list includes `namcap`, so
+on native aarch64 (CI) namcap runs inside that chroot. On the x86_64 cross host,
+where namcap is not installed on the host and the aarch64 chroot cannot execute
+it (no binfmt), pass `--allow-missing-namcap` instead of `--require-namcap`: the
+metadata assertions still run and the skip reason is printed.
+
+`scripts/check-kernel-quality.sh` holds the kernel patch gates. `--checkpatch`
+runs `scripts/checkpatch.pl --strict --no-signoff` in patch mode on every patch
+under `configs/kernel/patches`; any ERROR fails unconditionally, and every
+WARNING must be listed with a reason in `configs/kernel/checkpatch-baseline.txt`
+or the gate fails. `--dt-binding-check` runs `make dt_binding_check` only when
+the series touches devicetree bindings and prints a skip reason otherwise.
+`--w1-log FILE` inspects a `KERNEL_W=1` build log for warnings in the files
+the series touches (`configs/kernel/w1-baseline.txt`), and `--dtbs-check`
+runs `make CHECK_DTBS=1` limited to the two elish panel DTBs. Current
+dtbs_check warnings are recorded in `configs/kernel/dtbs-check-baseline.txt`:
+known entries do not block, any new warning does, and once the baseline is
+empty every warning blocks. CI runs the same commands (a host-only `ci.yml`
+job runs `--checkpatch` without building a kernel); the wider-warning build is
+the same `build-kernel.sh` invocation with `KERNEL_W=1` set, so the local
+equivalent is:
+
+```bash
+bash scripts/check-kernel-quality.sh --checkpatch --tree "$B/kbuild/src/linux-elish-7.3.8"
+bash scripts/check-kernel-quality.sh --dt-binding-check --tree "$B/kbuild/src/linux-elish-7.3.8" --obj "$B/kbuild/obj"
+KERNEL_W=1 HEADERS_SYSROOT="$B/aarch64-chroot" OUT_DIR="$O/kernel" MANIFEST="$O/MANIFEST.kernel" \
+  bash scripts/build-kernel.sh
+bash scripts/check-kernel-quality.sh --w1-log "$B/kbuild/build.log"
+bash scripts/check-kernel-quality.sh --dtbs-check --tree "$B/kbuild/src/linux-elish-7.3.8" --obj "$B/kbuild/obj"
 ```
 
 ### Build device binaries and fetch firmware

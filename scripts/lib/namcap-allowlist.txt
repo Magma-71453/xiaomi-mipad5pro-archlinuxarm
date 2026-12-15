@@ -1,0 +1,20 @@
+# Namcap exceptions for scripts/check-package-quality.sh.
+#
+# One entry per line:  <tag fragment>|<reason>
+# The fragment is matched as a plain substring of the namcap output line.
+# A matching E: line is reported as allowlisted instead of failing the gate;
+# a matching W: line is printed with its reason. Keep entries narrow and say
+# why the finding is acceptable for this repository.
+#
+# Example (inactive):
+# missing-custom-license|the kernel ships GPL-2.0-only without a custom license dir
+
+# Real namcap 3.6.0 results for the rebuilt 7.3.0 packages (2026-12-15). All are
+# inherent to an exported kernel headers tree; none affect an out-of-tree module.
+Dependency python-cryptography detected and not included|only the kernel's build-time module-signing helpers import cryptography; out-of-tree module builds do not
+Dependency python detected and not included|Kbuild helper scripts in the exported tree import python modules; building an out-of-tree module only needs make + clang/gcc
+Dependency perl detected and not included|only scripts/kconfig/streamline_config.pl in the exported tree uses perl
+Dependency make detected and not included|the caller invokes make; Arch does not put make into a headers package's depends
+Dependency dtc detected and not included|only scripts/make_fit.py in the exported tree imports libfdt; not used for module builds
+build/scripts/dtc/include-prefixes/|headers-only package omits arch/*/boot/dts, so the cross-arch dtc include-prefix symlinks dangle by construction
+build/scripts/kernel-doc) points to non-existing|the kernel-doc wrapper points at tools/docs, which the headers package does not ship

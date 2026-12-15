@@ -27,6 +27,7 @@ pkgbase=linux-elish
 pkgname=('linux-elish' 'linux-elish-headers')
 pkgver=7.3.8
 pkgrel=1
+pkgdesc="Mainline Linux kernel for the Xiaomi Mi Pad 5 Pro (xiaomi-elish, SM8250)"
 
 # elish-7.3.8 = mainline v7.3.8 + the sm8250-7.3.0 fork device delta.
 # PUBLISHING PENDING: the tarball below is not uploaded yet (github work is
@@ -109,6 +110,7 @@ build() {
 }
 
 package_linux-elish() {
+	pkgdesc="Mainline Linux kernel and modules for the Xiaomi Mi Pad 5 Pro (xiaomi-elish, SM8250)"
 	local _krel prebuilt
 	_krel="$(_elish_krel)"
 	prebuilt="$(_elish_dir)"
@@ -145,6 +147,7 @@ package_linux-elish() {
 }
 
 package_linux-elish-headers() {
+	pkgdesc="Headers and Kbuild helpers for the linux-elish kernel (Xiaomi Mi Pad 5 Pro)"
 	local _krel headers
 	_krel="$(_elish_krel)"
 

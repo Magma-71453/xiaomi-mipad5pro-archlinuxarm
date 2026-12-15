@@ -1,0 +1,15 @@
+# checkpatch baseline for configs/kernel/patches (scripts/check-kernel-quality.sh --checkpatch).
+# One finding per line: <patch-basename>|<LEVEL>|<message>|<reason>
+# New findings fail the gate; remove an entry once its cause is fixed.
+0001-sm8250-per-codec-tdm-slots.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch: the description lives in docs/findings/kernel.md, not in the file header
+0001-sm8250-per-codec-tdm-slots.patch|WARNING|'retuned' may be misspelled - perhaps 'returned'?|false positive: "retuned" is intended wording for tuning at runtime
+0001-sm8250-per-codec-tdm-slots.patch|WARNING|suspect code indent for conditional statements (8, 10)|existing upstream code style in the surrounding function, not added by this patch
+0001-sm8250-per-codec-tdm-slots.patch|WARNING|ENOTSUPP is not a SUSV4 error code, prefer EOPNOTSUPP|matches the surrounding ALSA/ASoC call sites; changing the error code is a behaviour change left for upstream review
+0002-sm8250-xiaomi-elish-wcd938x-capture.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch: the description lives in docs/findings/kernel.md, not in the file header
+0002-sm8250-xiaomi-elish-wcd938x-capture.patch|WARNING|Block comments use a trailing */ on a separate line|existing comment style in the touched upstream file
+0002-sm8250-xiaomi-elish-wcd938x-capture.patch|WARNING|line length of 114 exceeds 100 columns|long device-tree compatible string list, kept on one line for readability
+0003-ov13b10-dt-match.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch: the description lives in docs/findings/kernel.md, not in the file header
+0004-elish-depth-detach.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch: the description lives in docs/findings/kernel.md, not in the file header
+0005-drm-msm-dsi-publish-hdr-capabilities.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch: the description lives in docs/findings/kernel.md, not in the file header
+0006-drm-msm-dpu-tone-map-pq-for-bt2020.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch: the description lives in docs/findings/kernel.md, not in the file header
+0006-drm-msm-dpu-tone-map-pq-for-bt2020.patch|WARNING|line length of 132 exceeds 100 columns|9-entry BT.2020 matrix row, splitting it hides the row structure

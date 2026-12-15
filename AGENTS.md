@@ -128,7 +128,7 @@ packages, U-Boot, GNOME rootfs, two 384 MiB ESP images, an 8 GiB f2fs image,
 DATE=$(date -u +%Y%m%d); O=output/$DATE; B=.build; CHROOT=$B/aarch64-chroot
 bash scripts/build-rootfs.sh --resolve-only
 sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages \
-  'base-devel meson ninja glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib \
+  'base-devel namcap meson ninja glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib \
    libgudev polkit systemd intltool gobject-introspection libxml2 gettext perl-xml-parser'
 HEADERS_SYSROOT="$CHROOT" OUT_DIR="$O/kernel" MANIFEST="$O/MANIFEST.kernel" bash scripts/build-kernel.sh
 PKG_BACKEND=chroot bash scripts/build-kernel-pkg.sh --kernel-out "$O/kernel" \

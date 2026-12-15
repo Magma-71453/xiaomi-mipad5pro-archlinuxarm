@@ -14,6 +14,10 @@
 #                   non-blocking on PR/push and must fail on schedule/dispatch.
 #                   It deliberately uses no cache: the point is to see today's
 #                   source, not a cached snapshot (AGENTS.md section 4).
+#   checkpatch    : host-only kernel patch style gate. It downloads the pinned
+#                   kernel source archive for scripts/checkpatch.pl and runs
+#                   scripts/check-kernel-quality.sh --checkpatch; no chroot or
+#                   kernel build is needed.
 #
 # Dependency notes (read the scripts, do not guess):
 #   tests/test-f2fs-image.sh    mkfs.f2fs / fsck.f2fs / sload.f2fs -> f2fs-tools
@@ -69,6 +73,46 @@ jobs:
           set -euo pipefail
           bash scripts/build-rootfs.sh --help >/dev/null
           bash scripts/build-release.sh --help >/dev/null
+
+  checkpatch:
+    name: kernel checkpatch (host-only)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install checkpatch dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends perl curl ca-certificates tar gzip
+
+      - name: Fetch pinned kernel source for checkpatch.pl
+        run: |
+          set -euo pipefail
+          # Same pinned source as scripts/build-kernel.sh; no chroot or build.
+          tag=$(sed -n 's/^KERNEL_TAG="${KERNEL_TAG:-\(.*\)}"$/\1/p' scripts/build-kernel.sh)
+          src_name="linux-$tag"
+          url=$(sed -n 's/^SRC_URL="${SRC_URL:-\(.*\)}"$/\1/p' scripts/build-kernel.sh)
+          url=$(printf '%s\n' "$url" | sed "s/\${KERNEL_TAG}/$tag/g; s/\${KERNEL_SRC_NAME}/$src_name/g")
+          sha512=$(sed -n 's/^KERNEL_SHA512="${KERNEL_SHA512:-\(.*\)}"$/\1/p' scripts/build-kernel.sh)
+          [ -n "$tag" ] && [ -n "$url" ] && [ -n "$sha512" ] \
+            || { echo 'could not read the pinned kernel source from scripts/build-kernel.sh' >&2; exit 1; }
+          curl -fL --retry 3 --retry-delay 5 -o "$src_name.tar.gz" "$url"
+          printf '%s  %s\n' "$sha512" "$src_name.tar.gz" | sha512sum -c -
+          mkdir -p .build/checkpatch-src
+          tar -xzf "$src_name.tar.gz" -C .build/checkpatch-src \
+            "$src_name/scripts/checkpatch.pl" \
+            "$src_name/scripts/spelling.txt" \
+            "$src_name/scripts/const_structs.checkpatch"
+          echo "KERNEL_SRC_NAME=$src_name" >> "$GITHUB_ENV"
+
+      - name: Kernel checkpatch gate
+        run: |
+          set -euo pipefail
+          bash scripts/check-kernel-quality.sh --checkpatch \
+            --tree ".build/checkpatch-src/$KERNEL_SRC_NAME"
 
   drzee-resolve:
     name: drzee source resolve (non-blocking on PR/push)
