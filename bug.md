@@ -1115,6 +1115,46 @@ patch, and removes the list; all must fail. No device behaviour is changed.
   `gpu-top-thermal` `emul_temp` raised `cur_state` 0→1 and lowered devfreq
   `max_freq` 670→587 MHz; `emul_temp=0` restored `cur_state=0` and 670 MHz.
 
+### B-197 — HDR tone map reprogrammed PCC and the 1024-entry GC LUT on every commit
+
+- Symptom: with `hdr_curve` set and the DSI connector in BT.2020, every atomic
+  commit (including a cursor or plane update) re-entered
+  `_dpu_crtc_setup_cp_blocks()` and rebuilt PCC/GC for each mixer.
+- Root cause: patch 0006 added an early-return guard
+  `!color_mgmt_changed && !needs_modeset && !hdr`, so a true `hdr` bypassed the
+  "nothing changed" return for as long as BT.2100 was active. Each pass
+  `kzalloc_obj`'d a `struct dpu_hw_gc_lut`, filled 1024 entries per mixer,
+  reprogrammed PCC/GC and freed it. Default `hdr_curve=0` kept SDR desktops out
+  of the path.
+- Fix (patch `0006-drm-msm-dpu-tone-map-pq-for-bt2020.patch`): `struct dpu_crtc`
+  remembers `hdr_programmed` / `hdr_programmed_curve` and owns one
+  `devm_kzalloc`'d `hdr_gc_lut`; the guard now returns unless colour management,
+  a modeset, or the HDR/curve state changed. The LUT is refilled only when the
+  curve changes and is passed to every mixer without a per-commit allocation.
+  `dpu_crtc_disable()` clears the programmed state so a re-enable reprogrammes.
+- Docs: the parameter is `/sys/module/msm/parameters/hdr_curve` (0 off, 1 PQ to
+  SDR at 100 nit, 2 at 203 nit, 3 inverted, debug knob); `docs/hdr.md` and
+  `docs/device-verification.md` used to name `hdr_tone_map`, which the patch
+  never exposed. The device-verification row now records the correct name and is
+  marked pending a device re-check.
+- Verification (host): the patched `dpu_crtc.o` builds against the 7.3.0
+  out-of-tree obj tree (LLVM=1, arm64); the reworked series reverses cleanly with
+  fuzz 0 (`check-kernel-patches.sh --tree`). `checkpatch` reports no ERROR on the
+  patch; the two remaining WARNINGs are in `configs/kernel/checkpatch-baseline.txt`
+  with reasons.
+- Verification (device, 2026-12-15, 7.3.0 `output/20261214` image):
+  `/sys/module/msm/parameters/hdr_curve` exists (default 0; writing 1 then 0
+  applied). Kprobe/ftrace on the HDR path showed `_dpu_crtc_setup_cp_blocks`
+  is inlined into `dpu_crtc_atomic_begin`, and the helper always returned
+  false because `crtc_state->state` is NULL after
+  `drm_atomic_helper_swap_state()` (B-200): `dpu_setup_dspp_pcc` /
+  `dpu_setup_dspp_gc` were never called (0 hits across transitions and
+  window commits). Patch 0006 was then fixed for both B-200 and B-201; the
+  fixed 7.3.8 kernel verifies the cache: `elish-hdr on` calls
+  `dpu_setup_dspp_pcc`/`gc` with non-NULL cfg/lut (2 mixers), 108+134
+  window/plane commits cause 0 additional calls, and `elish-hdr off` calls
+  them with `cfg=0x0`/`lut=0x0`.
+
 ### B-198 — compile tasks were still placed on little cores by their parents
 
 - Symptom: `make`, `cc1`, `clang`, `ld` and friends were supposed to be skipped
@@ -1190,6 +1230,82 @@ patch, and removes the list; all must fail. No device behaviour is changed.
     masked; ESP loader.conf `timeout 1`. First-boot keyring/flatpak still
     fail once before NTP fixes the RTC=1970 clock and succeed via their timers
     (markers written), no failed units afterwards.
+
+### B-200 — HDR tone map never programmed: `crtc_state->state` is NULL in atomic_begin
+
+- Symptom (device, 2026-12-15, 7.3.0 `output/20261214` image): kprobe/ftrace
+  on the HDR path showed `dpu_setup_dspp_pcc` and `dpu_setup_dspp_gc` were
+  never called; the `dev_dbg` "HDR tone map: curve ..." never printed; with
+  `hdr_curve=1` and BT.2100 active, colour transitions and window commits
+  produced zero PCC/GC programmings.
+- Root cause: `dpu_crtc_hdr_tone_map_needed()` read `state->state` from the
+  CRTC state to iterate connector states.
+  `drm_atomic_helper_swap_state()` sets `new_crtc_state->state = NULL`
+  before `commit_tail()`, so in `dpu_crtc_atomic_begin()` the pointer was
+  always NULL (kprobe fetch-args: 111/111 commits `ss=0x0`). The HDR tone map
+  was therefore never applied, and the B-197 cache was inert (its old
+  "reprogram every commit" path could never trigger either).
+- Fix (patch `0006-drm-msm-dpu-tone-map-pq-for-bt2020.patch`):
+  `dpu_crtc_hdr_tone_map_needed(struct drm_crtc *crtc, struct drm_atomic_commit *state)`
+  iterates `for_each_new_connector_in_state(state, ...)` with the atomic commit
+  passed to `atomic_begin` and matches `conn_state->crtc` against `crtc`;
+  `_dpu_crtc_setup_cp_blocks(crtc, state)` takes that commit (a NULL state
+  returns false, for `drm_atomic_helper_disable_planes_on_crtc()`). The
+  function's local CRTC state is renamed `crtc_state` so it no longer shadows
+  the commit argument. The B-197 `hdr_programmed` / `hdr_programmed_curve`
+  / `hdr_gc_lut` cache is kept; `dpu_crtc_disable()` still clears it.
+- Verification (host): 7.3.8 kernel builds with the fixed patch (rebuild
+  0 warnings), `check-kernel-patches.sh --tree` passes, checkpatch gate 12
+  findings all baselined / 0 new, `tests/run.sh` 9 step(s), 0 failed.
+- Verification (device, 7.3.8, fixed kernel): the helper sees the completed
+  commit state: `elish-hdr on` logs "HDR tone map: curve 0 -> 1" and
+  `dpu_setup_dspp_pcc`/`gc` are called with non-NULL cfg/lut (see B-201).
+
+### B-201 — HDR tone map still never programmed: DPU never reserves DSPP blocks
+
+- Symptom (device, 2026-12-15, 7.3.8 `output/20261214` image): after the B-200
+  fix, dynamic debug prints "HDR tone map: curve 0 -> 1" when `elish-hdr on`
+  switches to BT.2100 (and "1 -> 1" on the next commit), but kprobes on
+  `dpu_setup_dspp_pcc` and `dpu_setup_dspp_gc` record 0 hits across 109
+  `dpu_crtc_atomic_begin` commits. A kprobe fetch of
+  `cstate->num_mixers` / `mixers[0].hw_dspp` shows `nmix=2 dspp=0x0` on every
+  commit. `dpu_rm_reserve` is not called during `elish-hdr on/off`
+  (`dpu_crtc_atomic_check` runs 1x, but `mode_changed`/`connectors_changed`/
+  `color_mgmt_changed` are false).
+- Root cause: `dpu_crtc_get_topology()` sets `topology.num_dspp =
+  topology.num_lm` only when `crtc_state->ctm || crtc_state->gamma_lut`;
+  `dpu_rm_reserve()` skips DSPP allocation when `!topology->num_dspp`, and
+  `dpu_crtc_assign_resources()` leaves `mixers[i].hw_dspp` NULL when
+  `num_dspp == 0`. `_dpu_crtc_setup_cp_blocks()` skips every mixer with
+  `if (!dspp) continue`, and a connector colour-mode switch does not trigger
+  resource reallocation, so `hw_dspp` stays NULL and PCC/GC are never written.
+- Second root cause (found while fixing the first): even with a non-NULL
+  `hw_dspp`, the B-200 helper iterated `for_each_new_connector_in_state()`;
+  a plane-only commit carries no connector in its commit state, so the helper
+  returned false on the first window update after the switch and disabled the
+  tone map (message "curve 1 -> 1" = hdr true→false; `cfg=0x0`).
+- Fix (patch 0006):
+  1. `dpu_crtc_get_topology()` reserves the LM-paired DSPP blocks
+     unconditionally (`topology.num_dspp = topology.num_lm`), so
+     `mixers[i].hw_dspp` is populated at the initial modeset;
+  2. `dpu_crtc_hdr_tone_map_needed()` reads the current connector states
+     (`drm_connector_list_iter` over `connector->state`) instead of only the
+     commit's new states, and `dpu_crtc.c` includes `drm_connector.h`.
+- Status: FIXED & VERIFIED on device (2026-12-15). Kernel and `linux-elish`
+  package rebuilt (Image sha256 `2bac3452…`, pkg sha256 `808af5c0…`,
+  patchset `b2145b70…`) and installed with `pacman -U` (boot-kernel hook and
+  mkinitcpio ran); device rebooted (0 failed units).
+- Verification (device, 7.3.8, fixed kernel, kprobes on
+  `dpu_setup_dspp_pcc cfg=%x1` / `dpu_setup_dspp_gc lut=%x1`):
+  - `elish-hdr on` (hdr_curve=1): 2 pcc + 2 gc calls with non-NULL
+    `cfg`/`lut` (2 mixers); dynamic debug "HDR tone map: curve 0 -> 1";
+  - BT.2100 window activity (108 and 134 commits): 0 further pcc/gc calls;
+  - `elish-hdr off`: 2 pcc + 2 gc calls with `cfg=0x0`/`lut=0x0`;
+  - SDR activity after off: 0 calls; probes, dynamic debug, `hdr_curve` and
+    colour mode restored.
+- Host gates after the fix: `check-kernel-patches.sh` green, checkpatch 12
+  baselined / 0 new, `W=1` `dpu_crtc.o` 0 warnings, `tests/run.sh` 9/0,
+  package quality gate OK.
 
 ## Closed records kept for traceability
 

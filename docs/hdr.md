@@ -11,7 +11,7 @@ device.
 |---|---|
 | HDR10 playback | mpv `gpu-next` + libplacebo tone-map to SDR at the renderer; acceptable quality |
 | System-level BT.2100 | implemented: `[default, sdr-native, bt2100]` both ways, KMS `Colorspace=9` |
-| PQ → panel curve | implemented, uncalibrated; `msm.hdr_tone_map` can bypass it at runtime |
+| PQ → panel curve | implemented, uncalibrated; off by default, debug knob `msm.hdr_curve` |
 | Dolby Vision output | impossible: mainline has no DV display path; the ceiling is post-decode tone mapping |
 | Panel calibration | not done: no peak-luminance/EOTF/primary measurements, 400 nit is a conservative assumption |
 
@@ -26,6 +26,40 @@ elish-hdr off      # back to SDR default (normal desktop)
 GNOME settings has no colour-mode UI; the script wraps `gdctl set -L -M DSI-1
 --primary --color-mode …`. Source of truth:
 `configs/rootfs/usr/local/bin/elish-hdr`.
+
+## Tone-map runtime knob
+
+The PQ to panel curve lives behind the `hdr_curve` module parameter
+(`/sys/module/msm/parameters/hdr_curve`). It is a debug knob, not a stable
+interface, and it is off by default, so an SDR desktop never enters the path.
+
+| hdr_curve | effect |
+|---|---|
+| 0 | off (default) |
+| 1 | PQ to SDR at 100 nit |
+| 2 | PQ to SDR at 203 nit |
+| 3 | inverted (diagnostic) |
+
+```sh
+cat /sys/module/msm/parameters/hdr_curve
+echo 1 | sudo tee /sys/module/msm/parameters/hdr_curve
+```
+
+A BT.2100 connector state selects the mapping; the DPU reprograms PCC and the
+1024-entry GC LUT only when the colour-management state, a modeset, or the
+HDR/curve state actually changes. Plane and cursor commits no longer re-enter
+that path. Device verification found that the helper read
+`crtc_state->state`, which is NULL after `drm_atomic_helper_swap_state()`,
+so the mapping had never been programmed (B-200); patch 0006 now uses the
+atomic commit passed to `atomic_begin`. Device retest on 7.3.8 then found two
+more holes (B-201): the DPU reserved DSPP blocks only when a CTM or gamma LUT
+was requested (leaving `mixer[i].hw_dspp` NULL), and the helper only inspected
+connectors in the current commit (a plane-only commit carries none, so the
+first window update disabled the tone map). Patch 0006 now reserves the
+LM-paired DSPP blocks unconditionally and reads the current connector states.
+Verified on the device: `elish-hdr on` programs PCC/GC once (2 mixers,
+non-NULL cfg/LUT), plane/window commits cause 0 further programming calls, and
+`elish-hdr off` disables PCC/GC (NULL cfg/LUT).
 
 Dolby Vision: play directly with mpv; decoding and RPU reshaping are done by
 libplacebo.
