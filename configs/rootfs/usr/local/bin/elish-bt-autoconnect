@@ -59,16 +59,18 @@ wait_for_adapter() {
 	return 1
 }
 
+# Nothing to reconnect: exit before waiting for the adapter or the settle delay
+# (this is the common case on a tablet with no paired peripherals).
+if [ -z "$(trusted_devices)" ]; then
+	log "no trusted devices, nothing to do"
+	exit 0
+fi
+
 wait_for_adapter || { log "no adapter after 60 s, giving up"; exit 1; }
 
 # Settle: bluez finishes profile registration a few seconds after the adapter
 # appears, and connecting before that fails with create-socket errors.
 sleep "${BT_AUTOCONNECT_SETTLE:-5}"
-
-if [ -z "$(trusted_devices)" ]; then
-	log "no trusted devices, nothing to do"
-	exit 0
-fi
 
 round=0
 while [ "$round" -lt "$ROUNDS" ]; do

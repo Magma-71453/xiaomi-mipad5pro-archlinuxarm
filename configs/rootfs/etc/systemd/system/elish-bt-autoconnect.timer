@@ -1,0 +1,12 @@
+[Unit]
+Description=Reconnect trusted Bluetooth peripherals shortly after boot
+# Triggered by a timer instead of WantedBy=multi-user.target: a switched-off
+# keyboard costs up to ROUNDS x DELAY seconds and must not delay boot.
+
+[Timer]
+OnBootSec=2s
+AccuracySec=1s
+Unit=elish-bt-autoconnect.service
+
+[Install]
+WantedBy=timers.target

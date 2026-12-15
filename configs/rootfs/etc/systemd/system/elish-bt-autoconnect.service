@@ -14,5 +14,5 @@ ExecStart=/usr/local/bin/elish-bt-autoconnect
 Restart=on-failure
 RestartSec=10s
 
-[Install]
-WantedBy=multi-user.target
+# No [Install] section: started by elish-bt-autoconnect.timer (OnBootSec=2s);
+# a switched-off peripheral must not hold up multi-user/graphical.target.

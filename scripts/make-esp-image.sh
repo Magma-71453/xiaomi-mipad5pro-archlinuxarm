@@ -197,7 +197,10 @@ ensure_tools() {
 
 # --------------------------------------------------------------- payload -----
 write_loader_conf() { # $1=dest  $2=default entry
-  printf 'default %s\ntimeout 3\nconsole-mode max\neditor no\n' "$2" >"$1"
+  # timeout 1 (was 3): the 3 s systemd-boot menu countdown was pure boot delay;
+  # any key press still stops the countdown and opens the menu (panel choice,
+  # fallback entry). Do not set 0 if the BOE entry must stay reachable by key.
+  printf 'default %s\ntimeout 1\nconsole-mode max\neditor no\n' "$2" >"$1"
 }
 
 write_entry() { # $1=dest $2=title $3=initrd basename $4=panel

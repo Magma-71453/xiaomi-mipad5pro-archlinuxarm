@@ -1014,7 +1014,8 @@ apply_systemd() {
   printf '[Unit]\nAfter=network.target\n' > "$unit_dir/chronyd.service.d/10-network-order.conf"
   for u in NetworkManager.service chronyd.service systemd-resolved.service \
            bluetooth.service systemd-oomd.service sshd.service sshdgenkeys.service \
-           gdm.service wlp-mac.service wlp-mac.timer elish-bt-mac.service elish-bt-autoconnect.service \
+           gdm.service wlp-mac.service wlp-mac.timer \
+           elish-bt-mac.timer elish-bt-autoconnect.timer \
            log2ram.service elish-pacman-keyring.service elish-pacman-keyring.timer \
            schedplace.service elish-powerprofiles.service upower.service \
            elish-abl-mark-success.service; do
@@ -1051,6 +1052,19 @@ apply_systemd() {
   # unmanaged), chronyd keeps the clock, and there is no systemd-boot, TPM, homed
   # user or sysext/confext. Masking also stops a package upgrade from re-enabling
   # them through a preset.
+  #
+  # Boot-time savers masked for the same reason:
+  #   alsa-restore.service / alsa-state.service: alsactl restore of a 334 KB
+  #     asound.state took 6.9 s and fails on read-only controls (HPHL/HPHR
+  #     Impedance, HPH Type). Audio is configured by UCM2 through PipeWire at
+  #     session start, so restoring a stale snapshot is not needed.
+  #   archlinux-keyring-wkd-sync.timer/service: weekly persistent WKD refresh ran
+  #     on the first boot after flash and took 1 min 46 s of network/CPU work in
+  #     the background; keyring updates arrive with the archlinux-keyring package.
+  for u in alsa-restore.service alsa-state.service \
+           archlinux-keyring-wkd-sync.timer archlinux-keyring-wkd-sync.service; do
+    ln -sfn /dev/null "$unit_dir/$u"
+  done
   # Every networkd unit has to go, including the varlink metrics sockets: a socket
   # that is still armed keeps triggering the masked service on a real boot.
   for u in systemd-networkd.service systemd-networkd.socket \

@@ -13,6 +13,7 @@ current pipeline are kept here.
 | D-018 | The DTB follows the kernel with zero padding | `scripts/make-bootimg.py --verify`, `tests/test-bootimg.sh` |
 | D-019 | Mainline U-Boot in `boot_b` boots a 4K-sector FAT32 ESP with `systemd-boot` and a pacman-packaged `linux-elish` | `scripts/build-uboot.sh`, `scripts/make-esp-image.sh`, `packages/local/linux-elish` |
 | D-020 | Diagnostic boot cmdline: `loglevel=7`, no `quiet`, read from one shared `scripts/lib/boot-cmdline` | `scripts/lib/boot-cmdline`, the three boot generators |
+| D-021 | Boot critical path: BT address/autoconnect units are timer-triggered, systemd-boot menu timeout is 1 s, U-Boot `BOOTDELAY=0`, and `alsa-restore`/`archlinux-keyring-wkd-sync` are masked | `elish-bt-*.timer`, `scripts/make-esp-image.sh`, `configs/uboot/elish.config`, `scripts/build-rootfs.sh` |
 
 ## D-009: a single gated `erase dtbo_b`, and a strict flash whitelist
 
@@ -188,3 +189,37 @@ defaults in `scripts/lib/boot-cmdline` to `ELISH_BOOT_LOGLEVEL=4` and
 shared helper and `make-bootimg.py` both honour those overrides. Rebuild the
 ESP and `u-boot.img`, and verify the three generators still produce the same
 string.
+
+## D-021: boot critical path (output/20261214 image, measured 2026-12-15)
+
+**Status:** active. Measurements from the second (steady-state) boot of
+`output/20261214` on 2026-12-15: `systemd-analyze` printed 23.845 s total
+(firmware 4.758 s + loader 3.182 s + kernel 3.690 s + userspace 12.213 s;
+the components sum to 23.843 s, the 0.002 s difference is component rounding
+in the printed total), `graphical.target @12.212 s`.
+
+**Decision.** Keep the boot chain short:
+
+- `elish-bt-mac` (3.18 s, waits hci0 then writes the BD_ADDR) and
+  `elish-bt-autoconnect` (5.07 s settle/retry) are triggered by
+  `elish-bt-*.timer` (`OnBootSec=2s`) instead of `WantedBy=multi-user.target`;
+  they no longer delay multi-user/graphical.target and still finish before the
+  login session needs Bluetooth. The autoconnect helper exits before the 5 s
+  settle when `trusted_devices` is empty.
+- `scripts/make-esp-image.sh` writes `timeout 1` (was 3) in the ESP
+  `loader/loader.conf`; any key press still stops the countdown and opens the
+  menu (panel choice, fallback entry).
+- U-Boot `CONFIG_BOOTDELAY=0` is set explicitly in `configs/uboot/elish.config`.
+  `board/qualcomm/qcom-phone.env` already contains `bootdelay=0`, so there
+  was no U-Boot countdown to remove and the measured firmware time stayed at
+  4.77 s (U-Boot init + EFI bootmgr); the ESP systemd-boot menu is the
+  boot-time selection point.
+- `alsa-restore.service` / `alsa-state.service` are masked: restoring a saved
+  `asound.state` took 6.9 s and fails on read-only controls; UCM2 via PipeWire
+  configures the card at session start. `archlinux-keyring-wkd-sync.timer`
+  (1 min 46 s after the first boot) is masked too: keyring updates arrive with
+  the `archlinux-keyring` package.
+
+**Not changed:** the 3.69 s kernel time is initramfs boot only on a steady-state
+boot (the 15 s first-boot kernel time was the B-173 f2fs fsck+resize, skipped
+when the filesystem already fills `PARTLABEL=linux`).

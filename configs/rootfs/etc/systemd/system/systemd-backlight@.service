@@ -1,0 +1,25 @@
+# Override of the systemd package's systemd-backlight@.service.
+#
+# Upstream runs Before=sysinit.target. At boot the brightness restore took 2.9 s
+# (measured 2026-12-15; 0.16 s when re-run after boot), which sat on the
+# critical path to graphical.target. Dependencies cannot be reset in a drop-in
+# (systemd.unit(5): "dependencies ... can only be added in drop-ins"), so this
+# full override orders the unit After=multi-user.target while keeping the
+# shutdown ordering so ExecStop still saves the brightness.
+[Unit]
+Description=Load/Save Screen Backlight Brightness of %i
+Documentation=man:systemd-backlight@.service(8)
+ConditionPathExists=!/etc/initrd-release
+
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+After=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/systemd/systemd-backlight load %i
+ExecStop=/usr/lib/systemd/systemd-backlight save %i
+TimeoutSec=90s
+StateDirectory=systemd/backlight

@@ -1144,6 +1144,53 @@ patch, and removes the list; all must fail. No device behaviour is changed.
   `0-7`; kgx terminal threads landed on `4-6`. A real `make -j` build was
   not exercised on the device.
 
+### B-199 — boot critical path: Bluetooth units, boot menu and background restore
+
+- Symptom (device, 2026-12-15 steady-state boot of `output/20261214`):
+  `systemd-analyze` reported 23.845 s total (firmware 4.758 + loader 3.182 +
+  kernel 3.690 + userspace 12.213), `graphical.target @12.212 s`. Critical
+  chain: `sysinit @3.742 -> bluetooth @3.877 -> elish-bt-mac +3.177 ->
+  elish-bt-autoconnect +5.067 -> multi-user/graphical @12.212`.
+- Root cause: both Bluetooth units were `WantedBy=multi-user.target` oneshots;
+  `elish-bt-autoconnect` slept the 5 s settle even with no trusted devices;
+  systemd-boot waited the `timeout 3` menu countdown; U-Boot had
+  `CONFIG_BOOTDELAY=1` (but `qcom-phone.env` already set `bootdelay=0`, so
+  the firmware time did not change); `alsa-restore.service` spent 6.9 s restoring a 334 KB
+  `asound.state` and failed on read-only controls; and
+  `archlinux-keyring-wkd-sync.service` spent 1 min 46 s on a weekly persistent
+  run in the first boot's background.
+- Fix: `elish-bt-mac.timer` / `elish-bt-autoconnect.timer` (`OnBootSec=2s`)
+  now trigger the services (no `[Install]` in the service units);
+  `elish-bt-autoconnect` exits before the adapter wait/settle when there are no
+  trusted devices; `scripts/make-esp-image.sh` writes `timeout 1`;
+  `configs/uboot/elish.config` sets `CONFIG_BOOTDELAY=0` explicitly (no
+  measurable gain, the default env already has `bootdelay=0`);
+  `scripts/build-rootfs.sh` masks `alsa-restore.service`, `alsa-state.service`
+  and `archlinux-keyring-wkd-sync.{timer,service}`. D-021 records the decision.
+- Verification (host): `tests/run.sh` 9 step(s), 0 failed (loader.conf
+  assertion updated to `timeout 1`); `tests/test-esp-and-initcpio.sh` passes.
+- Verification (device, 2026-12-15, CSOT):
+  - steady state before D-021: `systemd-analyze` 23.845 s total (firmware
+    4.758 + loader 3.182 + kernel 3.690 + userspace 12.213),
+    `graphical.target @12.212 s`; critical chain ran through
+    `elish-bt-autoconnect` (5.067 s) and `elish-bt-mac` (3.177 s).
+  - after D-021 (timers, loader `timeout 1`, masks): steady state 21.753 s
+    (4.752 + 1.186 + 3.533 + 12.280), `graphical.target @6.375 s`; the next
+    blocker was `systemd-backlight@backlight:ktz8866-backlight.service`
+    (2.917 s before `sysinit.target`).
+  - after the full `systemd-backlight@.service` override (Before=shutdown,
+    After=multi-user): the service ran after multi-user at monotonic 25.99 s
+    for 12 ms. The boot observed then was a first-after-flash boot (32.202 s,
+    kernel 15.371 s = resize); a clean steady-state number with the override
+    is pending the next reflash.
+  - timers/services verified: `elish-bt-mac.timer`/`elish-bt-autoconnect.timer`
+    active, `elish-bt-mac` configured `02:D4:E6:22:5C:D5`,
+    `elish-bt-autoconnect` logged `no trusted devices, nothing to do`;
+    `alsa-restore`, `alsa-state`, `archlinux-keyring-wkd-sync.{timer,service}`
+    masked; ESP loader.conf `timeout 1`. First-boot keyring/flatpak still
+    fail once before NTP fixes the RTC=1970 clock and succeed via their timers
+    (markers written), no failed units afterwards.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |

@@ -1,0 +1,13 @@
+[Unit]
+Description=Configure the Bluetooth controller address shortly after boot
+# Timer-triggered so the 3 s hci0 wait + BD_ADDR write never sits on the
+# multi-user/graphical critical path; bluetoothd still picks the adapter up
+# before the user session is usable.
+
+[Timer]
+OnBootSec=2s
+AccuracySec=1s
+Unit=elish-bt-mac.service
+
+[Install]
+WantedBy=timers.target

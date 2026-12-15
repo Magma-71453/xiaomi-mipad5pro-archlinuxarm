@@ -115,7 +115,7 @@ else
             MTOOLS_SKIP_CHECK=1 mtype -i "$img" ::/loader/loader.conf > "$WORK/loader-$panel.conf" 2>/dev/null
             assert_contains "esp-$panel loader.conf defaults to the $panel entry" \
                 "default arch-elish-$panel.conf" "$WORK/loader-$panel.conf"
-            assert_contains "esp-$panel loader.conf sets timeout 3" "timeout 3" "$WORK/loader-$panel.conf"
+            assert_contains "esp-$panel loader.conf sets timeout 1" "timeout 1" "$WORK/loader-$panel.conf"
             assert_contains "esp-$panel loader.conf sets console-mode max" "console-mode max" "$WORK/loader-$panel.conf"
             assert_contains "esp-$panel loader.conf disables the editor" "editor no" "$WORK/loader-$panel.conf"
             MTOOLS_SKIP_CHECK=1 mtype -i "$img" ::/loader/entries/arch-elish-$panel.conf \

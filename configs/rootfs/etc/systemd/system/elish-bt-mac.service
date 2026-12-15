@@ -17,5 +17,5 @@ ExecStart=/usr/local/bin/elish-bt-mac
 Restart=on-failure
 RestartSec=10s
 
-[Install]
-WantedBy=multi-user.target
+# No [Install] section: started by elish-bt-mac.timer (OnBootSec=2s) so the
+# hci0 wait and BD_ADDR write do not sit on the boot critical path.

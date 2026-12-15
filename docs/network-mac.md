@@ -9,8 +9,8 @@ uses `<wlan-mac>` and `<bt-mac>`; real values stay on the device.
 | Wi-Fi init (B-033) | all-zero MAC, interface cannot come up | `wlp-mac.service` writes the derived address before NetworkManager; `wlp-mac.timer` retries idempotently through the cold-boot window (60 s) | `configs/rootfs/usr/local/bin/elish-wlan-mac`, `etc/systemd/system/wlp-mac.service`, `usr/lib/systemd/system/wlp-mac.timer` |
 | Wi-Fi association (B-163) | the same device changes address, MAC-bound DHCP breaks | `cloned-mac-address=permanent`: use the interface's own (serial-derived) address | `configs/rootfs/etc/NetworkManager/conf.d/10-mac-random.conf` |
 | Wi-Fi scan | idle scans leak the assigned address | `scan-rand-mac-address=yes` (scan only, never the association path) | same |
-| Bluetooth (B-047) | `bluetoothctl` shows no controller | run `rfkill unblock bluetooth` and write the derived BD_ADDR before every probe | `configs/rootfs/usr/local/bin/elish-bt-mac` |
-| Bluetooth reconnect (B-050) | some trusted peripherals never connect | bounded retry in a root unit (default 6 rounds, 5 s apart) | `configs/rootfs/usr/local/bin/elish-bt-autoconnect` |
+| Bluetooth (B-047) | `bluetoothctl` shows no controller | run `rfkill unblock bluetooth` and write the derived BD_ADDR before every probe; `elish-bt-mac.timer` triggers it 2 s after boot so the hci0 wait and write are off the boot critical path (B-199) | `configs/rootfs/usr/local/bin/elish-bt-mac`, `etc/systemd/system/elish-bt-mac.timer` |
+| Bluetooth reconnect (B-050) | some trusted peripherals never connect | bounded retry in a root unit (default 6 rounds, 5 s apart); `elish-bt-autoconnect.timer` defers it 2 s and the script exits before the 5 s settle when there are no trusted devices (B-199) | `configs/rootfs/usr/local/bin/elish-bt-autoconnect`, `etc/systemd/system/elish-bt-autoconnect.timer` |
 | Uniqueness (B-051) | a fixed address causes collisions between units | bootloader serial → SoC serial → machine-id; separate BT/WLAN domains; locally administered unicast | `configs/rootfs/usr/local/bin/elish-mac-address` |
 
 The historical `stable-ssid` policy is retired: it hashed the SSID together with a
@@ -35,7 +35,8 @@ valid and the link is up.
 ## Verification
 
 ```sh
-systemctl status wlp-mac wlp-mac.timer elish-bt-mac elish-bt-autoconnect --no-pager
+systemctl status wlp-mac wlp-mac.timer elish-bt-mac.timer elish-bt-autoconnect.timer --no-pager
+systemctl status elish-bt-mac elish-bt-autoconnect --no-pager
 /usr/local/bin/elish-mac-address wlan
 /usr/local/bin/elish-mac-address bt
 ip link show wlp1s0
