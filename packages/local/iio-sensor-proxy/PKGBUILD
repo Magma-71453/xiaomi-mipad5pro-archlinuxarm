@@ -21,7 +21,7 @@ build() {
   cd "$pkgname-$pkgver"
   # ssc-support defaults to the feature 'auto', which compiles the Qualcomm
   # drivers out; it has to be requested explicitly.
-  meson setup build --prefix=/usr --buildtype=release \
+  meson setup build --prefix=/usr --libexecdir=/usr/lib --buildtype=release \
     -Dssc-support=enabled -Dtests=false -Dgtk-tests=false
   ninja -C build
 }

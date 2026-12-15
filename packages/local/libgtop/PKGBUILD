@@ -6,7 +6,7 @@ pkgrel=2
 pkgdesc='A library for collecting system monitoring data'
 arch=('aarch64')
 url='https://gitlab.gnome.org/GNOME/libgtop'
-license=('GPL')
+license=('GPL-2.0-or-later')
 depends=('glib2')
 makedepends=('intltool')
 source=("https://download.gnome.org/sources/$pkgname/${pkgver%.*}/$pkgname-$pkgver.tar.xz"
@@ -18,7 +18,7 @@ build() {
   cd "$pkgname-$pkgver"
   patch -Np1 -i "$srcdir/libgtop-arm64-model-name.patch"
   ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
-              --disable-static --disable-gtk-doc --disable-nls
+              --libexecdir=/usr/lib --disable-static --disable-gtk-doc --disable-nls
   make
 }
 
