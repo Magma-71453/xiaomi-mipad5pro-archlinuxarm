@@ -1,0 +1,11 @@
+# 已解析内核符号的硬性断言：build-kernel.sh 在 olddefconfig 之后、CI 与本地
+# 都通过 scripts/check-kernel-config.sh --requirements 本文件校验。
+#
+# 语法：CONFIG_FOO=y|m|n 表示"必须恰好是该状态"；!CONFIG_FOO=y 表示"不得为 y"。
+# 空的 CONFIG_FOO=n 行同样要求符号缺失或写成 "# CONFIG_FOO is not set"。
+
+# pacman 7 在 Landlock 沙箱里解包；没有它只能 DisableSandbox（B-183 相邻约束）
+CONFIG_SECURITY_LANDLOCK=y
+
+# GPU 冷却设备注册（DTS 的 gpu-top/bottom-thermal passive trip 依赖它）
+CONFIG_DEVFREQ_THERMAL=y

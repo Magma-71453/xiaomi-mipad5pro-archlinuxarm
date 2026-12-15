@@ -151,6 +151,16 @@ bytes. Do not change the expected digest to silence a mismatch. Host LLVM,
 makepkg, the drzee `latest` bootstrap and repository versions are not locked;
 matching sources and gates do **not** promise byte-identical releases.
 
+`scripts/build-kernel.sh` runs `scripts/check-kernel-config.sh` against
+`configs/kernel/config-requirements` in its config stage, so a symbol silently
+dropped by `olddefconfig` fails the kernel build instead of surfacing at boot.
+The same assertion can be run by hand after a build:
+
+```bash
+bash scripts/check-kernel-config.sh --config "$B/kbuild/obj/.config" \
+  --requirements configs/kernel/config-requirements
+```
+
 ### Build device binaries and fetch firmware
 
 ```bash

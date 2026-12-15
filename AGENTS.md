@@ -103,7 +103,7 @@ rolls, so that hash cannot be pinned forever).
 |---|---|
 | resolve | `build-rootfs.sh --resolve-only`: verify the drzee key, resolve the closure (historical: 126 bootstrap records, 451 pending packages, 0 of 52 explicit packages missing); rerun for current evidence |
 | keyring | fingerprint `9B2C213B21883BB65CE2FB900CF25682E6BA0751`; `elish-pacman-keyring.service` runs init/populate/add/lsign and writes the `/etc/pacman.d/gnupg/.elish-initialized` marker |
-| kernel | `build-kernel.sh` → `Image`, `Image.gz`, both panel DTBs, `modules.tar.zst`, headers, `config-<krel>` |
+| kernel | `build-kernel.sh` → `Image`, `Image.gz`, both panel DTBs, `modules.tar.zst`, headers, `config-<krel>`; config-requirements asserted by `check-kernel-config.sh` |
 | kernel packages | `build-kernel-pkg.sh` → `linux-elish` and `linux-elish-headers`; stages the boot-kernel hook and asserts both files are in the package |
 | boot kernel copy | `80-elish-boot-kernel.hook` + `usr/lib/elish/elish-sync-boot-kernel` (shipped in `linux-elish`) copy `/usr/lib/modules/<krel>/vmlinuz` to `/boot/vmlinuz-linux-elish` before `90-mkinitcpio-install` regenerates the initramfs — the bootloader starts the ESP copy, so nothing else may own that write (B-195) |
 | U-Boot | `build-uboot.sh` → `u-boot.img` (pinned `v2026.10`, no-padding DTB, D-018) |

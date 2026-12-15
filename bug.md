@@ -1091,6 +1091,30 @@ patch, and removes the list; all must fail. No device behaviour is changed.
 - Still open: a release-crossing update (7.3.0 → later tag), where both the module
   directory and the booted image change name.
 
+### B-196 — GPU thermal zone trips had no cooling device (`CONFIG_DEVFREQ_THERMAL` off)
+
+- Symptom: the DTS describes `gpu-top-thermal` / `gpu-bottom-thermal` with a
+  passive trip at 85 °C and `cooling-device = <&gpu>`, yet nothing throttled
+  the GPU and the kernel logged `Couldn't register GPU cooling device`.
+  `CONFIG_DEVFREQ_THERMAL` was not set in the resolved `.config`, so the header
+  stub of `of_devfreq_cooling_register()` returned -EINVAL and
+  `msm_gpu_devfreq.c` set `gpu->cooling = NULL` (the DTS needs no change: the
+  gpu node already has `#cooling-cells = <2>` and an OPP table;
+  `CONFIG_PM_DEVFREQ=y` was already on).
+- Fix: `configs/kernel/fragments/90-devfreq-thermal.config` sets
+  `CONFIG_DEVFREQ_THERMAL=y`; `configs/kernel/config-requirements` records the
+  symbols that must be resolved (Landlock and devfreq thermal) and
+  `scripts/check-kernel-config.sh` asserts them in `scripts/build-kernel.sh`'s
+  config stage, so a fragment silently dropped by `olddefconfig` fails the build.
+- Verification (host): `merge_config.sh` + `olddefconfig` on a scratch out-of-tree
+  build resolves `CONFIG_DEVFREQ_THERMAL=y`; `check-kernel-config.sh` passes on
+  the merged config and fails on a config where the symbol is missing.
+- Verification (device, 2026-12-15, `output/20261214` image):
+  `/sys/class/thermal/cooling_device3` is `devfreq-3d00000.gpu` (max_state 6)
+  and `dmesg` has no "Couldn't register GPU cooling device". Writing 86000 to
+  `gpu-top-thermal` `emul_temp` raised `cur_state` 0→1 and lowered devfreq
+  `max_freq` 670→587 MHz; `emul_temp=0` restored `cur_state=0` and 670 MHz.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |

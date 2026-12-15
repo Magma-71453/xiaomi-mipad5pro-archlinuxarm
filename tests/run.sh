@@ -279,7 +279,8 @@ static_checks() {
     for helper in setup-waydroid-touch.sh check-f2fs-image.sh build-uboot.sh \
                   build-kernel-pkg.sh make-esp-image.sh \
                   check-kernel-patches.sh check-local-pkgs-cache.sh \
-                  check-kernel-headers.sh chroot-dev.sh make-aarch64-chroot.sh verify-boot-payload.sh; do
+                  check-kernel-headers.sh chroot-dev.sh make-aarch64-chroot.sh verify-boot-payload.sh \
+                  check-kernel-config.sh; do
         if [ ! -f "$REPO/scripts/$helper" ]; then
             printf '  FAIL scripts/%s is missing\n' "$helper"
             rc=1

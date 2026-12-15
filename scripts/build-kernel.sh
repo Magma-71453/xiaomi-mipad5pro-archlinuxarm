@@ -314,11 +314,12 @@ configure() {
   make -C "$SRC_DIR" O="$OBJ_DIR" ARCH="$ARCH" LLVM=1 olddefconfig \
     2>&1 | tee "$BUILD_DIR/config.log" | tail -5
   [ -f "$OBJ_DIR/.config" ] || die "olddefconfig produced no .config"
-  # pacman 7 extracts downloaded packages inside a Landlock sandbox; a kernel
-  # built without it forces DisableSandbox. The fragment only works because
-  # CONFIG_LSM already lists landlock, so assert the resolved value here.
-  grep -qx 'CONFIG_SECURITY_LANDLOCK=y' "$OBJ_DIR/.config" ||
-    die "CONFIG_SECURITY_LANDLOCK=y missing from $OBJ_DIR/.config (pacman sandbox)"
+  # olddefconfig silently drops a fragment symbol whose dependency is unmet, so
+  # assert every resolved requirement here (Landlock for the pacman sandbox,
+  # DEVFREQ_THERMAL for the GPU cooling device, see configs/kernel/config-requirements).
+  bash "$REPO_DIR/scripts/check-kernel-config.sh" --config "$OBJ_DIR/.config" \
+    --requirements "$REPO_DIR/configs/kernel/config-requirements" \
+    || die "kernel config requirements failed ($REPO_DIR/configs/kernel/config-requirements)"
   touch "$stamp"
   log "config ready: $(grep -c '=y$' "$OBJ_DIR/.config") =y symbols"
 }
