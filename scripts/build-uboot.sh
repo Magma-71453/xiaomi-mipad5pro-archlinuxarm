@@ -28,6 +28,10 @@ trap 'rc=$?; echo "[build-uboot] FAILED stage=${STAGE} rc=${rc}" >&2' ERR
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 ROOT_DIR="${ROOT_DIR:-$REPO_DIR}"
+# The cmdline embedded in the boot image uses the same single source as
+# make-bootimg.py and make-esp-image.sh (scripts/lib/boot-cmdline, D-020).
+# shellcheck source=lib/boot-cmdline
+. "$REPO_DIR/scripts/lib/boot-cmdline"
 
 UBOOT_TAG="${UBOOT_TAG:-v2026.10}"
 UBOOT_URL="${UBOOT_URL:-https://github.com/u-boot/u-boot/archive/refs/tags/${UBOOT_TAG}.tar.gz}"
@@ -495,7 +499,7 @@ pack_image() {
   # No --ramdisk: an empty segment, U-Boot has no initramfs.
   python3 "$REPO_DIR/scripts/make-bootimg.py" \
     --kernel "$gz" --dtb "$dtb" \
-    --cmdline "quiet" --name "u-boot" \
+    --cmdline "$CMDLINE" --name "u-boot" \
     --out "$OUT_DIR/u-boot.img" >"$BUILD_DIR/pack.log" 2>&1 ||
     { cat "$BUILD_DIR/pack.log" >&2; die "make-bootimg.py failed"; }
   python3 "$REPO_DIR/scripts/make-bootimg.py" --verify --input "$OUT_DIR/u-boot.img" \

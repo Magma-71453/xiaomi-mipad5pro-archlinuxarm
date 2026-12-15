@@ -9,7 +9,8 @@ Addresses/pagesize come from pmaports device/testing/device-xiaomi-elish/devicei
     deviceinfo_flash_offset_kernel  = 0x00008000
     deviceinfo_flash_offset_ramdisk = 0x01000000
     deviceinfo_flash_offset_tags    = 0x00000100
-    deviceinfo_kernel_cmdline       = "quiet"
+    deviceinfo_kernel_cmdline       = "quiet"   (upstream deviceinfo; overridden
+                                                 by scripts/lib/boot-cmdline, D-020)
 
 DTB handling (deviceinfo append_dtb=true): every --dtb is appended directly
 after the kernel segment with NO padding, i.e. "cat Image.gz dtb".  Any padding
@@ -21,6 +22,8 @@ as kernel_size.
 
 import argparse
 import hashlib
+import os
+import re
 import struct
 import sys
 import zlib
@@ -39,7 +42,9 @@ DEFAULT_TAGS_ADDR = 0x00000100
 #   boot_b -> /dev/block/sde37, 393216 sectors * 512 = 192 MiB, so a boot image
 #   larger than that can never be flashed; --max-size enforces it here.
 #   The shipped cmdline follows the old vendor image and pins the rootfs by
-#   PARTLABEL so it survives partition renumbering.
+#   PARTLABEL so it survives partition renumbering. It is read from
+#   scripts/lib/boot-cmdline, the one source shared with make-esp-image.sh and
+#   build-uboot.sh (docs/decisions.md D-020).
 # systemd.gpt_auto=no: we do not use /boot; without it systemd-gpt-auto-generator
 # creates boot.automount for the Android ESP partition, and the failing automount
 # breaks dbus-broker's mount namespace (bug.md B-029).
@@ -48,7 +53,8 @@ DEFAULT_TAGS_ADDR = 0x00000100
 # software ISP asks for 32 MiB of buffers for one 3280x2464 frame and the
 # allocation fails with -EBUSY. There is no linux,cma node in the elish DTS, so
 # the cmdline size wins.
-DEFAULT_CMDLINE = "quiet rootwait root=PARTLABEL=linux console=tty0 loglevel=4 systemd.gpt_auto=no cma=256M"
+BOOT_CMDLINE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "lib", "boot-cmdline")
 BOOT_PARTITION_LIMIT = 393216 * 512  # 201326592 bytes = 192 MiB
 NAME_FIELD = 16
 CMDLINE_FIELD = 512
@@ -58,6 +64,57 @@ ID_FIELD = 32
 
 class ImageError(Exception):
     pass
+
+
+def load_boot_cmdline(path=BOOT_CMDLINE_FILE):
+    """Read the shared KEY=VALUE boot-cmdline file and return its CMDLINE.
+
+    Implements the subset the file uses: comments, assignments,
+    ${KEY} references to earlier keys, ${KEY:-default} fallbacks, and the
+    ELISH_BOOT_QUIET rule that
+    prefixes `quiet ` when the value is not 0 (same rule as the file's own
+    bash line). Pre-set ELISH_BOOT_LOGLEVEL / ELISH_BOOT_QUIET in the
+    environment override the file defaults (empty or unset keeps them),
+    matching the bash source."""
+    values = {}
+    templates = {}
+
+    def expand(match):
+        name = match.group(1)
+        if name in values:
+            return values[name]
+        if match.group(2) is not None:
+            return match.group(2)
+        raise ImageError("%s: unknown variable %s" % (path, name))
+
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.readlines()
+    except OSError as exc:
+        raise ImageError("cannot read boot cmdline file %r: %s" % (path, exc))
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", line):
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        templates[key] = value
+        values[key] = re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}", expand, value)
+    for key in ("ELISH_BOOT_LOGLEVEL", "ELISH_BOOT_QUIET"):
+        override = os.environ.get(key)
+        if override:
+            values[key] = override
+    for required in ("ELISH_BOOT_LOGLEVEL", "ELISH_BOOT_QUIET", "CMDLINE"):
+        if not values.get(required):
+            raise ImageError("boot cmdline file %r has no %s" % (path, required))
+    # Re-expand the template so the env overrides reach ${ELISH_BOOT_LOGLEVEL}.
+    cmdline = re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}", expand,
+                     templates["CMDLINE"])
+    if values["ELISH_BOOT_QUIET"] != "0":
+        cmdline = "quiet " + cmdline
+    return cmdline
 
 
 def align_up(value, alignment):
@@ -375,7 +432,8 @@ def main(argv):
     parser.add_argument("--dtb", action="append", default=[],
                         help="DTB appended directly after the kernel segment, no padding (repeatable)")
     parser.add_argument("--second")
-    parser.add_argument("--cmdline", default=DEFAULT_CMDLINE)
+    parser.add_argument("--cmdline", default=None,
+                        help="default: CMDLINE from scripts/lib/boot-cmdline")
     parser.add_argument("--name", default="")
     parser.add_argument("--page-size", default=DEFAULT_PAGE_SIZE)
     parser.add_argument("--kernel-addr", default=DEFAULT_KERNEL_ADDR)
@@ -395,6 +453,8 @@ def main(argv):
             if not args.input:
                 parser.error("--verify requires --input")
             return cmd_verify(args)
+        if args.cmdline is None:
+            args.cmdline = load_boot_cmdline()
         for required in ("kernel", "out"):
             if not getattr(args, required):
                 parser.error("--%s is required when building" % required)

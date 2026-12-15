@@ -40,7 +40,10 @@ EFI_BIN=""
 OUT_DIR=""
 SIZE_MIB=384
 PANEL="both"
-CMDLINE="quiet rootwait root=PARTLABEL=linux rootfstype=f2fs console=tty0 loglevel=4 systemd.gpt_auto=no cma=256M"
+# Default kernel cmdline: scripts/lib/boot-cmdline (shared with make-bootimg.py
+# and build-uboot.sh so the three generators cannot drift apart).
+# shellcheck source=lib/boot-cmdline
+. "$SCRIPT_DIR/lib/boot-cmdline"
 LABEL="ELISH_ESP"
 
 usage() { cat <<'EOF'

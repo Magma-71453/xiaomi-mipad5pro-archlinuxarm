@@ -6,6 +6,9 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
 . "$HERE/lib.sh"
 TOOL="$REPO/scripts/make-bootimg.py"
+# One cmdline definition lives in scripts/lib/boot-cmdline (D-020): the generators
+# and this expectation read it instead of repeating the string.
+. "$REPO/scripts/lib/boot-cmdline"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -51,7 +54,7 @@ assert_eq "header.page_size" 4096 "$(field header.page_size "$WORK/verify.log")"
 assert_eq "header.kernel_addr (deviceinfo 0x8000)" 0x00008000 "$(field header.kernel_addr "$WORK/verify.log")"
 assert_eq "header.ramdisk_addr (deviceinfo 0x01000000)" 0x01000000 "$(field header.ramdisk_addr "$WORK/verify.log")"
 assert_eq "header.tags_addr (deviceinfo 0x00000100)" 0x00000100 "$(field header.tags_addr "$WORK/verify.log")"
-assert_eq "header.cmdline pins the rootfs by PARTLABEL and the CMA pool" "quiet rootwait root=PARTLABEL=linux console=tty0 loglevel=4 systemd.gpt_auto=no cma=256M" "$(field header.cmdline "$WORK/verify.log")"
+assert_eq "header.cmdline pins the rootfs by PARTLABEL and the CMA pool" "$CMDLINE" "$(field header.cmdline "$WORK/verify.log")"
 assert_eq "header.kernel_size includes both dtbs" "$EXPECT_KERNEL_SIZE" "$(field header.kernel_size "$WORK/verify.log")"
 assert_eq "header.ramdisk_size" "$RAMDISK_SIZE" "$(field header.ramdisk_size "$WORK/verify.log")"
 assert_eq "header.second_size" 0 "$(field header.second_size "$WORK/verify.log")"
@@ -157,5 +160,37 @@ assert_eq "U-Boot image is the page-aligned kernel+dtb segment" "$UBOOT_TOTAL" \
 assert_eq "U-Boot kernel segment sha256 matches kernel+dtb" \
     "$(sha256sum "$WORK/uboot-segment" | cut -d' ' -f1)" \
     "$(field sha256.kernel_segment "$WORK/uboot-verify.log")"
+
+# boot cmdline environment overrides (D-020 / plan.md WP-A): pre-set
+# ELISH_BOOT_LOGLEVEL / ELISH_BOOT_QUIET must win over the file defaults in
+# both the bash helper and make-bootimg.py.
+EMPTY_ENV=(env -u ELISH_BOOT_LOGLEVEL -u ELISH_BOOT_QUIET)
+default_bash=$("${EMPTY_ENV[@]}" bash -c '. "$1"; printf "%s" "$CMDLINE"' _ "$REPO/scripts/lib/boot-cmdline")
+assert_eq "default bash cmdline is loglevel=7 without quiet" \
+    "rootwait root=PARTLABEL=linux rootfstype=f2fs console=tty0 loglevel=7 systemd.gpt_auto=no cma=256M" \
+    "$default_bash"
+"${EMPTY_ENV[@]}" python3 "$TOOL" --kernel "$WORK/kernel" --ramdisk "$WORK/ramdisk.gz" \
+    --dtb "$WORK/dtb-boe" --dtb "$WORK/dtb-csot" --page-size 4096 --out "$WORK/boot-default.img" \
+    > "$WORK/build-default.log" 2>&1
+assert_eq "default-profile build exit status" 0 "$?"
+"${EMPTY_ENV[@]}" python3 "$TOOL" --verify --input "$WORK/boot-default.img" \
+    > "$WORK/verify-default.log" 2>"$WORK/verify-default.err"
+assert_eq "default-profile verify exit status" 0 "$?"
+assert_eq "make-bootimg.py default matches the bash helper" "$default_bash" \
+    "$(field header.cmdline "$WORK/verify-default.log")"
+
+override_bash=$(ELISH_BOOT_LOGLEVEL=4 ELISH_BOOT_QUIET=1 bash -c '. "$1"; printf "%s" "$CMDLINE"' _ "$REPO/scripts/lib/boot-cmdline")
+assert_eq "bash helper honours ELISH_BOOT_LOGLEVEL=4 and ELISH_BOOT_QUIET=1" \
+    "quiet rootwait root=PARTLABEL=linux rootfstype=f2fs console=tty0 loglevel=4 systemd.gpt_auto=no cma=256M" \
+    "$override_bash"
+ELISH_BOOT_LOGLEVEL=4 ELISH_BOOT_QUIET=1 python3 "$TOOL" --kernel "$WORK/kernel" \
+    --ramdisk "$WORK/ramdisk.gz" --dtb "$WORK/dtb-boe" --dtb "$WORK/dtb-csot" \
+    --page-size 4096 --out "$WORK/boot-env.img" > "$WORK/build-env.log" 2>&1
+assert_eq "env-override build exit status" 0 "$?"
+ELISH_BOOT_LOGLEVEL=4 ELISH_BOOT_QUIET=1 python3 "$TOOL" --verify --input "$WORK/boot-env.img" \
+    > "$WORK/verify-env.log" 2>"$WORK/verify-env.err"
+assert_eq "env-override verify exit status" 0 "$?"
+assert_eq "make-bootimg.py honours the same env overrides" "$override_bash" \
+    "$(field header.cmdline "$WORK/verify-env.log")"
 
 summary "test-bootimg"

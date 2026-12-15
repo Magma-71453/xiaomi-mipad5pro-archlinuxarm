@@ -12,6 +12,7 @@ current pipeline are kept here.
 | D-013 | `boot_b` is a 192 MiB partition and the kernel cmdline pins the rootfs by `PARTLABEL` | `scripts/make-bootimg.py`, `scripts/build-uboot.sh` |
 | D-018 | The DTB follows the kernel with zero padding | `scripts/make-bootimg.py --verify`, `tests/test-bootimg.sh` |
 | D-019 | Mainline U-Boot in `boot_b` boots a 4K-sector FAT32 ESP with `systemd-boot` and a pacman-packaged `linux-elish` | `scripts/build-uboot.sh`, `scripts/make-esp-image.sh`, `packages/local/linux-elish` |
+| D-020 | Diagnostic boot cmdline: `loglevel=7`, no `quiet`, read from one shared `scripts/lib/boot-cmdline` | `scripts/lib/boot-cmdline`, the three boot generators |
 
 ## D-009: a single gated `erase dtbo_b`, and a strict flash whitelist
 
@@ -64,7 +65,8 @@ and the initcpio hook, otherwise the host "passes" an image the device rejects.
 
 ## D-013: `boot_b` is 192 MiB and the cmdline pins the rootfs by label
 
-**Status:** active.
+**Status:** active; the cmdline string below is historical and was superseded
+by D-020 (the 192 MiB ceiling and PARTLABEL pinning still hold).
 
 **Context.** Measured 2026-10-24: `boot_b` is 393,216 × 512 B = 192 MiB. An image
 larger than that can never be flashed, and a `root=/dev/sdX` style cmdline breaks
@@ -76,6 +78,9 @@ cmdline is:
 ```
 quiet rootwait root=PARTLABEL=linux console=tty0 loglevel=4 systemd.gpt_auto=no cma=256M
 ```
+
+That string is the historical D-013 cmdline; D-020 replaced it with
+`loglevel=7`, no `quiet`, and the shared `scripts/lib/boot-cmdline` source.
 
 `systemd.gpt_auto=no` keeps `systemd-gpt-auto-generator` from creating a
 `boot.automount` for the Android ESP partition; the failing automount broke
@@ -142,3 +147,44 @@ and mounted at `/boot`. The kernel is a real pacman package, `linux-elish`
   `/usr/lib/modules/<krel>/{vmlinuz,kernel,modules.*}` and
   `/boot/dtbs/qcom/*.dtb`, so the ESP builder copies those files instead of
   inventing a second layout.
+
+## D-020: diagnostic boot cmdline (`loglevel=7`, no `quiet`) from one shared file
+
+**Status:** active (diagnostic profile). Supersedes the cmdline string quoted in
+D-013; the rest of D-013 still holds.
+
+**Context.** The boot cmdline was `quiet ... loglevel=4` and copied into three
+places: `scripts/make-esp-image.sh`, `scripts/make-bootimg.py` and
+`scripts/build-uboot.sh` (`--cmdline "quiet"`). The U-Boot image and the ESP
+entries already disagreed (`rootfstype=f2fs` was only on the ESP), and `quiet`
+with `loglevel=4` hides the early kernel messages needed to time and diagnose
+the U-Boot -> systemd-boot -> systemd chain.
+
+**Decision.** `scripts/lib/boot-cmdline` is the single source: plain KEY=VALUE
+lines sourced by bash and parsed by `make-bootimg.py`:
+
+```
+ELISH_BOOT_LOGLEVEL="${ELISH_BOOT_LOGLEVEL:-7}"
+ELISH_BOOT_QUIET="${ELISH_BOOT_QUIET:-0}"
+CMDLINE="rootwait root=PARTLABEL=linux rootfstype=f2fs console=tty0 loglevel=${ELISH_BOOT_LOGLEVEL} systemd.gpt_auto=no cma=256M"
+```
+
+The defaults are the diagnostic profile (`7` / `0`). Pre-set
+`ELISH_BOOT_LOGLEVEL` and `ELISH_BOOT_QUIET` in the environment override the
+file defaults in both the bash helper and `make-bootimg.py` (unset or empty
+keeps the defaults). All three generators emit exactly the resolved string.
+The previous `rootwait`, `root=`,
+`console=`, `systemd.gpt_auto=no` and `cma=256M` parameters are kept;
+`rootfstype=f2fs` (previously only on the ESP) is now in all three.
+
+**Consequences.** The console and journal are verbose during boot; capture
+timing evidence before it rotates (docs/device-verification.md, "Boot timing
+evidence"). The cmdline lives in the ESP loader entries and in the boot image
+header, so changing it means rebuilding both `esp-{csot,boe}.img` and
+`u-boot.img` and re-running the three generators. **Rollback:** edit the
+defaults in `scripts/lib/boot-cmdline` to `ELISH_BOOT_LOGLEVEL=4` and
+`ELISH_BOOT_QUIET=1` (which prefixes `quiet `), or build with
+`ELISH_BOOT_LOGLEVEL=4 ELISH_BOOT_QUIET=1` in the environment, since the
+shared helper and `make-bootimg.py` both honour those overrides. Rebuild the
+ESP and `u-boot.img`, and verify the three generators still produce the same
+string.

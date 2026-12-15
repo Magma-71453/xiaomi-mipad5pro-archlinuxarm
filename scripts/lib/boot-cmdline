@@ -1,0 +1,18 @@
+# scripts/lib/boot-cmdline — single source of truth for the elish kernel cmdline.
+#
+ # KEY=VALUE lines (with ${KEY:-default} fallbacks): sourced by bash
+ # (scripts/make-esp-image.sh, scripts/build-uboot.sh) and parsed by
+ # scripts/make-bootimg.py. Do not repeat the string in another file.
+#
+# ELISH_BOOT_LOGLEVEL  7 = diagnostic boot profile (docs/decisions.md D-020);
+#                      4 = the previous quieter setting.
+# ELISH_BOOT_QUIET     0 = keep kernel messages visible (diagnostic profile);
+#                      1 re-adds `quiet` to CMDLINE for a quiet-boot comparison.
+# Both values may be pre-set in the environment; unset or empty falls back to
+# the defaults below (make-bootimg.py applies the same rule).
+ELISH_BOOT_LOGLEVEL="${ELISH_BOOT_LOGLEVEL:-7}"
+ELISH_BOOT_QUIET="${ELISH_BOOT_QUIET:-0}"
+CMDLINE="rootwait root=PARTLABEL=linux rootfstype=f2fs console=tty0 loglevel=${ELISH_BOOT_LOGLEVEL} systemd.gpt_auto=no cma=256M"
+# Add `quiet` only when ELISH_BOOT_QUIET is not 0 (the parser in make-bootimg.py
+# applies the same rule; keep the two in step).
+[ "${ELISH_BOOT_QUIET}" = "0" ] || CMDLINE="quiet ${CMDLINE}"
