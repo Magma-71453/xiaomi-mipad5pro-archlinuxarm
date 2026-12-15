@@ -56,6 +56,11 @@ for dir in "$DIR"/*/; do
   [ -d "$dir" ] || continue
   name=$(basename "$dir")
   case "$name" in linux-elish) continue ;; esac
+  # Opt-in packages carry a .opt-in marker: they are built only when named
+  # explicitly and are never installed into the default rootfs.
+  if [ -f "$dir/.opt-in" ]; then
+    continue
+  fi
   checked=$((checked + 1))
 
   # A patch that the PKGBUILD never applies builds a package without the fix.

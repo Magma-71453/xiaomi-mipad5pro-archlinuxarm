@@ -36,6 +36,12 @@ fetch_source() {
             tarball="$work/libgtop-$pkgver.tar.xz"
             url="https://download.gnome.org/sources/libgtop/${pkgver%.*}/libgtop-$pkgver.tar.xz"
             ;;
+        mesa-turnip-git)
+            # The Mesa commit is not pkgver: read the full SHA pinned in the PKGBUILD.
+            [ -n "${4:-}" ] || { echo "error: mesa-turnip-git needs _commit in its PKGBUILD" >&2; return 1; }
+            tarball="$work/mesa-$4.tar.gz"
+            url="https://gitlab.freedesktop.org/mesa/mesa/-/archive/$4/mesa-$4.tar.gz"
+            ;;
         *)
             return 0
             ;;
@@ -52,7 +58,8 @@ for name in "${pkgs[@]}"; do
     cp "$src/PKGBUILD" "$work/"
     cp "$src"/*.patch "$work/" 2>/dev/null || true
     pkgver=$(sed -n "s/^pkgver=//p" "$src/PKGBUILD" | head -1)
-    fetch_source "$name" "$pkgver" "$work"
+    commit=$(sed -n "s/^_commit=//p" "$src/PKGBUILD" | head -1)
+    fetch_source "$name" "$pkgver" "$work" "$commit"
 
     # Minimal private /dev + /proc in an unshared namespace: no host device node
     # is bound in and nothing is left mounted afterwards (scripts/chroot-dev.sh).

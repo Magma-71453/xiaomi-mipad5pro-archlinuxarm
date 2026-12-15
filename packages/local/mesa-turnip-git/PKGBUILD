@@ -1,0 +1,50 @@
+# Mesa Turnip (freedreno Vulkan) pinned to a Mesa main snapshot for elish.
+# scripts/build-local-pkgs.sh pre-downloads the archive as mesa-<sha>.tar.gz;
+# sha256sums is SKIP because a GitLab commit archive is not a release tarball.
+
+pkgname=mesa-turnip-git
+_commit=42859b98440e52b55bc8e48e1d68b70a21e33fd0
+pkgver=27.0.0devel.42859b98
+pkgrel=1
+pkgdesc="Mesa freedreno Vulkan driver (Turnip) from Mesa main"
+arch=('aarch64')
+url="https://gitlab.freedesktop.org/mesa/mesa"
+license=('MIT' 'BSD-3-Clause' 'SGI-B-2.0')
+depends=('expat' 'glibc' 'libdisplay-info' 'libdrm' 'libgcc' 'libstdc++'
+         'spirv-tools' 'systemd-libs' 'vulkan-icd-loader'
+         'vulkan-mesa-implicit-layers' 'wayland' 'zlib' 'zstd')
+makedepends=('meson' 'ninja' 'python-mako' 'python-yaml' 'python-packaging'
+             'libdrm' 'libdisplay-info' 'wayland' 'wayland-protocols'
+             'vulkan-headers' 'glslang' 'spirv-tools' 'expat' 'zlib')
+provides=('vulkan-freedreno')
+conflicts=('vulkan-freedreno')
+source=("https://gitlab.freedesktop.org/mesa/mesa/-/archive/${_commit}/mesa-${_commit}.tar.gz")
+sha256sums=('SKIP')
+_srcdir="mesa-${_commit}"
+
+build() {
+  cd "$srcdir/$_srcdir"
+  meson setup build \
+    --prefix=/usr \
+    --buildtype=release \
+    -Dvulkan-drivers=freedreno \
+    -Dgallium-drivers=freedreno \
+    -Dplatforms=wayland \
+    -Dllvm=disabled \
+    -Dopengl=false \
+    -Dgles1=disabled \
+    -Dgles2=disabled \
+    -Degl=disabled \
+    -Dglx=disabled \
+    -Dgbm=disabled \
+    -Dglvnd=disabled
+  ninja -C build
+}
+
+package() {
+  cd "$srcdir/$_srcdir"
+  install -Dm755 build/src/freedreno/vulkan/libvulkan_freedreno.so \
+    "$pkgdir/usr/lib/libvulkan_freedreno.so"
+  install -Dm644 build/src/freedreno/vulkan/freedreno_icd.aarch64.json \
+    "$pkgdir/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json"
+}

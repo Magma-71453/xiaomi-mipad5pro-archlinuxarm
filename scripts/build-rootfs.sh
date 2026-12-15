@@ -1648,7 +1648,10 @@ install_local_packages() {
     for name in $stale_list; do
       rm -f "$out/$name"-[0-9]*.pkg.tar.* "$out/.source-$name"
     done
-    OUT="$out" bash "$SCRIPT_DIR/build-local-pkgs.sh" || die "could not build the local packages"
+    # Nested fakeroot is unsupported (makepkg's own fakeroot fails with
+    # "nested operation not yet supported"), so never pass the outer
+    # FAKEROOTKEY to the builder.
+    env -u FAKEROOTKEY OUT="$out" bash "$SCRIPT_DIR/build-local-pkgs.sh" || die "could not build the local packages"
     bash "$SCRIPT_DIR/check-local-pkgs-cache.sh" --dir "$dir" --out "$out" >/dev/null \
       || die "the local package cache is still incomplete after a rebuild (see the log; a PKGBUILD may ship a patch it never applies)"
   }
@@ -1660,6 +1663,10 @@ install_local_packages() {
       # Installed by install_kernel_packages(), after prune_boot(), so that
       # /boot/dtbs survives and the boot assets can be generated from it.
       log "linux-elish is handled by the --kernel-pkg stage"
+      continue
+    fi
+    if [ -f "$dir/$name/.opt-in" ]; then
+      log "skipping opt-in local package $name (not installed in the default rootfs)"
       continue
     fi
     # Install the file the provenance record names — the one

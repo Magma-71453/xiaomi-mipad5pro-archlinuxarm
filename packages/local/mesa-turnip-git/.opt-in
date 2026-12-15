@@ -1,0 +1,13 @@
+# Opt-in local package.
+#
+# Not built by default (scripts/build-local-pkgs.sh with no arguments builds only
+# libssc, iio-sensor-proxy and libgtop) and not installed into the default rootfs
+# (scripts/build-rootfs.sh and scripts/check-local-pkgs-cache.sh skip a directory
+# that carries this file). Build it explicitly when the device wants the newer
+# Turnip driver:
+#
+#   sudo env CHROOT=.build/aarch64-chroot OUT=.build/local-pkgs \
+#     bash scripts/build-local-pkgs.sh mesa-turnip-git
+#
+# Then install it with pacman -U; docs/gpu-turnip.md has the verification and
+# rollback steps.
