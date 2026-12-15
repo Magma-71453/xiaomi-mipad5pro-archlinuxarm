@@ -471,7 +471,7 @@ jobs:
             swig python3-dev python3-pip python3-setuptools libgnutls28-dev uuid-dev \
             dosfstools mtools \
             patch cpio zstd gzip libarchive-tools python3 perl curl tar rsync kmod gnupg pkg-config git \
-            yamllint pacman-package-manager
+            yamllint pacman-package-manager makepkg
           sudo /usr/bin/python3 -m pip install --break-system-packages --no-cache-dir dtschema
 
       - name: Verify toolchain is complete
@@ -493,6 +493,9 @@ jobs:
           clang --version | sed -n '1p'
           ld.lld --version | sed -n '1p'
           repo-add --version | sed -n '1p'
+          test -f /usr/share/makepkg/util/compress.sh
+          /usr/bin/python3 -c 'import dtschema'
+          command -v dt-validate yamllint >/dev/null
 
       - name: Cache kernel source archive
         uses: actions/cache@v6

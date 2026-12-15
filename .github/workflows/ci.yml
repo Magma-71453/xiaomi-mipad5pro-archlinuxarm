@@ -61,10 +61,11 @@ jobs:
           # f2fs-tools: tests/test-f2fs-image.sh builds real images (mkfs/sload/fsck)
           # dosfstools + mtools: tests/test-esp-and-initcpio.sh builds real 4K FAT32
           #   ESP images and lists them with mdir, exactly like make-esp-image.sh
-          # gnupg + pacman-package-manager: tests/test-pacman-repo.sh runs repo-add + gpg
+          # gnupg + pacman-package-manager + makepkg: tests/test-pacman-repo.sh runs
+          #   repo-add + gpg (Ubuntu splits /usr/share/makepkg/util/*.sh into makepkg)
           sudo apt-get install -y --no-install-recommends \
             cpio zstd libarchive-tools f2fs-tools dosfstools mtools \
-            gnupg pacman-package-manager \
+            gnupg pacman-package-manager makepkg \
             binutils file patch git python3 gjs gnome-settings-daemon-common gnome-shell-common libglib2.0-bin
 
       - name: Host regression suite (bash tests/run.sh)
