@@ -47,7 +47,8 @@ an unusable generic one.
 
 ## Build conventions
 
-- Default tag `sm8250-7.3.0`, overridable with `KERNEL_TAG`.
+- Default tag `elish-7.3.8` (mainline v7.3.8 + fork `sm8250-7.3.0` device
+  delta), overridable with `KERNEL_TAG`.
   `config-*`, the module versions and `MANIFEST.kernel` are the authority — a local
   kbuild cache is not proof of a release version.
 - Always use `--rebuild` after changing the config: an incremental build mixes
@@ -70,3 +71,23 @@ an unusable generic one.
 
 See [audio](../audio.md), [hdr](../hdr.md), [boot](boot.md) and
 [bug.md](../../bug.md).
+
+## 7.3.8 rebase (2026-12-15)
+
+`linux-elish` builds mainline v7.3.8 + the fork `sm8250-7.3.0` device delta.
+The fork archive was extracted and the cumulative `patch-7.3.8.xz` applied
+with `--fuzz=0`. Only `drivers/power/supply/qcom_smbx.c` conflicted
+(11/13 hunks); the fork driver has SMB2/SMB5 support and already carries the
+other upstream v7.3.8 fixes, so the resolution keeps the fork file and adds the
+missing v7.3.8 ordering fix: `CHARGING_ENABLE_CMD` is programmed after
+`CHGR_CFG2` in `smb2_init_seq`. `sound/soc/qcom/qdsp6/q6afe.c` and
+`q6dsp-lpass-clocks.c` were reported reversed/already-applied — the fork
+already contains those hunks. The seven local patches apply cleanly on top.
+Source mirror tarball: `.build/dl/linux-elish-7.3.8.tar.gz`, sha512
+`3b9d89effded10222a842794a3d62a3aa47babadc95fd0fd3eb82c25e017ba8fb5efc1f3a9d8872760de2511ae3044aa8c759b89b151aa74a270fc3b54397ddf`
+(publication of the GitHub mirror is deferred).
+
+Patch 0006 in this series also carries the B-200/B-201 HDR fixes: the helper
+takes the atomic commit passed to `atomic_begin`, reserves the LM-paired DSPP
+blocks unconditionally, and scans the current connector states. Device kprobe
+test on 7.3.8 passes (PCC/GC programmed only on colour-mode transitions).

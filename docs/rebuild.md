@@ -141,7 +141,9 @@ JOBS="$JOBS" bash scripts/build-uboot.sh --out-dir "$O/boot" --manifest "$O/MANI
 
 The explicit chroot backend uses aarch64 makepkg on both hosts.
 Both workflows and local builds use the SHA512-checked kernel archive
-`sm8250-7.3.0` and SHA256-checked U-Boot `v2026.10`. The kernel
+`elish-7.3.8` (mainline v7.3.8 + fork device delta; default `KERNEL_TAG` in
+`scripts/build-kernel.sh`, source publication pending) and SHA256-checked
+U-Boot `v2026.10`. The kernel
 uses `LLVM=1` (arm64 LLVM minimum 17.0.1); U-Boot needs **GNU ld.bfd**, even
 when cross-compiled by clang. Install native `bc`, `dtc`, `pahole` and `rsync`
 (`headers_install` needs it). Do not assume any `.build/tools` cache exists.

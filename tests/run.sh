@@ -301,7 +301,7 @@ static_checks() {
     # step count stable.
     local provenance
     for provenance in test-kernel-patch-gate.sh test-local-pkgs-cache.sh \
-                      test-kernel-headers.sh test-build-parity.sh \
+                      test-kernel-headers.sh test-external-module.sh test-build-parity.sh \
                       test-manifest-provenance.sh test-release-preflight.sh; do
         if bash "$REPO/tests/$provenance"; then
             printf '  ok  %s\n' "$provenance"

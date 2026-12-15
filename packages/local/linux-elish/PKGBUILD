@@ -25,14 +25,18 @@
 
 pkgbase=linux-elish
 pkgname=('linux-elish' 'linux-elish-headers')
-pkgver=7.3.0
+pkgver=7.3.8
 pkgrel=1
 
-_tag="sm8250-${pkgver/.git/_git}"
+# elish-7.3.8 = mainline v7.3.8 + the sm8250-7.3.0 fork device delta.
+# PUBLISHING PENDING: the tarball below is not uploaded yet (github work is
+# deferred); builds driven by scripts/build-kernel-pkg.sh use
+# ELISH_PREBUILT_DIR and never fetch it. The sha512 is the local tarball's,
+# .build/dl/linux-elish-7.3.8.tar.gz.
+_tag="elish-${pkgver}"
 _srcname="linux-${_tag}"
-_url="https://gitlab.nura.eco/soc/qualcomm-sm8250/linux/-/archive/${_tag}/${_srcname}.tar.gz"
-# sha512 from pmaports main device/testing/linux-postmarketos-qcom-sm8250/APKBUILD
-_sha512="a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c"
+_url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm/releases/download/kernel-elish-7.3.8/linux-elish-7.3.8.tar.gz"
+_sha512="3b9d89effded10222a842794a3d62a3aa47babadc95fd0fd3eb82c25e017ba8fb5efc1f3a9d8872760de2511ae3044aa8c759b89b151aa74a270fc3b54397ddf"
 
 arch=('aarch64')
 url="https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux"

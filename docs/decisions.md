@@ -14,6 +14,7 @@ current pipeline are kept here.
 | D-019 | Mainline U-Boot in `boot_b` boots a 4K-sector FAT32 ESP with `systemd-boot` and a pacman-packaged `linux-elish` | `scripts/build-uboot.sh`, `scripts/make-esp-image.sh`, `packages/local/linux-elish` |
 | D-020 | Diagnostic boot cmdline: `loglevel=7`, no `quiet`, read from one shared `scripts/lib/boot-cmdline` | `scripts/lib/boot-cmdline`, the three boot generators |
 | D-021 | Boot critical path: BT address/autoconnect units are timer-triggered, systemd-boot menu timeout is 1 s, U-Boot `BOOTDELAY=0`, and `alsa-restore`/`archlinux-keyring-wkd-sync` are masked | `elish-bt-*.timer`, `scripts/make-esp-image.sh`, `configs/uboot/elish.config`, `scripts/build-rootfs.sh` |
+| D-022 | Kernel basis moves to `elish-7.3.8` (mainline v7.3.8 + fork sm8250-7.3.0 delta); HDR helper uses the atomic commit passed to `atomic_begin` | `scripts/build-kernel.sh`, `packages/local/linux-elish/PKGBUILD`, `configs/kernel/patches/0006` |
 
 ## D-009: a single gated `erase dtbo_b`, and a strict flash whitelist
 
@@ -223,3 +224,25 @@ in the printed total), `graphical.target @12.212 s`.
 **Not changed:** the 3.69 s kernel time is initramfs boot only on a steady-state
 boot (the 15 s first-boot kernel time was the B-173 f2fs fsck+resize, skipped
 when the filesystem already fills `PARTLABEL=linux`).
+
+## D-022: kernel basis 7.3.8 and HDR helper state
+
+**Status:** active (local build/package gates verified; device smoke pending the
+next reflash).
+
+**Decision.** Move `linux-elish` from `sm8250-7.3.0` to `elish-7.3.8`:
+mainline v7.3.8 + the fork `sm8250-7.3.0` device delta (cumulative
+`patch-7.3.8.xz` applied with `--fuzz=0`, `qcom_smbx.c` merged by hand;
+`docs/kernel-7.3.8-review.md`, `docs/findings/kernel.md`). The seven local
+patches stay unchanged except patch 0006, which is fixed so the HDR helper uses
+the atomic commit passed to `atomic_begin` instead of the `crtc_state->state`
+pointer that `swap_state()` clears (B-200), reserves the LM-paired DSPP blocks
+unconditionally, and reads the current connector states instead of only the
+commit's new connector states (B-201; device-verified with kprobes). The source mirror tarball
+(`.build/dl/linux-elish-7.3.8.tar.gz`) and the `PKGBUILD`/`build-kernel.sh`
+defaults (`KERNEL_TAG=elish-7.3.8`, `CFG_REL_NAME=7.3.8`, `_tag=elish-7.3.8`)
+carry its sha512; publishing the GitHub mirror release asset is deferred, so
+clean CI clones cannot fetch the tarball yet. Rollback keeps the 7.3.0
+artifacts in `.build/rollback-7.3.0/kernel`. After the B-201 fix the full
+release was rebuilt into `output/20261215`; the device was updated in place
+with the fixed `linux-elish` package (no rootfs reflash).

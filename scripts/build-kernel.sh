@@ -24,12 +24,17 @@ REPO_DIR="${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 # script already defaults here, and CI passes ROOT_DIR=$GITHUB_WORKSPACE.
 ROOT_DIR="${ROOT_DIR:-$REPO_DIR}"
 
-KERNEL_TAG="${KERNEL_TAG:-sm8250-7.3.0}"
+# elish-7.3.8 = mainline v7.3.8 + the sm8250-7.3.0 fork device delta
+# (cumulative patch-7.3.8.xz on the fork tree; drivers/power/supply/qcom_smbx.c
+# merged by hand, see docs/kernel-7.3.8-review.md and docs/findings/kernel.md).
+# PUBLISHING PENDING: the tarball is not uploaded yet (github work deferred by
+# the user). Local builds use the populated SRC_DIR or .build/dl/'s copy, whose
+# bytes match KERNEL_SHA512 below.
+KERNEL_TAG="${KERNEL_TAG:-elish-7.3.8}"
 KERNEL_SRC_NAME="${KERNEL_SRC_NAME:-linux-$KERNEL_TAG}"
-CFG_REL_NAME="${CFG_REL_NAME:-${KERNEL_TAG#sm8250-}}"
-SRC_URL="${SRC_URL:-https://gitlab.nura.eco/soc/qualcomm-sm8250/linux/-/archive/${KERNEL_TAG}/${KERNEL_SRC_NAME}.tar.gz}"
-# sha512 来自 pmaports main device/testing/linux-postmarketos-qcom-sm8250/APKBUILD (sha512sums)
-KERNEL_SHA512="${KERNEL_SHA512:-a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c}"
+CFG_REL_NAME="${CFG_REL_NAME:-$(printf '%s' "$KERNEL_TAG" | sed -e 's/^elish-//' -e 's/^sm8250-//')}"
+SRC_URL="${SRC_URL:-https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm/releases/download/kernel-elish-7.3.8/linux-elish-7.3.8.tar.gz}"
+KERNEL_SHA512="${KERNEL_SHA512:-3b9d89effded10222a842794a3d62a3aa47babadc95fd0fd3eb82c25e017ba8fb5efc1f3a9d8872760de2511ae3044aa8c759b89b151aa74a270fc3b54397ddf}"
 CFG_IN="${CFG_IN:-$REPO_DIR/configs/kernel/config-postmarketos-qcom-sm8250.aarch64}"
 # 相对上游 pmaports config 的本地修正，按文件名顺序合并（见 configs/kernel/fragments/）
 FRAG_DIR="${FRAG_DIR:-$REPO_DIR/configs/kernel/fragments}"
