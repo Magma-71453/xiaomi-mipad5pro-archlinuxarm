@@ -1873,6 +1873,12 @@ verify_rootfs_payload() {
   apply_elish_pacman_repo
   grep -Eq '^IgnorePkg\s*=.*\blinux\b.*\blinux-headers\b' "$TREE/etc/pacman.conf" || die "missing kernel IgnorePkg guard"
   grep -Eq '^NoExtract\s*=.*usr/share/alsa/ucm2/Xiaomi/elish/\*' "$TREE/etc/pacman.conf" || die "missing UCM2 NoExtract guard"
+  grep -Eq '^NoExtract\s*=.*usr/share/libcamera/ipa/simple/ov13b10\.yaml' "$TREE/etc/pacman.conf" \
+    && grep -Eq '^NoExtract\s*=.*usr/share/libcamera/ipa/simple/ov8856\.yaml' "$TREE/etc/pacman.conf" \
+    || die "missing libcamera simple IPA NoExtract guard"
+  for file in usr/share/libcamera/ipa/simple/ov13b10.yaml usr/share/libcamera/ipa/simple/ov8856.yaml; do
+    [ -s "$TREE/$file" ] || die "missing /$file"
+  done
   if grep -Eq '^[[:space:]]*DisableSandbox' "$TREE/etc/pacman.conf"; then die "pacman sandbox disabled"; fi
 }
 
@@ -1963,14 +1969,17 @@ make_tarball() {
     die "rootfs archive lost a set-user-ID/set-group-ID bit (see the setuid/setgid restage above)"
   fi
   unreadable_files=$(awk '
-    $1 ~ /^[-h]/ && substr($1, 8, 1) != "r" &&
-        ($6 ~ /^\.\/usr\/share\/alsa\/ucm2\// || $6 ~ /^\.\/usr\/local\/bin\//) {
+    ($6 ~ /^\.\/usr\/share\/alsa\/ucm2\// ||
+     $6 ~ /^\.\/usr\/share\/libcamera\// ||
+     $6 ~ /^\.\/usr\/local\/bin\//) &&
+    (($1 ~ /^[-h]/ && substr($1, 8, 1) != "r") ||
+     ($1 ~ /^d/ && (substr($1, 8, 1) != "r" || substr($1, 10, 1) != "x"))) {
       sub(/^([^[:space:]]+[[:space:]]+){5}/, "")
       print
     }' "$archive_list")
   if [ -n "$unreadable_files" ]; then
     rm -f -- "$partial"
-    die "rootfs archive contains files without other-read permission: $unreadable_files"
+    die "rootfs archive contains files/directories without other-read/traverse permission: $unreadable_files"
   fi
   log "rootfs archive ownership verified: ./ ./usr/ ./etc/ ./var/ are 0/0"
   mv -- "$partial" "$out"

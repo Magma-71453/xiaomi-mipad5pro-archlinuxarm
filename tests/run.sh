@@ -139,6 +139,31 @@ static_checks() {
         rc=1
     fi
 
+    local camyaml camyaml_ok=1
+    for camyaml in ov13b10.yaml ov8856.yaml; do
+        local yp="$REPO/configs/rootfs/usr/share/libcamera/ipa/simple/$camyaml"
+        if [ ! -f "$yp" ] \
+            || [[ "$(stat -c %A "$yp")" != ???????r?? ]] \
+            || ! grep -qx 'version: 1' "$yp" \
+            || ! grep -Eq '^[[:space:]]+-[[:space:]]+BlackLevel:$' "$yp" \
+            || ! grep -Eq '^[[:space:]]+blackLevel:[[:space:]]*4096$' "$yp" \
+            || ! grep -Eq '^[[:space:]]+-[[:space:]]+Awb:$' "$yp" \
+            || ! grep -Eq '^[[:space:]]+-[[:space:]]+Adjust:$' "$yp" \
+            || ! grep -Eq '^[[:space:]]+-[[:space:]]+Agc:$' "$yp"; then
+            printf '  FAIL libcamera tuning profile invalid, unreadable, or missing: %s\n' "${yp#$REPO/}"
+            camyaml_ok=0
+            rc=1
+        fi
+    done
+    if [ "$camyaml_ok" -eq 1 ] \
+        && grep -q 'usr\\/share\\/libcamera\\/' "$REPO/scripts/build-rootfs.sh" \
+        && grep -q 'substr(\$1, 10, 1) != "x"' "$REPO/scripts/build-rootfs.sh"; then
+        printf '  ok  libcamera simple IPA profiles present, world-readable, and tarball-guarded for files+dirs (ov13b10.yaml, ov8856.yaml; B-202)\n'
+    elif [ "$camyaml_ok" -eq 1 ]; then
+        printf '  FAIL scripts/build-rootfs.sh tarball readability check missing usr/share/libcamera/ or directory traverse check\n'
+        rc=1
+    fi
+
     if grep -qx 'umask 022' "$REPO/scripts/build-kernel.sh" \
         && grep -q 'flash-leds = <&rear_flash>;' "$REPO/scripts/build-kernel.sh" \
         && grep -q 'ov13b10_get_selection' "$REPO/scripts/build-kernel.sh" \
@@ -198,14 +223,18 @@ PY
     local pconf="$REPO/configs/rootfs/etc/pacman.conf"
     if grep -Eq '^IgnorePkg\s*=.*\blinux\b.*\blinux-headers\b' "$pconf" \
         && grep -Eq '^NoExtract\s*=.*usr/share/alsa/ucm2/Xiaomi/elish/\*' "$pconf" \
-        && grep -Eq '^NoExtract\s*=.*usr/lib/firmware/qcom/sm8250/xiaomi/elish/\*' "$pconf"; then
+        && grep -Eq '^NoExtract\s*=.*usr/lib/firmware/qcom/sm8250/xiaomi/elish/\*' "$pconf" \
+        && grep -Eq '^NoExtract\s*=.*usr/share/libcamera/ipa/simple/ov13b10\.yaml' "$pconf" \
+        && grep -Eq '^NoExtract\s*=.*usr/share/libcamera/ipa/simple/ov8856\.yaml' "$pconf"; then
         if grep -q '^[[:space:]]*DisableSandbox' "$pconf"; then
             printf '  FAIL pacman.conf still disables the download sandbox (DisableSandbox)\n'
             rc=1
         elif command -v pacman-conf >/dev/null 2>&1; then
             if pacman-conf --config "$pconf" IgnorePkg | grep -qx 'linux' \
                 && pacman-conf --config "$pconf" IgnorePkg | grep -qx 'libssc' \
-                && pacman-conf --config "$pconf" NoExtract | grep -qxF 'usr/share/alsa/ucm2/Xiaomi/elish/*'; then
+                && pacman-conf --config "$pconf" NoExtract | grep -qxF 'usr/share/alsa/ucm2/Xiaomi/elish/*' \
+                && pacman-conf --config "$pconf" NoExtract | grep -qxF 'usr/share/libcamera/ipa/simple/ov13b10.yaml' \
+                && pacman-conf --config "$pconf" NoExtract | grep -qxF 'usr/share/libcamera/ipa/simple/ov8856.yaml'; then
                 printf '  ok  pacman.conf guards, sandbox enabled (pacman-conf validated)\n'
             else
                 printf '  FAIL pacman.conf guards (pacman-conf check failed)\n'
@@ -215,7 +244,7 @@ PY
             printf '  ok  pacman.conf guards, sandbox enabled\n'
         fi
     else
-        printf '  FAIL pacman.conf missing kernel IgnorePkg or UCM/firmware NoExtract guards\n'
+        printf '  FAIL pacman.conf missing kernel IgnorePkg or UCM/firmware/libcamera NoExtract guards\n'
         rc=1
     fi
 
