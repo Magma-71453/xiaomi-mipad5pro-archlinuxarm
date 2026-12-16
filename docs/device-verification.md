@@ -385,16 +385,194 @@ rebuilt into `output/20261215` after the B-201 fix; `output/20261214`
 remains the image that was flashed (pre-B-201 kernel) and the device itself now
 runs the fixed kernel from the package update.
 
+## 7.3.8 camera M3, package update and reboot hang (CSOT, 2026-12-17)
+
+Host-built packages from `.build/swarm-pkgs` (`linux-elish` `586b9f48…`,
+`linux-elish-headers` `c4b20fb0…`, overlay `pacman.conf` `4b349ff0…`,
+`ov13b10.yaml` `dbc0264c…`, `ov8856.yaml` `442f5ba3…`) were installed on the
+CSOT unit while it ran the 2026-12-15 Actions ThinLTO kernel (`3d843c8a…`,
+`7.3.8 #1 SMP PREEMPT Tue Dec 15 19:44:48 UTC 2026`). `pacman -U` plus
+`80-elish-boot-kernel.hook` synced `/boot/vmlinuz-linux-elish` to `0849efbc…`,
+and `mkinitcpio` rebuilt both initramfs images (`8d648111…`); DTBs became csot
+`5fb94844…` / boe `3ffb8cef…`.
+
+- **B-205 (unresolved; reproduced on controlled restart): post-install
+  warm-reboot hang.** After installation, `sudo -n systemctl reboot` at
+  00:14:22 CST left the tablet on a black screen and unreachable for more
+  than 10 min; a manual power-cycle was required. The new kernel then booted
+  healthy at 00:26:26 CST and T1–T7 ran on that boot. A controlled same-slot
+  `sudo -n systemctl reboot` from that boot at 00:48:52 CST reproduced the
+  hang: 9/9 ICMP checks failed between 16:49:44Z and 16:57:59Z (at least
+  9m07s after reboot), with no TCP:22 connection attempts observed; a manual
+  power-cycle at 01:02:17 CST brought the device back, booting healthy on the
+  same kernel (0 failed units). The user also reported that the same
+  black-screen warm-reboot issue occurs on an earlier kernel version from
+  this repository (exact version not recorded), so root cause remains
+  unresolved and it is not proven to be a regression of the new kernel/image.
+  The kernel is **not** claimed boot-clean while B-205 is open.
+  - Previous boot `journalctl -b -1` (5040 lines) started on the pre-install
+    `runner@…` Ubuntu clang 21.1.8 ThinLTO `7.3.8 #1 … Tue Dec 15 19:44:48 UTC
+    2026` kernel. Shutdown ran 00:14:22–00:14:25, stopping sessions, GDM, iio,
+    Bluetooth, NetworkManager, wpa_supplicant and D-Bus; the last logged line
+    was `Stopped Load Kernel Modules.` at 00:14:25. Because `/var/log` is tmpfs
+    synced by log2ram, logging stops when Log2Ram stops; no system-level
+    `Reached target Shutdown`, no `systemd-shutdown`, no `reboot: Restarting`,
+    and no panic/oops appear in the saved excerpts or current dmesg. The
+    journal cannot by itself distinguish a late-shutdown hang from a next-boot
+    hang.
+  - Controlled restart `journalctl -b -1` (6234 lines) started on the new
+    kernel `7.3.8 (magma@sandbox) clang 23.1.7 #1 ... Wed Dec 16 23:10:52 CST
+    2026` and ended at 00:48:54 after orderly service stops and `Stopping
+    Log2Ram...`, with final saved lines `Stopped Load Kernel Modules.` and
+    `Stopped Load/Save OS Random Seed.` (tail-80 redacted, 0 dropped
+    network/SSID lines). No system-level Shutdown target, `systemd-shutdown`,
+    `reboot: Restarting`, panic/oops or SPMI error appears in the saved tail;
+    the same log2ram cutoff caveat applies.
+  - The failed boot left zero journal entries. `/sys/fs/pstore` is empty:
+    ramoops at `0xb0000000..0xb03fffff` (4096 KiB) logged 445 ramoops
+    header-error messages (10 `uncorrectable error in header` + 435 `error in
+    header, N`) at 0.104–0.121 s before registering `0x400000@0xb0000000, ecc:
+    16`; no crash console record was recoverable after the hard power-off.
+  - `qbootctl -n 1` reports slot `_b` marked successful; read-only status:
+    `_b` Active 1, Successful 1, Bootable 1; `_a` Active 0, Successful 0,
+    Bootable 1. Slot state is intact; slot `_a` was untouched.
+  - Host package audit: the cached rollback package `5ecfe71c…` contains
+    vmlinuz `90de99b2…` (47,833,600 B, clang 23.1.7, `CONFIG_LTO_NONE=y`), not
+    the pre-install `3d843c8a…` ThinLTO kernel. Config delta old rollback vs
+    new is LTO/ThinLTO plus `CONFIG_V4L2_FLASH_LED_CLASS=y` and
+    `CONFIG_VIDEO_DW9714=m`; vs `output/20261215` config it is those two camera
+    symbols plus compiler-version symbols and `CONFIG_WARN_CONTEXT_ANALYSIS=y`.
+    Module set adds only `dw9714.ko.zst`; built-in
+    `v4l2-flash-led-class.o` is newly linked; DTB semantic diff is only
+    `flash-leds = <0xdf>` on `camera@10` plus phandle renumbering; initramfs
+    hooks/dependencies are unchanged. New with `CONFIG_V4L2_FLASH_LED_CLASS=y`,
+    `leds-qcom-flash` probe calls `v4l2_flash_init()` -> `v4l2_ctrl_handler_setup()` instead of
+    the old `qcom_flash_v4l2_init()` stub (old baseline: reads `0xd304`/
+    `0xd305` and final `0xd3ec` TORCH_CLAMP=39); default LED_MODE NONE runs
+    brightness 0 plus `strobe_set(false)`, adding about 17 field
+    read-modify-write calls (conditional writes) to PM8150L flash registers
+    `0xd340`/`0xd343`/`0xd346`/`0xd347`/`0xd349`/`0xd34c`. Locks are
+    `hdl->lock`, `flash_data->lock`, regmap spinlock and SPMI arb raw
+    spinlock; SPMI polling is bounded at `PMIC_ARB_TIMEOUT_US=1000` x
+    `udelay(1)` (~1 ms per transfer) with no completion/sleep/unbounded wait,
+    worst-case error path about 34 ms. Neither driver registers a reboot
+    notifier, `.shutdown` or PM resume callback; `0010` is DT-only, `0011`
+    only adds `get_selection`, and `dw9714` is unloaded/absent from DT. Host
+    audit found no unbounded wait or blocking defect explaining a
+    multi-minute hang, though the new early-boot PMIC register writes remain
+    an untested behavioral difference. The largest untested build difference
+    is the host clang 23.1.7 ThinLTO rebuild versus the pre-install Actions
+    clang 21.1.8 ThinLTO build; root cause remains unresolved. A scratch
+    incremental `CONFIG_V4L2_FLASH_LED_CLASS=n` test plan (~6-8 min, reflink
+    copy of `.build/kbuild/obj`, only `leds-qcom-flash.o` recompiled and
+    `v4l2-flash-led-class.o` dropped from ThinLTO `vmlinux`, tracked files
+    untouched) is documented in B-205 but **was not run**; the host has only
+    clang 23.1.7 (no clang-21), and a non-LTO clang23 build would need a full
+    ~16-18 min rebuild.
+  - Recovery entry hardened during diagnosis:
+    `/boot/dtbs/qcom/sm8250-xiaomi-elish-csot-prev.dtb` (`f9ce9187…`, 138,368 B)
+    and `…-boe-prev.dtb` (`e8117eb4…`, 138,364 B) were extracted from cached
+    rollback package `5ecfe71c…` (identical to `output/20261215` DTBs);
+    `arch-elish-prev.conf` now uses `-prev.dtb` with
+    `/boot/vmlinuz-linux-elish-prev` (`3d843c8a…`) and
+    `initramfs-linux-elish-prev.img` (`25fa26cc…`). `loader.conf` default
+    `arch-elish-csot.conf` / timeout 1 / console-mode max / editor no remained
+    unchanged; current DTBs are csot `5fb94844…` / boe `3ffb8cef…`. `/boot` is
+    vfat with `fmask/dmask=0077`, so its files display as `700 root:root`.
+- **T1 boot smoke (pass):** `uname -a` = `Linux elish 7.3.8 #1 SMP PREEMPT Wed
+  Dec 16 23:10:52 CST 2026 aarch64`; config has `CONFIG_LTO_CLANG_THIN=y`,
+  `CONFIG_V4L2_FLASH_LED_CLASS=y`, `CONFIG_VIDEO_DW9714=m`,
+  `CONFIG_VIDEO_OV13B10=m`, `CONFIG_VIDEO_OV8856=m`, `CONFIG_LEDS_QCOM_FLASH=y`;
+  0 failed units; gdm, iio-sensor-proxy, bluetooth and NetworkManager active;
+  wlp1s0 connected; 2 Bluetooth controllers; audio card 0 devices
+  MultiMedia1/2 for playback and capture; `iio:device0..2`; `systemd-analyze`
+  51.328 s total (firmware 4.606 + loader 1.190 + kernel 3.465 + userspace
+  42.065; `chrony-wait.service` 33.144 s explains the cold-boot delay).
+- **T2 V4L2 flash (pass, B-203):** 41 media entities = baseline 40 unique +
+  `white:flash`. On the 00:26 boot `white:flash` (subtype Flash) was entity
+  331 with `/dev/v4l-subdev25`; `ov13b10` was entity 329
+  (`/dev/v4l-subdev24`) and `ov8856` entity 333 (`/dev/v4l-subdev26`).
+  Entity IDs are not stable across boots: on the post-power-cycle 01:02 boot
+  `ov13b10` was entity 331 and `white:flash` entity 333, so identify them by
+  name/subtype and link flags, not fixed numbers. `media-ctl -p` reports 0
+  pads/0 links for `white:flash` (padless ancillary link is not rendered by
+  media-ctl), but `MEDIA_IOC_G_TOPOLOGY` on `/dev/media0` reported the
+  ancillary link from the `ov13b10` source to the `white:flash` sink
+  (entities 329 -> 331 on that boot), flags `0x20000003`
+  `[ENABLED|IMMUTABLE|ANCILLARY]`, `ANCILLARY_TOTAL=1`.
+  `v4l2-ctl -d /dev/v4l-subdev25 --list-ctrls` (00:26 boot) lists all
+  `V4L2_CID_FLASH_*` controls (`led_mode`, `strobe_source`, `strobe`,
+  `stop_strobe`, `strobe_status`, `strobe_timeout`, `intensity_flash_mode`
+  12500–1500000, `intensity_torch_mode` 5000–200000 step 5000 default
+  200000, `faults` 0x9e).
+  Lowest-intensity torch test (`intensity_torch_mode=5000`, `led_mode=2`):
+  `strobe_status=1`, `faults=0`, sysfs brightness 2/255 (readback intensity
+  1568); `led_mode=0` Off returned brightness 0, `strobe_status=0`,
+  `faults=0`.
+- **T3 get_selection and SoftISP profiles (pass, B-202 partial):** 0
+  `Unable to get rectangle` ENOTTY errors (baseline rectangle 2/1/0), 0
+  `uncalibrated.yaml` fallbacks; `ov13b10.yaml` and `ov8856.yaml` loaded
+  (version 1). `cam -c1 -p`: ov13b10 Location=1 Back, Rotation=0,
+  ColorFilterArrangement=1 GRBG, PixelArraySize=4208x3120,
+  PixelArrayActiveAreas=(16,16)/4208x3120. `cam -c2 -p`: ov8856 Location=0
+  Front, Rotation=180, ColorFilterArrangement=3 BGGR, PixelArraySize=3280x2464,
+  PixelArrayActiveAreas=(8,8)/3280x2464. Single-frame captures rc=0: rear PPM
+  4200x3120, 39,312,017 B, sha256 `6f5ccd36…`, exact full-frame mean 16.01
+  (max 35, dark/covered); front PPM 3272x2464, 24,186,641 B, sha256
+  `d9df3712…`, exact mean 29.05 (max 255); remote and local hashes match.
+  Remaining warnings: `No static properties available` /
+  `Failed to create camera sensor helper`, plus new benign
+  `Unsupported ancillary entity function 131074`. Upstream `CameraSensorHelper`
+  / static properties (`unitCellSize = {1120, 1120}`) and ColorChecker CCM/AWB
+  tuning remain open.
+- **T4 VCM probe (inconclusive):** ov13b10 is on `i2c-20` (Qualcomm-CCI);
+  `i2cdetect`/`i2c-tools` is absent on the device. A read-only raw
+  `I2C_SLAVE` + SMBus `READ_BYTE` to `0x0c` during a live 10-frame rear stream
+  returned `rc=-1`, `errno=6` (`ENXIO`); `vreg_l4p` (`regulator.34`, 2.8 V) was
+  disabled before, during and after the stream. This does not prove the VCM is
+  absent; no DT or module changes were made.
+- **T5 audio regression (pass, B-175):** before playback, `cs35l41` counters
+  were `Enable(0) failed = 8`, `Enable(1) failed = 0`, `Wake failed = 0`;
+  PipeWire 1.6.12 default sink speaker; a 2 s 48 kHz 440 Hz stereo tone played
+  with `pw-play` returned rc=0 in 2.242 s; counters after playback were
+  unchanged (8/0/0) with no new errors. Audible output is not remotely verified.
+- **T6 read-only power observation (pass, not quantified):** three power
+  supplies: `bq27z561-0` Battery Discharging 59% (-565,000 µA, 3,898,000 µV,
+  295, 373 cycles), `bq27z561-1` Discharging 60% (-572,000 µA, 3,895,000 µV,
+  294, 379 cycles), `tcpm-source-psy` online=0 current/voltage 0 with USB
+  `PD PD_PPS PD_SPR_AVS PD_PPS_SPR_AVS` capabilities; `typec` port0 dual
+  source/sink, power_role source [sink], preferred sink, PD3.0, op mode
+  default, vconn_source=no, waiting_for_supplier=0; no partner/cable nodes or
+  extcon; no driver loaded/unloaded. Charging remains not quantified.
+- **T7 read-only accessories report (pass):** sysfs USB `3206:3ffc` at `1-1`
+  product Pad, manufacturer Xiaomi (4 interfaces), inputs `Xiaomi Pad Keyboard`,
+  `Xiaomi Pad Mouse`, `Xiaomi Pad`; `nt36523` reports `novatek,pen-support=1`,
+  `novatek,wgp-stylus=1`, `NVTCapacitivePen` input2/event2, firmware
+  `novatek/nt36523-csot.bin` update success (140,182 µs), `fw_ver 0x1A`,
+  `fw_type 0x01`, `PID=5961`. Serials are redacted and not recorded here.
+- **Safety:** no slot switch, flashing, network-config change, suspend, module
+  load/unload, DT edit, repo edit or `output/` write was performed in these
+  device runs; `qbootctl -n 1` checked/wrote only the existing slot `_b`
+  success latch, and slot `_a` was untouched.
+
 ## Still uncovered
 
 - Camera: M2 device checks (2026-12-15) verify both sensors, libcamera
   enumeration + still capture (`cam`), PipeWire camera nodes and
   `IsCameraPresent=true`. The later orientation retest confirms Snapshot
-  previews/photo in the default landscape UI (B-204); remaining gaps are
+  previews/photo in the default landscape UI (B-204). On 2026-12-17, CSOT
+  device tests verified V4L2 flash (B-203: white:flash `/dev/v4l-subdev25`,
+  ancillary link, full controls, torch on/off) and partially verified B-202
+  (0 ENOTTY, ov13b10/ov8856 YAML loaded, correct PixelArraySize/ActiveAreas,
+  captures); the VCM read-only probe was inconclusive (T4). Remaining gaps are
   Snapshot display-rotation following (upstream GNOME Snapshot #364),
-  autofocus (no VCM node/driver), calibration (B-202), depth, and the V4L2
-  flash class (B-203, OPEN; the Kconfig-only fragment was reverted). See
-  `docs/camera-bringup.md` sections 7-9.
+  autofocus (no VCM DT node; `CONFIG_VIDEO_DW9714=m` built for probing),
+  `libcamera` helpers/static properties and CCM/AWB calibration, depth, and the
+  unresolved post-install warm-reboot black-screen hang (B-205; reproduced
+  on a controlled same-slot restart and user-reported on an earlier repo
+  kernel version, not proven a new-build regression); the new kernel is not
+  claimed boot-clean until B-205 is resolved. See
+  `docs/camera-bringup.md` sections 7-10.
 - Full acoustic metrics (noise floor, full duplex) and quantified charge
   power/temperature rise.
 - Dolby Vision output (mainline has no DV display path).

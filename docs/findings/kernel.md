@@ -1,7 +1,7 @@
 # Kernel: hardware baseline
 
 The kernel keeps the `main` branch `configs/kernel` contract: the postmarketOS
-SM8250 config, nine local patches (`0001`–`0009`) and five fragments. A desktop change is not new
+SM8250 config, eleven local patches (`0001`–`0011`) and seven fragments. A desktop change is not new
 hardware verification; do not touch the kernel contract when changing user space.
 
 | File | Purpose |
@@ -16,17 +16,22 @@ hardware verification; do not touch the kernel contract when changing user space
 | `patches/0007-drm-panel-nt36523-round-up-elish-clock.patch` | round the 120 Hz panel pixel clock up; quiet the per-frame HDR log |
 | `patches/0008-elish-camera-rotation-landscape.patch` | set front OV8856 `rotation = <180>` and rear OV13B10 `rotation = <0>` for landscape UI (B-204) |
 | `patches/0009-ov8856-ov13b10-drop-flip-controls.patch` | omit `V4L2_CID_HFLIP`/`VFLIP` on OV8856/OV13B10 so libcamera keeps rotation in PipeWire tags instead of triggering broken OV8856 vflip (B-204) |
+| `patches/0010-elish-camera-flash-leds-link.patch` | label PM8150L `led-0` as `rear_flash` and link rear OV13B10 via `flash-leds` for V4L2 flash subdev binding (B-203, device verified 2026-12-17 on the 00:26 boot: T2 `white:flash` `/dev/v4l-subdev25`, ancillary link flags `0x20000003`, torch; entity/subdev numbers can renumber across boots) |
+| `patches/0011-ov13b10-ov8856-get-selection.patch` | implement `.get_selection` (`NATIVE_SIZE`/`CROP_BOUNDS`/`CROP_DEFAULT`/`CROP`) in OV13B10 and OV8856 drivers (B-202, device verified 2026-12-17 partial: T3 0 ENOTTY, YAML profiles loaded, captures) |
 | `fragments/50-f2fs-builtin.config` | f2fs available before the root mount |
 | `fragments/60-bluetooth-full.config` | RFCOMM/BNEP/MSFTEXT/AOSPEXT for full BT support (B-049) |
 | `fragments/70-thp-madvise.config` | THP `madvise` policy |
 | `fragments/80-landlock-sandbox.config` | `CONFIG_SECURITY_LANDLOCK=y` so pacman 7 can run its download sandbox |
 | `fragments/90-devfreq-thermal.config` | `CONFIG_DEVFREQ_THERMAL=y` so the Adreno 650 GPU registers as a thermal cooling device (B-196) |
+| `fragments/91-camera-support.config` | `CONFIG_V4L2_FLASH_LED_CLASS=y` (B-203, device verified 2026-12-17, paired with `0010`) and `CONFIG_VIDEO_DW9714=m` (CN3927/DW9714 VCM module for M3 probing; T4 read-only probe inconclusive) |
+| `fragments/95-elish-thinlto.config` | `CONFIG_LTO_CLANG_THIN=y` ThinLTO kernel profile (D-023, pending fresh full-flash device test; host-built ThinLTO kernel boots after manual power-cycle but hangs on warm reboot, B-205 reproduced/unresolved, not proven a new-build regression) |
 
 Patches apply in filename order with `-p1`; fragments merge in filename order.
 The CS35L41 reference-clock fix stays inside `0001` (not a separate patch),
 keeping the channel map and the sysclk call in a single
-`for_each_rtd_codec_dais` loop; `0008` and `0009` are the later camera
-orientation patches (B-204).
+`for_each_rtd_codec_dais` loop; `0008` and `0009` are the camera orientation
+patches (B-204), `0010` wires V4L2 flash (B-203), and `0011` adds sensor
+`get_selection` (B-202).
 
 ## Packaging
 
@@ -61,9 +66,14 @@ an unusable generic one.
 - `build-kernel.sh` exports both `Image.gz` (packing) and the uncompressed `Image`
   (the `linux-elish` EFI payload) and asserts after patching that the channel map
   and the component sysclk are inside `TERTIARY_TDM_RX_0`, that exactly one
-  `for_each_rtd_codec_dais` exists there, that `right_slot = 2` is the default, and
-  that every symbol in `configs/kernel/config-requirements` (`CONFIG_SECURITY_LANDLOCK=y`,
-  `CONFIG_DEVFREQ_THERMAL=y`) survived `olddefconfig` (`scripts/check-kernel-config.sh`).
+  `for_each_rtd_codec_dais` exists there, that `right_slot = 2` is the default,
+  that `0010` wires `flash-leds = <&rear_flash>;` under `camera_wide` and
+  `rear_flash: led-0` under `&pm8150l_flash`, that `0011` wires
+  `ov13b10_get_selection` / `ov8856_get_selection`, and that every symbol in
+  `configs/kernel/config-requirements` (`CONFIG_SECURITY_LANDLOCK=y`,
+  `CONFIG_DEVFREQ_THERMAL=y`, `CONFIG_V4L2_FLASH_LED_CLASS=y`,
+  `CONFIG_VIDEO_DW9714=m`, `CONFIG_LTO_CLANG_THIN=y`) survived `olddefconfig`
+  (`scripts/check-kernel-config.sh`).
 - Module archives must match the boot kernel version. The rootfs gets the full
   `modules.tar.zst`; the initramfs gets only the curated early set.
 
@@ -99,3 +109,28 @@ Patch 0006 in this series also carries the B-200/B-201 HDR fixes: the helper
 takes the atomic commit passed to `atomic_begin`, reserves the LM-paired DSPP
 blocks unconditionally, and scans the current connector states. Device kprobe
 test on 7.3.8 passes (PCC/GC programmed only on colour-mode transitions).
+
+## Device status (2026-12-17)
+
+On the CSOT unit, the rebuilt 7.3.8 package (`linux-elish` `586b9f48…`, Image
+`0849efbc…`, 11 patches including `0010`/`0011`, ThinLTO) ran device tests
+T1–T7 on the 00:26 boot after a manual power-cycle (T1–T3 and T5–T7 pass; T4
+inconclusive): B-203 V4L2 flash is device verified, B-202
+`get_selection`/SoftISP profiles are partially device verified (upstream
+libcamera helpers/CCM remain open), and the `dw9714` read-only VCM probe was
+inconclusive. A post-install warm reboot hung at a black screen (B-205); a
+controlled same-slot `systemctl reboot` at 00:48:52 CST reproduced the hang
+(9/9 ICMP checks failed 16:49:44Z–16:57:59Z, journal `-b -1` ends 00:48:54
+after log2ram stops, no Shutdown target/systemd-shutdown/panic), and a manual
+power-cycle at 01:02:17 CST booted healthy. The user also reports the same
+black-screen warm-reboot issue on an earlier kernel version from the repo
+(exact version not recorded), so B-205 root cause remains unresolved and a
+new-build regression is not proven. Host flash-probe audit found only bounded
+SPMI polling (~1 ms/transfer) and no shutdown/reboot callback; the scratch
+`CONFIG_V4L2_FLASH_LED_CLASS=n` incremental plan (~6-8 min) is documented but
+was not run. Recovery entry `arch-elish-prev.conf` was hardened to the
+extracted `sm8250-xiaomi-elish-{csot,boe}-prev.dtb` (csot `f9ce9187…`, boe
+`e8117eb4…`) with prev kernel `3d843c8a…` and initramfs `25fa26cc…`; the
+cached rollback pkg `5ecfe71c…` is older non-LTO `90de99b2…`, not the
+pre-install kernel. The kernel is not claimed boot-clean until B-205 is
+resolved. See [device-verification](../device-verification.md).

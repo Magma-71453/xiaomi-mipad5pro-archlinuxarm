@@ -20,7 +20,7 @@ raise gain "to be safe".
 
 ## The kernel patch series
 
-`0001`–`0009` apply in filename order with `-p1` (`0003`/`0004`/`0008`/`0009`
+`0001`–`0011` apply in filename order with `-p1` (`0003`/`0004`/`0008`–`0011`
 cover camera and `0005`–`0007` cover display/HDR, built in the same pass).
 Audio-relevant ones:
 
@@ -91,3 +91,29 @@ Before touching the driver, confirm which `reg` case the DTS actually uses: a
 merged patch is not an executed branch, which is the B-159/B-168 lesson. With
 `snd_soc_sm8250=m` a fix only changes the module, so an unchanged `Image.gz` hash
 does not prove the change is missing.
+
+## Residual CS35L41 log noise (`B-175`)
+
+`dmesg` still occasionally records two non-fatal CS35L41 messages on boots with
+working audio (tracked in `bug.md` `B-175`):
+
+- `Enable(0) failed: -110` (`-ETIMEDOUT`): elish configures all 8 amps with
+  `cirrus,boost-type = <0>` (`CS35L41_INT_BOOST`). During DAPM `POST_PMD`,
+  `cs35l41_global_enable(..., enable=0, ...)` (`sound/soc/codecs/cs35l41-lib.c`)
+  clears `GLOBAL_EN` and polls `CS35L41_IRQ1_STATUS1` for `CS35L41_PDN_DONE_MASK`
+  (100 ms timeout). Because the CS35L41 PLL takes its reference from QDSP6
+  `TERTIARY_TDM_RX_0` BCLK (12.288 MHz), if `q6afe-dai` stops the TDM clock
+  before `POST_PMD` finishes soft ramp-down (e.g. on WirePlumber restart or
+  stream teardown), `PDN_DONE` never asserts within 100 ms.
+- `Wake failed, re-enter hibernate: -42` (`-ENOMSG`): on runtime resume,
+  `cs35l41_exit_hibernate()` sends `CSPL_MBOX_CMD_OUT_OF_HIBERNATE` and polls
+  `CS35L41_DSP_MBOX_2` for `CSPL_MBOX_STS_PAUSED`. If the Halo DSP misses the
+  initial wake pulse across the 8 shared-I2C amps, `cs35l41_set_cspl_mbox_cmd()`
+  returns `-ENOMSG`, the outer 5-cycle retry loop re-arms `WAKESRC_CTL` +
+  `PWRMGT_CTL=0x3`, and the next cycle succeeds (no `"Timed out waking device"`
+  escalation).
+
+**Trade-off:** bypassing `cs35l41_enter_hibernate()` (a workaround sometimes
+suggested on SM8250 / HDA laptops) risks higher idle power draw and regressions
+on the already device-verified suspend/resume path, so keep the stock driver
+until power/suspend re-testing is scheduled.

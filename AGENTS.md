@@ -4,7 +4,7 @@
 
 Build an Arch Linux aarch64 + GNOME tablet system for the Xiaomi Mi Pad 5 Pro
 (`xiaomi-elish`, SM8250 / Snapdragon 870). The kernel contract (`configs/kernel`:
-baseline config, `0001`–`0009`, fragments) is carried over and extended from `main`;
+baseline config, `0001`–`0011`, fragments) is carried over and extended from `main`;
 the user space is rewritten as **drzee core/extra/forge → GNOME → GDM on Wayland
 with auto-login as `elish`**.
 
@@ -69,7 +69,7 @@ restore them.
 
 | Path | Purpose |
 |---|---|
-| `configs/kernel/` | baseline config, `patches/0001`–`0009`, `fragments/` (including `95-elish-thinlto.config` ThinLTO, pending fresh full-flash device test), `config-requirements`, quality baselines |
+| `configs/kernel/` | baseline config, `patches/0001`–`0011`, `fragments/` (including `91-camera-support.config`, whose camera M3 symbols with `0010`–`0011` passed device tests T1–T3/T5–T7 on CSOT 2026-12-17 with T4 VCM probe inconclusive while B-205 leaves the kernel not boot-clean; `95-elish-thinlto.config` pending fresh full-flash device verification), `config-requirements`, quality baselines |
 | `configs/makepkg/90-elish.conf` | SM8250 makepkg compile profile (`-march=armv8.2-a+fp16+rcpc+dotprod+crypto -mtune=cortex-a77`, LTO), synced into the aarch64 chroot as `/etc/makepkg.conf.d/90-elish.conf` by `make-aarch64-chroot.sh` and `build-local-pkgs.sh` |
 | `configs/uboot/elish.config` | U-Boot delta merged on top of `qcom_defconfig` + `board/qualcomm/qcom-phone.config` (linked with GNU `ld.bfd`, never `ld.lld`) |
 | `configs/rootfs/packages.list` | explicit package list; dependencies go to the resolver |
@@ -104,7 +104,7 @@ rolls, so that hash cannot be pinned forever).
 |---|---|
 | resolve | `build-rootfs.sh --resolve-only`: verify the drzee key, resolve the closure (historical: 126 bootstrap records, 451 pending packages, 0 of 52 explicit packages missing); rerun for current evidence |
 | keyring | fingerprint `9B2C213B21883BB65CE2FB900CF25682E6BA0751`; `elish-pacman-keyring.service` runs init/populate/add/lsign and writes the `/etc/pacman.d/gnupg/.elish-initialized` marker |
-| kernel | `build-kernel.sh` → `Image`, `Image.gz`, both panel DTBs, `modules.tar.zst`, headers, `config-<krel>`; `config-requirements` asserted by `check-kernel-config.sh`; `95-elish-thinlto.config` enables ThinLTO (device verification pending fresh full-flash test); `ELISH_KCFLAGS` defaults to `-mtune=cortex-a77`; patch/DTB gates in `check-kernel-quality.sh` |
+| kernel | `build-kernel.sh` → `Image`, `Image.gz`, both panel DTBs, `modules.tar.zst`, headers, `config-<krel>`; `config-requirements` asserted by `check-kernel-config.sh`; `95-elish-thinlto.config` enables ThinLTO (fresh full-flash device verification pending; B-205 warm-reboot hang unresolved); `ELISH_KCFLAGS` defaults to `-mtune=cortex-a77`; patch/DTB gates in `check-kernel-quality.sh` |
 | kernel packages | `build-kernel-pkg.sh` → `linux-elish` and `linux-elish-headers`; stages the boot-kernel hook and asserts both files are in the package; metadata + namcap checked by `check-package-quality.sh` |
 | boot kernel copy | `80-elish-boot-kernel.hook` + `usr/lib/elish/elish-sync-boot-kernel` (shipped in `linux-elish`) copy `/usr/lib/modules/<krel>/vmlinuz` to `/boot/vmlinuz-linux-elish` before `90-mkinitcpio-install` regenerates the initramfs — the bootloader starts the ESP copy, so nothing else may own that write (B-195) |
 | U-Boot | `build-uboot.sh` → `u-boot.img` (pinned `v2026.10`, no-padding DTB, D-018) |
@@ -188,7 +188,7 @@ legacy IPC or an external keyboard.
 | Area | Files and constraints |
 |---|---|
 | UCM2 | `usr/share/alsa/ucm2/Xiaomi/elish/HiFi.conf`: 8 amps `Digital=865` / `Analog=20`, DSP + DRE; B-036 protection must not be raised or removed (B-174 explains the +6 dB choice) |
-| Kernel patches | nine patches `0001`–`0009` (`0001`–`0002` audio, `0003`/`0004`/`0008`/`0009` camera, `0005`–`0007` display/HDR); the merged `0001` sets the TDM channel map **and** the CS35L41 component sysclk in a single `for_each_rtd_codec_dais` loop inside `TERTIARY_TDM_RX_0`, with `right_slot=2` and `TDM_BCLK_RATE` 12.288 MHz (B-176) |
+| Kernel patches | eleven patches `0001`–`0011` (`0001`–`0002` audio, `0003`/`0004`/`0008`–`0011` camera — `0010`–`0011` and `91-camera-support.config` device-tested on CSOT 2026-12-17: T1–T3/T5–T7 pass, T4 VCM probe inconclusive; kernel not boot-clean while B-205 is unresolved; `0005`–`0007` display/HDR); the merged `0001` sets the TDM channel map **and** the CS35L41 component sysclk in a single `for_each_rtd_codec_dais` loop inside `TERTIARY_TDM_RX_0`, with `right_slot=2` and `TDM_BCLK_RATE` 12.288 MHz (B-176) |
 | Microphone | ADC1/ADC4 switches, separate MultiMedia2 FE (B-131/B-132); `61-elish-mic-format.conf` forces S16LE for the mic source only |
 | TDM | `0001` and UCM are one contract; preserve B-034/B-059 right-channel behaviour; `0002` adds WCD938x capture |
 | Wi-Fi | `etc/NetworkManager/conf.d/10-mac-random.conf`: `cloned-mac-address=permanent` (the interface's own serial-derived address) + scan randomisation; `stable-ssid` is retired because it depended on a per-install `secret_key` and never covered connections created in GNOME |

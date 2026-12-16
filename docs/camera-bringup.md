@@ -397,7 +397,13 @@ permission prompt; whether app preview/stills follow the panel rotation
 `api.libcamera.location` but not `api.libcamera.rotation`); rear image quality
 with the lens uncovered.
 
-## 8. M3 status (2026-12-15)
+## 8. M3 status (2026-12-15 / 2026-12-17)
+
+Note: the new host-built kernel hangs at a black screen on warm reboot
+(`B-205`, reproduced on a controlled same-slot restart; unresolved, and the
+user reports the same on an earlier repo kernel version). All device results
+in this section were collected on the 00:26 boot after a manual power-cycle
+booted the new kernel healthy; the kernel is not claimed boot-clean.
 
 - **Orientation (default landscape UI)**: fixed by kernel patches 0008
   (`rotation = <180>` front OV8856, `rotation = <0>` rear OV13B10) and 0009
@@ -410,18 +416,35 @@ with the lens uncovered.
   current display transform and keeps the camera in the default landscape
   logic when the UI rotates (upstream GNOME Snapshot #364). Needs an
   application-side change.
-- **Flash (V4L2 flash class)**: not exposed. The earlier Kconfig-only attempt
-  (`CONFIG_V4L2_FLASH_LED_CLASS=y` fragment plus a `config-requirements`
-  assertion) was reverted; without a sensor `leds` link and a v4l2_device/
-  notifier path the flash subdev stays unbound with no usable devnode.
-  Flash remains usable only through `/sys/class/leds/white:flash` (B-203,
-  OPEN).
-- **Autofocus / VCM**: still absent — no actuator/VCM DT node, no driver, and
-  the VCM part behind the CN3927 name from the older note is unconfirmed. No
-  kernel change was attempted.
-- **Calibration / image quality**: no EEPROM/OTP path; libcamera lacks
-  ov13b10/ov8856 sensor helpers and the kernel drivers lack `get_selection`
-  (B-202). Captures are uncalibrated (green/grey cast).
+- **Flash (V4L2 flash class)**: device verified on CSOT 2026-12-17 (T2, B-203).
+  `configs/kernel/fragments/91-camera-support.config` enables
+  `CONFIG_V4L2_FLASH_LED_CLASS=y` and patch
+  `0010-elish-camera-flash-leds-link.patch` links `camera_wide` (`ov13b10`)
+  to `&rear_flash` (`pm8150l_flash` `led-0`) via `flash-leds`; `white:flash`
+  (subtype Flash; `/dev/v4l-subdev25` on the 00:26 boot; entity and subdev
+  numbers are not stable across boots) has the full `V4L2_CID_FLASH_*`
+  controls and a brief torch on/off test passed without faults; see section
+  10.1 and B-203.
+- **Autofocus / VCM**: not wired in DT; read-only device probe on 2026-12-17 was
+  inconclusive. Sister-model research (`xiaomi-nabu` /
+  `proyy/xiaomi-nabu-camera`) confirms the CN3927 actuator is
+  protocol-compatible with mainline `dw9714` (10-bit DAC, 2-byte big-endian,
+  7-bit I2C `0x0c` = 8-bit `0x18`), and `pm8008` in
+  `sm8250-xiaomi-elish-common.dtsi` has `vreg_l4p` (2.8 V) unused.
+  `91-camera-support.config` builds `CONFIG_VIDEO_DW9714=m` as an unloaded
+  module so the tablet can be probed safely before adding `lens-focus` to DT
+  (an unbound `lens-focus` would block CAMSS async completion); see section 10.3.
+- **Calibration / image quality**: partially device verified on CSOT 2026-12-17
+  (T3, B-202). Patch
+  `0011-ov13b10-ov8856-get-selection.patch` implements `.get_selection` on
+  both sensor drivers (eliminating the ENOTTY 2/1/0 warnings), and
+  `configs/rootfs/usr/share/libcamera/ipa/simple/{ov13b10,ov8856}.yaml`
+  provide the 10-bit OmniVision 64-LSB black-level pedestal (`blackLevel:
+  4096`); device loaded both profiles, reported correct PixelArraySize /
+  ActiveAreas and captured single frames without the uncalibrated fallback.
+  Remaining: `libcamera` `CameraSensorHelper` (`AnalogueGainLinear{1, 0, 0,
+  128}`) and `camera_sensor_properties` (`unitCellSize = {1120, 1120}`), plus
+  real ColorChecker CCM/AWB tuning (B-202).
 - **Depth sensor**: remains disabled/unidentified (plan: deferred).
 
 ## 9. Camera orientation fix (2026-12-15)
@@ -464,3 +487,225 @@ i.e. front, camera). Snapshot/Aperture does not combine the tag with the
 current display transform, so portrait/180° UI rotation still leaves the
 camera in the landscape logic (GNOME Snapshot #364). No autofocus,
 calibration or depth work was part of this fix.
+
+## 10. M3 follow-up: V4L2 flash, get_selection, SoftISP BLC and sister-model notes (2026-12-16 / 2026-12-17)
+
+**Status: device verified on CSOT (2026-12-17) for section 10.1 and partially
+for section 10.2; the section 10.3 read-only probe was inconclusive. Kernel boot
+cleanliness remains open under B-205 (post-install warm-reboot black-screen
+hang reproduced on a controlled same-slot restart; unresolved, and the user
+reports the same on an earlier repo kernel version).**
+
+### 10.1 V4L2 flash class wiring (B-203)
+
+Source audit of `linux-elish-7.3.8` confirmed that the kernel already has the
+complete async plumbing once both Kconfig and the DT phandle are present:
+
+- `drivers/leds/flash/leds-qcom-flash.c` calls `v4l2_flash_init(dev, child_node,
+  ...)` -> `v4l2_async_register_subdev(sd)` when `CONFIG_V4L2_FLASH_LED_CLASS`
+  is enabled (`CONFIG_LEDS_QCOM_FLASH=y`, `CONFIG_VIDEO_DEV=y`,
+  `CONFIG_LEDS_CLASS_FLASH=y` are all built-in).
+- `drivers/media/i2c/ov13b10.c` already calls
+  `v4l2_async_register_subdev_sensor(&ov13b->sd)`, which parses `"flash-leds"`
+  via `v4l2_async_nf_parse_fwnode_sensor()` (`v4l2-fwnode.c`).
+- `v4l2-async.c` binds `white:flash` to `qcom-camss`'s `v4l2_device` and
+  creates the `MEDIA_LNK_FL_ANCILLARY_LINK` between `ov13b10` and `white:flash`.
+- `camss_subdev_notifier_complete()` (`camss.c`) skips ancillary subdevs
+  (`sd->host_priv == NULL`) before calling `v4l2_device_register_subdev_nodes()`.
+
+Changes in tree:
+- `configs/kernel/fragments/91-camera-support.config` enables
+  `CONFIG_V4L2_FLASH_LED_CLASS=y` (and `CONFIG_VIDEO_DW9714=m`), enforced by
+  `configs/kernel/config-requirements` and `packages/local/linux-elish/PKGBUILD`.
+- `configs/kernel/patches/0010-elish-camera-flash-leds-link.patch` labels
+  `rear_flash: led-0` in `&pm8150l_flash` and adds `flash-leds = <&rear_flash>;`
+  to `camera_wide: camera@10`.
+
+Device verification (CSOT, 2026-12-17, 00:26 boot, kernel `7.3.8 #1`
+`0849efbc…`, package `586b9f48…`, B-203): media graph has 41 entities
+(baseline 40 unique + `white:flash`). On the 00:26 boot `white:flash` (subtype
+Flash) was entity 331 with `/dev/v4l-subdev25`; `ov13b10` was entity 329
+(`/dev/v4l-subdev24`) and `ov8856` entity 333 (`/dev/v4l-subdev26`). Entity
+IDs are not stable across boots: on the post-power-cycle 01:02 boot `ov13b10`
+was entity 331 and `white:flash` entity 333, so identify the flash by
+name/subtype and link flags, not by a fixed entity number. `media-ctl -p`
+cannot render the padless ancillary link (reports 0 pad, 0 link);
+`MEDIA_IOC_G_TOPOLOGY` on `/dev/media0` showed the ancillary link from the
+`ov13b10` source to the `white:flash` sink (entities 329 -> 331 on that boot)
+with flags `0x20000003` `[ENABLED|IMMUTABLE|ANCILLARY]` (1 ancillary link).
+`v4l2-ctl -d /dev/v4l-subdev25 --list-ctrls` (00:26 boot) lists the complete
+`V4L2_CID_FLASH_*` set (`led_mode`, `strobe_source`, `strobe`, `stop_strobe`,
+`strobe_status`, `strobe_timeout`, `intensity_flash_mode` 12500–1500000,
+`intensity_torch_mode` 5000–200000 step 5000 default 200000, `faults` 0x9e).
+A brief lowest-intensity torch test (`intensity_torch_mode=5000`,
+`led_mode=2` Torch) gave `strobe_status=1`, `faults=0`,
+`/sys/class/leds/white:flash/brightness=2` (of 255; readback intensity 1568);
+switching `led_mode=0` (Off) returned brightness=0, `strobe_status=0`,
+`faults=0`.
+
+```sh
+media-ctl -p -d /dev/media0 | grep -A4 -E 'white:flash|ov13b10'
+v4l2-ctl -d /dev/v4l-subdev25 --list-ctrls | grep -i flash   # 00:26 boot
+```
+
+### 10.2 Sensor `get_selection` and SoftISP black-level profiles (B-202)
+
+Informed by Qualcomm `qcom-camss` + `ov13b10` bring-up on Fairphone 6 and
+mainline OmniVision drivers (`ov5675.c`, `ov8865.c`, `ov64a40.c`):
+
+- `configs/kernel/patches/0011-ov13b10-ov8856-get-selection.patch` adds
+  `.get_selection` (`NATIVE_SIZE`, `CROP_BOUNDS`, `CROP_DEFAULT` and per-mode
+  `CROP` for both active and try states) to `ov13b10.c` (native 4240x3152,
+  active 4208x3120 at +16,+16) and `ov8856.c` (native 3296x2480, active
+  3280x2464 at +8,+8), with mode crop rectangles derived from each mode's
+  `0x3800..0x3814` window registers.
+- `configs/rootfs/usr/share/libcamera/ipa/simple/{ov13b10,ov8856}.yaml` set
+  `BlackLevel.blackLevel: 4096` (OmniVision's 10-bit 64-LSB hardware pedestal
+  scaled to 16 bits, matching `blc.cpp` in installed `ipa_soft_simple.so`),
+  protected by `NoExtract` in `configs/rootfs/etc/pacman.conf`.
+- Device verification (CSOT, 2026-12-17, B-202 partial): 0 `Unable to get
+  rectangle` ENOTTY errors (baseline had rectangle 2/1/0 for both sensors) and
+  0 `uncalibrated.yaml` fallbacks; libcamera 0.7.2 loaded both
+  `/usr/share/libcamera/ipa/simple/ov13b10.yaml` and `ov8856.yaml` (version 1,
+  BlackLevel/Awb/Adjust/Agc). `cam -c1 -p` reported ov13b10 Location=1 (Back),
+  Rotation=0, ColorFilterArrangement=1 (GRBG), PixelArraySize=4208x3120,
+  PixelArrayActiveAreas=(16,16)/4208x3120; `cam -c2 -p` reported ov8856
+  Location=0 (Front), Rotation=180, ColorFilterArrangement=3 (BGGR),
+  PixelArraySize=3280x2464, PixelArrayActiveAreas=(8,8)/3280x2464. Single-frame
+  captures returned rc=0: rear PPM 4200x3120 (39,312,017 B, sha256 `6f5ccd36…`,
+  exact full-frame mean 16.01, max 35, dark/covered) and front PPM 3272x2464
+  (24,186,641 B, sha256 `d9df3712…`, exact mean 29.05, max 255); remote and
+  local hashes matched. Remaining warnings: `No static properties available` /
+  `Failed to create camera sensor helper`, plus the new benign
+  `Unsupported ancillary entity function 131074` (libcamera sees the
+  `white:flash` ancillary entity; capture unaffected).
+- Remaining userspace gap (OPEN): upstream `libcamera` 0.7.2 lacks
+  `CameraSensorHelperOv13b10` / `CameraSensorHelperOv8856` and
+  `camera_sensor_properties` entries, plus real ColorChecker CCM measurements.
+  Verified directly from our kernel drivers: `ov13b10.c` writes `ctrl->val << 1`
+  to 16-bit reg `0x3508` over `0x80..0x07c0` (`0x0100 = 1×`), and `ov8856.c`
+  writes `ctrl->val` to 16-bit reg `0x3508` over `128..2047` (4.7 fixed-point,
+  `0x0080 = 1×`), so both sensors use `AnalogueGainLinear{ 1, 0, 0, 128 }`
+  (matching sibling `CameraSensorHelperOv8858`, the Fairphone 6 wide-camera
+  bring-up at `nondescriptpointer.com`, and `libcamera-devel` discussions) with
+  `unitCellSize = { 1120, 1120 }` (1.12 µm pixel pitch).
+- Ready-to-upstream `libcamera` additions (`src/ipa/libipa/camera_sensor_helper.cpp`
+  and `src/libcamera/sensor/camera_sensor_properties.cpp`):
+
+```cpp
+class CameraSensorHelperOv13b10 : public CameraSensorHelper
+{
+public:
+	CameraSensorHelperOv13b10()
+	{
+		gain_ = AnalogueGainLinear{ 1, 0, 0, 128 };
+	}
+};
+REGISTER_CAMERA_SENSOR_HELPER("ov13b10", CameraSensorHelperOv13b10)
+
+class CameraSensorHelperOv8856 : public CameraSensorHelper
+{
+public:
+	CameraSensorHelperOv8856()
+	{
+		gain_ = AnalogueGainLinear{ 1, 0, 0, 128 };
+	}
+};
+REGISTER_CAMERA_SENSOR_HELPER("ov8856", CameraSensorHelperOv8856)
+```
+
+  **Packaging trade-off:** shipping a forked `packages/local/libcamera` would
+  couple us to Arch's rolling `libcamera` / `pipewire-libcamera` SONAME
+  (`libcamera.so.0.7.2`) and require `IgnorePkg` maintenance on every upstream
+  bump; submitting the two-file addition upstream to `libcamera-devel` (or
+  evaluating it first in a local chroot test build) is lower risk. `Ccm` stays
+  omitted from `{ov13b10,ov8856}.yaml` until real ColorChecker RAWs are
+  captured on elish (`uncalibrated.yaml` notes SoftISP CCM carries significant
+  CPU overhead and should only be enabled once tuned).
+
+### 10.3 Sister-model findings for CN3927 / DW9714 autofocus (device probe inconclusive)
+
+Sister tablet `xiaomi-nabu` (Mi Pad 5, sharing rear OV13B10 + front OV8856;
+`proyy/xiaomi-nabu-camera` / `xianlly/nabu-linux-camera` / LineageOS vendor
+blobs `com.qti.actuator.nabu_cn3927.so`) uses a CN3927 VCM actuator, which is
+protocol-compatible with mainline `drivers/media/i2c/dw9714.c` (10-bit current-
+sink DAC `(val << 4) | s`, 16-bit big-endian writes, 7-bit I2C address `0x0c` =
+8-bit `0x18`). Fairphone 6 (`nondescriptpointer.com`) uses the same `ov13b10` +
+`dongwoon,dw9714` pairing over `qcom-camss` + `libcamera`. On `xiaomi-elish`,
+`pm8008` in `sm8250-xiaomi-elish-common.dtsi` already defines an unused 2.8 V
+rail (`vreg_l4p`), making it the primary candidate for `vcc-supply`.
+
+**Driver and `=m` vs `=y` async probing notes (from `drivers/media/i2c/dw9714.c`):**
+
+- `dw9714_probe()` calls `devm_regulator_get(&client->dev, "vcc")`, enables
+  `vcc` + optional `powerdown-gpios`, sleeps 12–14 ms, and registers
+  `v4l2_async_register_subdev(&dw9714_dev->sd)` **without issuing any I2C
+  transaction**; the first I2C write (`0x0000`) occurs on `pm_runtime_idle()`
+  inside `dw9714_vcm_suspend()`. A misconfigured address or unpowered rail
+  therefore still registers a broken subdev and only surfaces as
+  `dw9714_vcm_suspend I2C failure` in `dmesg`.
+- All elish camera drivers are modules (`CONFIG_I2C_QCOM_CCI=m`,
+  `CONFIG_MFD_QCOM_PM8008=m`, `CONFIG_REGULATOR_QCOM_PM8008=m`,
+  `CONFIG_VIDEO_QCOM_CAMSS=m`, `CONFIG_VIDEO_OV13B10=m`,
+  `CONFIG_VIDEO_OV8856=m`, `CONFIG_VIDEO_DW9714=m`). Because `dw9714.c`
+  exports `MODULE_DEVICE_TABLE(of, dw9714_of_table)` (`dongwoon,dw9714`), udev
+  auto-loads `dw9714.ko` once a DT node is present (and probe defers cleanly
+  until `pm8008` supplies `vreg_l4p`). Keeping `=m` adds zero boot impact while
+  allowing safe manual probing (`modprobe dw9714` + `i2cdetect`); switching to
+  `=y` is unnecessary unless cameras were ever needed in initramfs, though once
+  `lens-focus` is added to DT `dw9714.ko` must never be missing or blacklisted.
+
+`lens-focus` is deliberately **not** added to DT yet because an unbound
+`lens-focus` blocks `ov13b10`'s async sub-notifier and prevents
+`camss_subdev_notifier_complete()` from registering either camera. With
+`CONFIG_VIDEO_DW9714=m` built in `linux-elish`, the physical VCM address and
+rail must be verified before wiring DT. On-device read-only probe (CSOT,
+2026-12-17, T4) was **inconclusive**: ov13b10 sits on `i2c-20` (Qualcomm-CCI)
+and `i2c-tools` (`i2cdetect`) is absent; an equivalent raw read-only
+`I2C_SLAVE` + SMBus `READ_BYTE` probe to `0x0c` on `i2c-20` during an active
+10-frame rear stream (`cam -c1 --capture=10`) returned `rc=-1`, `errno=6`
+(`ENXIO`, no device answered), but `vreg_l4p` (`regulator.34`, 2.8 V) was
+disabled before, during and after the capture. This does not prove the VCM is
+absent; no DT or module changes were made. Re-probe after identifying and
+enabling the correct VCM rail while the rear camera is powered, then only after
+confirming `0x0c` responds add a `dongwoon,dw9714@c` node under `&cci0_i2c0`
+and `lens-focus = <&rear_lens>` on `camera_wide`:
+
+```sh
+# Confirm CCI0 I2C0 bus number from ov13b10 (typically i2c-20) and probe 0x0c:
+ls -d /sys/bus/i2c/devices/*-0010
+sudo i2cdetect -y -r 20
+# Only after confirming 0x0c responds and identifying its 2.8V regulator rail,
+# add a dongwoon,dw9714@c node under &cci0_i2c0 and lens-focus = <&rear_lens>
+# on camera_wide.
+```
+
+### 10.4 OV8856 VFLIP root cause versus patch 0009 (B-204)
+
+Source audit of mainline `drivers/media/i2c/ov8856.c` explains why enabling
+hardware VFLIP broke elish's front camera streaming while `0009` remains the
+safer device-verified choice for now:
+
+- Elish wires the front OV8856 on **2 data lanes** (`data-lanes = <1 2>` in
+  `sm8250-xiaomi-elish-common.dtsi`), selecting `lane_2_mode_3280x2464` (used
+  for Snapshot's 1920×1080 stream because `1640x1232 < 1920x1080`) and
+  `lane_2_mode_1640x1232`. In `lane_2_mode_3280x2464`, the mode table initializes
+  `0x3820 = 0x80`, `0x3821 = 0x46` (already H-mirrored), `0x376b = 0x30`,
+  `0x5001 = 0x0a`, `0x5004 = 0x06`, `0x502e = 0x03`, and `0x3813 = 0x01`.
+- `ov8856_set_ctrl_vflip()` (authored for 4-lane Intel IPU3 `3264x2448`
+  modules in Linux 5.14) performs four read-modify-writes (ignoring `ret` on
+  the first three): `0x376b |= 0x06`, `0x5001 |= 0x04`, `0x502e &= ~0x03`
+  (`0x03 -> 0x00`), and `0x3820 |= 0x46` (`BIT(1)|BIT(2)|BIT(6)`, turning
+  `0x80` into `0xc6` whereas the public OV8856 datasheet documents `BIT(1)`
+  array VFLIP and `BIT(2)` digital VFLIP in `0x3820`, leaving `BIT(6)`
+  undocumented).
+- `ov8856_init_controls()` also registers `V4L2_CID_HFLIP`/`V4L2_CID_VFLIP`
+  without `V4L2_CTRL_FLAG_MODIFY_LAYOUT`, and `ov8856_start_streaming()` writes
+  `bayer_offset_configs` (`0x3813`) *before* `__v4l2_ctrl_handler_setup()`
+  without compensating Bayer order or `0x3811`/`0x3813` (unlike
+  `ov13b10_set_ctrl_hflip()` / `ov13b10_set_ctrl_vflip()` in `ov13b10.c`).
+- **Trade-off:** replacing `0009` with a minimal `0x3820` `BIT(1)|BIT(2)`-only
+  VFLIP fix plus Bayer-offset compensation requires hardware testing across
+  both `3280x2464` and `1640x1232` (verifying both frame streaming and CFA
+  colour order). Keep `0008` + `0009` as the device-verified baseline until
+  such a hardware test is run.

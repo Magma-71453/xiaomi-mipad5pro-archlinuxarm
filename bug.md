@@ -345,14 +345,31 @@ the residual `-110` / `-42` noise.
   with working audio also produced 24 of them — so it cannot explain silence. The
   mechanism behind permanent silence is B-176. `0x00400000` (`IRQ1_STATUS1` bit
   22) has no definition in `include/sound/cs35l41.h` and is not power-up evidence.
-- Still unexplained: `Enable(0) failed: -110` on the power-down path (seen when
-  WirePlumber restarts) and `-42` (`-ENOMSG`) from `cs35l41_exit_hibernate()`,
-  which also occurred on a boot with working audio.
+- Still unexplained -> source-audited (2026-12-16, `sound/soc/codecs/cs35l41-lib.c`):
+  - `Enable(0) failed: -110` (`-ETIMEDOUT`): all 8 amps use `CS35L41_INT_BOOST`
+    (`cirrus,boost-type = <0>`). During DAPM `POST_PMD`, `cs35l41_global_enable(0)`
+    clears `GLOBAL_EN` and polls `CS35L41_PDN_DONE_MASK` for 100 ms; when
+    `q6afe-dai` stops the `TERTIARY_TDM_RX_0` BCLK before the soft ramp-down
+    finishes (e.g. WirePlumber restart), the PLL loses its reference and
+    `PDN_DONE` times out.
+  - `Wake failed, re-enter hibernate: -42` (`-ENOMSG`): on runtime resume,
+    `cs35l41_exit_hibernate()` sends `CSPL_MBOX_CMD_OUT_OF_HIBERNATE` and checks
+    `CS35L41_DSP_MBOX_2 == CSPL_MBOX_STS_PAUSED`. If an amp misses the initial
+    wake across the 8-amp I2C buses, `cs35l41_set_cspl_mbox_cmd()` returns
+    `-ENOMSG`, the 5-cycle retry loop re-arms `WAKESRC_CTL` + `PWRMGT_CTL=0x3`,
+    and the next cycle recovers without hitting `"Timed out waking device"`.
+  - Keep stock hibernate behaviour unless power draw and suspend/resume are
+    re-verified on hardware (see `docs/audio.md`).
 - Current device state (2026-12-12): eight `Enable(0) failed: -110` per boot,
   clustered between 00:52:38 and 00:52:46, i.e. in the `POST_PMD` power-down phase
   right after card probe and before the user session; `no backend DAIs enabled`
   once at the same moment; zero during playback; zero `Wake failed`. Not worse
   than the previous kernel.
+- Device observation (CSOT, 2026-12-17, 7.3.8): before playback
+  `Enable(0) failed = 8`, `Enable(1) failed = 0`, `Wake failed = 0`. A 2 s
+  48 kHz 440 Hz stereo tone played through PipeWire 1.6.12 to the speaker sink
+  (`pw-play`, rc=0, elapsed 2.242 s); after playback the counts were unchanged
+  (8/0/0) with no new cs35l41 errors. Audible output is not verifiable remotely.
 - Rule: never re-introduce "clear `GLOBAL_EN` on timeout" (B-176 root cause 2).
 
 ### B-176 — speaker silence: the CS35L41 PLL reference clock was never configured
@@ -1316,14 +1333,63 @@ patch, and removes the list; all must fail. No device behaviour is changed.
   PixelArraySize/ActiveArea/crop; plus `Failed to create camera sensor helper
   for ov13b10/ov8856` and `No static properties`. The simple IPA falls back to
   `uncalibrated.yaml` and the front capture has a green/grey cast.
-- Root cause: the kernel sensor drivers do not implement `get_selection`
-  (V4L2_SEL_TGT_CROP_BOUNDS/CROP_DEFAULT/CROP), and libcamera 0.7.2 has no
-  `CameraSensorHelper`/static-properties entry for these sensors; no
-  EEPROM/calibration node exists in DT or driver.
-- Status: OPEN (known limitation, M3). Capture and per-camera rotation
-  metadata work (B-204); image quality needs libcamera helpers and/or sensor
-  driver selection support plus calibration data.
-- Evidence: `docs/camera-bringup.md` section 7.
+- Root cause: the kernel sensor drivers did not implement `get_selection`
+  (V4L2_SEL_TGT_NATIVE_SIZE/CROP_BOUNDS/CROP_DEFAULT/CROP), no sensor-specific
+  SoftISP tuning YAML existed under `/usr/share/libcamera/ipa/simple/`, and
+  upstream libcamera 0.7.2 has no `CameraSensorHelper`/static-properties entry
+  for these sensors; no EEPROM/calibration node exists in DT or driver.
+- Partial fix in tree (2026-12-16):
+  1. `configs/kernel/patches/0011-ov13b10-ov8856-get-selection.patch` adds
+     `.get_selection` to `drivers/media/i2c/ov13b10.c` and `ov8856.c`
+     (NATIVE_SIZE, CROP_BOUNDS, CROP_DEFAULT and per-mode CROP for both active
+     and try states, derived from each mode's `0x3800..0x3814` registers).
+  2. `configs/rootfs/usr/share/libcamera/ipa/simple/{ov13b10,ov8856}.yaml`
+     supply sensor-specific SoftISP profiles setting OmniVision's 10-bit
+     64-LSB hardware black-level pedestal (`blackLevel: 4096` in 16-bit scale)
+     so SoftISP stops guessing BLC from dark histogram tails; protected from
+     future `libcamera` collisions via `NoExtract` in
+     `configs/rootfs/etc/pacman.conf`. CCM stays disabled until real
+     ColorChecker measurements exist for these modules.
+- Verification (host, 2026-12-16): full ThinLTO `KERNEL_W=1`
+  `scripts/build-kernel.sh --rebuild` on `elish-7.3.8` succeeds (`Image`
+  49,603,072 B `0849efbc…`, `patchset` `1c8ea5fa…`, 11 patches); `0011`
+  reverses cleanly with fuzz 0 (`check-kernel-patches.sh`), passes
+  `check-kernel-quality.sh --checkpatch` (12 baselined / 0 new / 0 stale) and
+  `--w1-log` (0 warnings in patched files); `ov13b10.ko.zst` and
+  `ov8856.ko.zst` are in `modules.tar.zst` with `ov13b10_get_selection` /
+  `ov8856_get_selection` present via `llvm-nm`. Both YAML files parse cleanly
+  with PyYAML, are world-readable (`0644`), and are covered by
+  `scripts/build-rootfs.sh`'s tarball readability check.
+- Verification (device, CSOT, 2026-12-17, kernel `7.3.8 #1` `0849efbc…`,
+  package `586b9f48…`): 0 `Unable to get rectangle` ENOTTY warnings (baseline
+  had rectangle 2/1/0 for both sensors), 0 `uncalibrated.yaml` fallbacks;
+  libcamera 0.7.2 loaded `/usr/share/libcamera/ipa/simple/ov13b10.yaml` and
+  `ov8856.yaml` (version 1, BlackLevel/Awb/Adjust/Agc). `cam -c1 -p` reported
+  ov13b10 Location=1 (Back), Rotation=0, ColorFilterArrangement=1 (GRBG),
+  PixelArraySize=4208x3120, PixelArrayActiveAreas=(16,16)/4208x3120;
+  `cam -c2 -p` reported ov8856 Location=0 (Front), Rotation=180,
+  ColorFilterArrangement=3 (BGGR), PixelArraySize=3280x2464,
+  PixelArrayActiveAreas=(8,8)/3280x2464. Single-frame captures rc=0:
+  rear PPM 4200x3120 (39,312,017 B, sha256 `6f5ccd36…`, exact full-frame
+  mean 16.01, max 35, dark/covered) and front PPM 3272x2464 (24,186,641 B,
+  sha256 `d9df3712…`, exact mean 29.05, max 255); remote and local hashes
+  matched. Benign remaining warnings: `No static properties available` /
+  `Failed to create camera sensor helper`, plus the new
+  `Unsupported ancillary entity function 131074` (libcamera sees the
+  `white:flash` ancillary entity; capture unaffected).
+- Remaining (OPEN, M3): upstream/local `libcamera` `CameraSensorHelper`
+  (`AnalogueGainLinear{ 1, 0, 0, 128 }` for both sensors, matching `0x3508`
+  register scaling) and `camera_sensor_properties` (`unitCellSize = {1120,
+  1120}`), plus real CCM/AWB calibration. The post-install warm-reboot
+  black-screen hang (`B-205`, reproduced on a controlled same-slot restart;
+  unresolved and user-reported on an earlier repo kernel version) remains
+  open, so the kernel package is not yet called boot-clean. Read-only VCM
+  probe on 2026-12-17 was
+  inconclusive: `I2C_SLAVE` + SMBus `READ_BYTE` at `0x0c` on `i2c-20` during
+  a 10-frame rear stream returned `ENXIO` while `vreg_l4p` (`regulator.34`,
+  2.8 V) stayed disabled before/during/after; this does not prove the VCM is
+  absent, and no DT/module changes were made.
+- Evidence: `docs/camera-bringup.md` sections 7, 8 and 10.
 
 ### B-203 — camera flash LED is not exposed through the V4L2 flash class
 
@@ -1332,21 +1398,74 @@ patch, and removes the list; all must fail. No device behaviour is changed.
   write works (8 -> 0), but there is no V4L2 flash subdev/controls
   (`V4L2_CID_FLASH_*`), and neither sensor references the LED.
 - Root cause: `# CONFIG_V4L2_FLASH_LED_CLASS is not set`; `leds-qcom-flash`
-  only registers its v4l2_flash subdev when that class is enabled, and the
-  sensor DT nodes have no `leds` link to the LED, so no v4l2 subdev/notifier
-  connects the flash to the camera.
-- Experiment (reverted): an earlier host build added a
-  `configs/kernel/fragments/91-camera-flash.config` fragment
-  (`CONFIG_V4L2_FLASH_LED_CLASS=y`) plus a `config-requirements` assertion.
-  Enabling the Kconfig symbol alone leaves the flash's v4l2 subdev unbound
-  (no `v4l2_device`/notifier link and no sensor `leds` link), so it exposes
-  no usable devnode; the fragment and assertion were removed from the tree
-  and the earlier Image/package hashes are stale. Hardware was not changed.
-- Status: OPEN (M3). The flash LED remains usable only through
-  `/sys/class/leds/white:flash`; an application-facing V4L2 flash requires
-  wiring the sensor/`leds` link and a v4l2 notifier path, not just the
-  Kconfig symbol.
-- Evidence: `docs/camera-bringup.md` sections 7-8.
+  only registers its `v4l2_flash` subdev (`v4l2_flash_init(dev, child_node,
+  ...)`) when that class is enabled, and `camera_wide` (`ov13b10`) had no
+  `flash-leds` phandle pointing to `pm8150l_flash`'s `led-0` child node, so
+  `v4l2_async_register_subdev_sensor()` never bound the flash into `qcom-camss`.
+- Earlier experiment (reverted 2026-12-15): enabling `CONFIG_V4L2_FLASH_LED_CLASS=y`
+  alone left the flash subdev unbound with no devnode because the DT
+  `flash-leds` link was missing.
+- Fix in tree (2026-12-16):
+  1. `configs/kernel/fragments/91-camera-support.config` enables
+     `CONFIG_V4L2_FLASH_LED_CLASS=y` (and `CONFIG_VIDEO_DW9714=m` for future
+     CN3927/DW9714 VCM probing), asserted in `configs/kernel/config-requirements`
+     and `packages/local/linux-elish/PKGBUILD`. All dependencies
+     (`VIDEO_DEV=y`, `LEDS_CLASS_FLASH=y`, `LEDS_QCOM_FLASH=y`) are built-in.
+  2. `configs/kernel/patches/0010-elish-camera-flash-leds-link.patch` labels
+     `rear_flash: led-0` under `&pm8150l_flash` and adds
+     `flash-leds = <&rear_flash>;` to `camera_wide: camera@10` in
+     `sm8250-xiaomi-elish-common.dtsi`. Verified in source that `ov13b10.c`
+     calls `v4l2_async_register_subdev_sensor()`, `v4l2-fwnode.c` parses
+     `flash-leds`, `v4l2-async.c` creates the ancillary media link, and
+     `camss_subdev_notifier_complete()` skips `sd->host_priv == NULL` before
+     registering `/dev/v4l-subdevN`.
+- Verification (host, 2026-12-16): full ThinLTO `KERNEL_W=1`
+  `scripts/build-kernel.sh --rebuild` on `elish-7.3.8` succeeds (`Image`
+  49,603,072 B `0849efbc…`, `Image.gz` 16,188,801 B `5496500f…`,
+  `modules.tar.zst` 15,390,051 B, `linux-headers-7.3.8.tar.zst` 13,548,047 B,
+  `patchset` `1c8ea5fa…`, 11 patches); `check-kernel-config.sh` passes 5/5
+  (`CONFIG_V4L2_FLASH_LED_CLASS=y`, `CONFIG_VIDEO_DW9714=m`,
+  `CONFIG_LTO_CLANG_THIN=y`); `0010` passes `check-kernel-patches.sh` (fuzz 0),
+  `build-kernel.sh` placement assertions, `check-kernel-quality.sh --checkpatch`
+  (12 baselined / 0 new / 0 stale), and `--w1-log` (0 warnings in patched
+  files); `System.map` and `llvm-nm .build/kbuild/obj/vmlinux` confirm
+  `v4l2_flash_init` / `v4l2_flash_release` / `qcom_flash_led_probe` linked
+  into ThinLTO `vmlinux`; `dw9714.ko.zst` (5,253 B, ARM64) is present in
+  `modules.tar.zst`; `dtc` decompilation of both rebuilt CSOT and BOE DTBs
+  confirms `ov13b10` `flash-leds = <0xdf>` matches `pm8150l_flash` `led-0`,
+  and `dual-fuelgauge` `master-fuel-gauge` (`0x146` / `b'\x00\x00\x01F'`) and
+  `slave-fuel-gauge` (`0x147` / `b'\x00\x00\x01G'`) match
+  `configs/kernel/dtbs-check-baseline.txt` (live `dt-validate` remains pending
+  CI because `python-dtschema` is absent on the host).
+- Verification (device, CSOT, 2026-12-17, 00:26 boot, kernel `7.3.8 #1`
+  `0849efbc…`): media graph has 41 entities (baseline 40 unique +
+  `white:flash`). On that boot `white:flash` (subtype Flash) was entity 331
+  with `/dev/v4l-subdev25`; `ov13b10` was entity 329 (`/dev/v4l-subdev24`)
+  and `ov8856` entity 333 (`/dev/v4l-subdev26`). Entity IDs are not stable
+  across boots: after the manual power-cycle at 01:02 CST the boot
+  enumerated `ov13b10` as entity 331 and `white:flash` as entity 333, so
+  identify the flash by name/subtype and link flags, not by a fixed entity
+  number. `media-ctl -p` cannot render the padless ancillary link (reports
+  0 pad / 0 link); `MEDIA_IOC_G_TOPOLOGY` on `/dev/media0` showed the
+  ancillary link from the `ov13b10` source to the `white:flash` sink
+  (entities 329 -> 331 on the 00:26 boot) with flags `0x20000003`
+  `[ENABLED|IMMUTABLE|ANCILLARY]` (1 ancillary link). `v4l2-ctl -d
+  /dev/v4l-subdev25 --list-ctrls` (00:26 boot) lists the full
+  `V4L2_CID_FLASH_*` set (`led_mode`, `strobe_source`, `strobe`,
+  `stop_strobe`, `strobe_status`, `strobe_timeout`, `intensity_flash_mode`
+  12500–1500000, `intensity_torch_mode` 5000–200000 step 5000 default
+  200000, `faults` 0x9e). Brief lowest-intensity torch test: setting
+  `intensity_torch_mode=5000` + `led_mode=2` (Torch) gave `strobe_status=1`,
+  `faults=0`, `/sys/class/leds/white:flash/brightness=2` (of 255, readback
+  intensity 1568); switching `led_mode=0` (Off) returned brightness=0,
+  `strobe_status=0`, `faults=0`. No faults.
+- Status: fixed and device verified 2026-12-17 on CSOT (T2 on the 00:26
+  boot). The post-install warm-reboot black-screen hang (`B-205`, reproduced
+  on a controlled same-slot restart; unresolved and user-reported on an
+  earlier repo kernel) means the kernel package is not yet called
+  boot-clean.
+- Evidence: `docs/camera-bringup.md` sections 7, 8 and 10,
+  `docs/device-verification.md` (2026-12-17 section).
 
 ### B-204 — camera preview/photo orientation wrong in landscape UI
 
@@ -1383,8 +1502,145 @@ patch, and removes the list; all must fail. No device behaviour is changed.
   display's current transform; rotating the screen to portrait or turning
   the tablet 180° leaves the camera in the default landscape logic (upstream
   GNOME Snapshot #364). Fixing that needs an application-side change.
+- Source audit of OV8856 VFLIP (2026-12-16): elish uses 2-lane
+  `lane_2_mode_3280x2464` (`0x3820=0x80`, `0x3821=0x46`), whereas mainline
+  `ov8856_set_ctrl_vflip()` (from Intel 4-lane `3264x2448` modules) writes
+  `0x376b`, `0x5001`, `0x502e` (ignoring intermediate `ret`) and sets
+  `0x3820 |= BIT(6)|BIT(2)|BIT(1)` (`0xc6`), while also lacking
+  `V4L2_CTRL_FLAG_MODIFY_LAYOUT` and Bayer-offset (`0x3813`) compensation. Keep
+  `0009` until a minimal `0x3820` `BIT(1)|BIT(2)` + Bayer fix is tested on real
+  hardware (`docs/camera-bringup.md` section 10.4).
 - Evidence: `docs/camera-bringup.md` section 9, `docs/device-verification.md`
   camera section.
+
+### B-205 — post-install warm-reboot hang at a black screen (unresolved)
+
+**Status:** open, unresolved; reproduced on a controlled same-slot restart.
+Root cause is not established and it is not proven to be a regression of the
+new kernel/image. Do not claim the host-built kernel is boot-clean.
+
+- Symptom (device CSOT, 2026-12-17 CST): after `pacman -U` installed
+  `linux-elish` + `linux-elish-headers` 7.3.8-1 (new Image `0849efbc…`, pkg
+  `586b9f48…`; `80-elish-boot-kernel.hook` synced `/boot/vmlinuz-linux-elish`
+  and mkinitcpio rebuilt both initramfs images), `sudo -n systemctl reboot` at
+  00:14:22 CST left the tablet on a black screen with no network response for
+  more than 10 min; a manual power-cycle was required. The new kernel then
+  booted healthy at 00:26:26 (vmlinuz `0849efbc…`, initramfs `8d648111…`,
+  DTBs csot `5fb94844…` / boe `3ffb8cef…`, 0 failed units) and device tests
+  T1–T3 and T5–T7 passed; T4 was inconclusive.
+- Controlled restart retest (device CSOT, same slot, new kernel): a second
+  `sudo -n systemctl reboot` was issued at 00:48:52 CST from the healthy
+  kernel boot. The tablet again stopped responding: 9/9 ICMP checks failed
+  between 16:49:44Z and 16:57:59Z (at least 9m07s after the 00:48:52 CST
+  reboot), with no TCP:22 connection attempts observed at the host. A manual
+  power-cycle at 01:02:17 CST brought the device back; it booted healthy on
+  the same 7.3.8 #1 kernel (vmlinuz `0849efbc…` at both
+  `/usr/lib/modules/7.3.8/vmlinuz` and `/boot/vmlinuz-linux-elish`, 0 failed
+  units, media graph enumerated).
+- User report (relayed 2026-12-17): the same black-screen warm-reboot issue
+  also occurs on an earlier kernel version from this repository; the exact
+  version was not recorded. This is user-reported evidence, not a controlled
+  test here, and means the hang is not proven to be caused by the new
+  build/image.
+- Current evidence:
+  - First hang `journalctl -b -1` (5040 lines): pre-install kernel was
+    `7.3.8 #1 SMP PREEMPT Tue Dec 15 19:44:48 UTC 2026`, an Actions
+    `runner@…` Ubuntu clang 21.1.8 ThinLTO 9-patch build, not the saved
+    rollback package. Shutdown ran 00:14:22–00:14:25, stopping sessions,
+    GDM, iio, bluetooth, NetworkManager, wpa_supplicant and D-Bus; the last
+    logged line was `Stopped Load Kernel Modules.` at 00:14:25. Logging is
+    truncated when log2ram stops because `/var/log` is tmpfs, so the
+    journal cannot distinguish a late-shutdown hang from a next-boot hang;
+    there was no system-level `Reached target Shutdown`, no
+    `systemd-shutdown`, no `reboot: Restarting`, and no panic/oops in the
+    saved excerpts or current dmesg. The failed boot produced zero journal
+    entries.
+  - Controlled restart `journalctl -b -1` (6234 lines): starts on the new
+    kernel `7.3.8 (magma@sandbox) (clang version 23.1.7, LLD 23.1.7) #1 SMP
+    PREEMPT Wed Dec 16 23:10:52 CST 2026` and ends at 00:48:54 with orderly
+    service stops (user services, GDM, bluetooth, NetworkManager,
+    wpa_supplicant, D-Bus, sockets/units), then `Stopping Log2Ram...` and
+    final saved lines `Stopped Load Kernel Modules.` and
+    `Stopped Load/Save OS Random Seed.` (tail-80 redacted, 0 dropped
+    network/SSID lines). No
+    system-level Shutdown target, `systemd-shutdown`, `reboot: Restarting`,
+    panic/oops or SPMI error appears in the saved tail. Same log2ram cutoff
+    caveat: the journal cannot distinguish a late-shutdown hang from a
+    next-boot hang.
+  - `/sys/fs/pstore` is empty: ramoops is reserved at
+    `0xb0000000..0xb03fffff` (4096 KiB) but logged 445 ramoops header-error
+    messages (10 `uncorrectable error in header` + 435 `error in header, N`)
+    at 0.104–0.121 s before registering `0x400000@0xb0000000, ecc: 16`; no
+    recoverable crash console record survived the hard power-off.
+  - `qbootctl -n 1` reported slot `_b` marked successful; read-only dump:
+    `_b` Active 1, Successful 1, Bootable 1; `_a` Active 0, Successful 0,
+    Bootable 1. Slot state is intact and slot `_a` was untouched.
+  - Host package/config audit: the saved rollback pkg
+    `.build/local-pkgs/linux-elish-7.3.8-1` (`5ecfe71c…`, vmlinuz
+    `90de99b2…`, 47,833,600 B, clang 23.1.7, `#8 … Dec 15 16:28:18 CST`,
+    `CONFIG_LTO_NONE=y`) is not the baseline `3d843c8a…` (50,061,824 B,
+    Ubuntu clang 21.1.8 ThinLTO, matching `output/20261215` Image
+    `8bdd5e4a…` in size/profile). Old rollback vs new config differs only
+    in LTO/ThinLTO, `CONFIG_V4L2_FLASH_LED_CLASS=y` and
+    `CONFIG_VIDEO_DW9714=m`; new vs `output/20261215` config differs only
+    in those two camera symbols plus compiler-version symbols and
+    `CONFIG_WARN_CONTEXT_ANALYSIS=y` (clang ≥23 warning flag). Module set
+    adds only `dw9714.ko.zst`, and the built-in `v4l2-flash-led-class.o`
+    object is newly linked; DTB semantic diff is only `flash-leds = <0xdf>`
+    on `camera@10` plus phandle renumbering; initramfs hooks and
+    dependencies are unchanged.
+  - Flash-probe audit (host): `leds-qcom-flash` was already built-in, but
+    with `CONFIG_V4L2_FLASH_LED_CLASS=y` its probe calls
+    `v4l2_flash_init()` -> `v4l2_flash_init_controls()` ->
+    `v4l2_ctrl_handler_setup()` instead of the old `qcom_flash_v4l2_init()`
+    stub returning 0. Default LED_MODE NONE runs brightness 0 plus
+    `strobe_set(false)`, producing about 17 field read-modify-write calls
+    (actual SPMI writes conditional) to PM8150L flash registers `0xd340`
+    (CHAN_TIMER), `0xd343` (ITARGET), `0xd346` (MODULE_EN), `0xd347`
+    (IRESOLUTION), `0xd349` (CHAN_STROBE) and `0xd34c` (CHAN_EN), in
+    addition to the old baseline's reads (`0xd304`/`0xd305`) and final
+    `0xd3ec` TORCH_CLAMP=39 field write. Locks are `hdl->lock`,
+    `flash_data->lock`, regmap spinlock and SPMI arb raw spinlock. SPMI
+    polling (`pmic_arb_wait_for_done`) is bounded at
+    `PMIC_ARB_TIMEOUT_US=1000` iterations of `udelay(1)` (~1 ms per
+    transfer), with no completion, `msleep` or unbounded polling; the
+    worst-case error path is about 34 ms. `leds-qcom-flash` and
+    `v4l2-flash-led-class` have no reboot notifier, `.shutdown` or suspend
+    resume callback; `v4l2_flash_release()` runs only on unbind. `0010` is
+    DT-only, `0011` only adds `get_selection`, and `dw9714` is
+    unloaded/absent from DT. The audit finds no unbounded wait or blocking
+    defect that could explain a multi-minute hang, though the new early-boot
+    PMIC flash-register writes remain an untested behavioral difference.
+  - Untested diagnosis plan (documented, not run): a scratch incremental
+    `CONFIG_V4L2_FLASH_LED_CLASS=n` build can reuse `.build/kbuild/obj` via
+    a `cp -a --reflink=auto` copy, toggle the symbol in the scratch `.config`
+    with `olddefconfig`, and run `make -C .build/kbuild/src/linux-elish-7.3.8
+    O=<scratch> ARCH=arm64 LLVM=1 -j16 W=1
+    KCFLAGS="-mtune=cortex-a77" Image.gz dtbs modules` plus
+    `modules_install`; only `leds-qcom-flash.o` should recompile,
+    `v4l2-flash-led-class.o` drops out of ThinLTO `vmlinux`, and total time
+    is estimated at ~6-8 min without touching tracked files or running a
+    full `--rebuild`. **No build was run.** The host has only clang 23.1.7;
+    reproducing the Actions clang 21.1.8 ThinLTO kernel would need clang-21
+    or a workflow run, and a non-LTO clang23 test would be a full ~16-18 min
+    rebuild.
+  - Recovery: `arch-elish-prev.conf` was hardened to point at pre-install
+    DTBs extracted from the cached rollback package and saved as
+    `/boot/dtbs/qcom/sm8250-xiaomi-elish-{csot,boe}-prev.dtb` (sha256
+    `f9ce9187…` / `e8117eb4…`), together with `/boot/vmlinuz-linux-elish-prev`
+    (`3d843c8a…`) and `initramfs-linux-elish-prev.img` (`25fa26cc…`);
+    `loader.conf` default/timeout were unchanged. The cached rollback pkg
+    still installs older non-LTO `90de99b2…`, not `3d843c8a…`.
+- Status: opened 2026-12-17 after the first post-install reboot; the hang
+  reproduced on a controlled same-slot restart and the cause remains
+  unresolved. A user report says the same issue occurs on an earlier repo
+  kernel version, so a new-kernel regression is not proven. Further
+  diagnosis (serial/display capture, the scratch
+  `CONFIG_V4L2_FLASH_LED_CLASS=n` build, or an authorized older-kernel /
+  prev-entry warm-reboot control) is needed before calling any kernel
+  boot-clean.
+- Evidence: `docs/device-verification.md` (2026-12-17 section),
+  `docs/camera-bringup.md` section 10.
 
 ## Closed records kept for traceability
 

@@ -1,8 +1,18 @@
 # Sensors and cameras
 
-Both work on the device, but only up to "delivers data": auto-rotation works;
-cameras deliver RAW frames and libcamera single-frame/live capture. There is no
-autofocus and no application-level capture path.
+Both work on the device: auto-rotation is device-verified, and cameras deliver
+RAW frames, `libcamera` capture, and landscape application-level preview/photo
+capture through PipeWire + `xdg-desktop-portal` + GNOME Snapshot (`B-204`).
+On CSOT (2026-12-17), V4L2 flash (`B-203`) is device verified and sensor
+`get_selection` plus SoftISP black-level profiles (`B-202`) are partially
+device verified (remaining upstream `libcamera` helpers/CCM are open); the VCM
+read-only probe was inconclusive. Display-rotation following in Snapshot
+(`#364`), autofocus, and full color calibration remain open, and the
+post-install warm-reboot black-screen hang (`B-205`) is unresolved (reproduced
+on a controlled same-slot restart and user-reported on an earlier repo kernel
+version), so the new kernel is not claimed boot-clean. See
+[camera-bringup.md](camera-bringup.md)
+sections 7–10 for dated device evidence and M3 details.
 
 ## Sensors
 
@@ -80,13 +90,54 @@ device by themselves.
 
 ## Limits
 
-- Autofocus (CN3927 motor) and video-call pipelines are not implemented.
-- The depth sensor is unusable; mainline SM8250 has no working VFE480 processed
-  YUV/RGB output, so do not spend time on that path.
+- **Display-rotation following:** landscape UI preview/still capture in GNOME
+  Snapshot works (`0008`/`0009`, `B-204`), but Snapshot/Aperture ignores the
+  current display transform in portrait or 180° rotation (upstream GNOME
+  Snapshot #364).
+- **Autofocus (CN3927 / DW9714 VCM):** `CONFIG_VIDEO_DW9714=m` is built for
+  live device probing (`i2cdetect` / `vreg_l4p`), but `lens-focus` is not yet
+  wired in DT because an unbound actuator blocks CAMSS async completion
+  ([camera-bringup.md](camera-bringup.md) section 10.3). A read-only probe on
+  CSOT (2026-12-17, T4) was inconclusive: `0x0c` on `i2c-20` returned ENXIO
+  while `vreg_l4p` stayed disabled before/during/after a rear stream, so VCM
+  absence is not proven.
+- **Flash (`B-203`):** device verified on CSOT 2026-12-17 (T2 on the 00:26
+  boot). `CONFIG_V4L2_FLASH_LED_CLASS=y` and patch `0010`
+  (`flash-leds = <&rear_flash>`) give `white:flash` (subtype Flash;
+  `/dev/v4l-subdev25` on the 00:26 boot) an ancillary link from `ov13b10`
+  (MEDIA_IOC_G_TOPOLOGY flags `0x20000003`) and the full
+  `V4L2_CID_FLASH_*` control set; a brief lowest-intensity torch on/off test
+  passed with `faults=0`. Entity and subdev numbers are not stable across
+  boots: on the post-power-cycle 01:02 boot `ov13b10` was entity 331 and
+  `white:flash` entity 333, so identify the flash by name/subtype and link
+  flags, not fixed IDs.
+- **Calibration / image quality (`B-202`, partial):** device verified on CSOT
+  2026-12-17 (T3) for patch `0011` (`get_selection`) and SoftISP black-level
+  profiles (`ov13b10.yaml`, `ov8856.yaml`): 0 ENOTTY rectangle errors, 0
+  uncalibrated fallback, correct PixelArraySize/ActiveAreas (4208x3120 at
+  16,16 rear; 3280x2464 at 8,8 front), single-frame captures rc=0 with matching
+  remote/local hashes. Upstream `libcamera` still lacks
+  `CameraSensorHelper`/`camera_sensor_properties` entries for OV13B10/OV8856
+  (`unitCellSize = {1120, 1120}`), and ColorChecker CCM/AWB tuning is not yet
+  measured.
+- **Kernel warm-reboot hang (`B-205`, unresolved):** the first post-install
+  reboot hung at a black screen and a controlled same-slot `systemctl reboot`
+  at 00:48:52 CST reproduced it (9/9 ICMP checks failed 16:49:44Z–16:57:59Z;
+  journal `-b -1` ends 00:48:54 after log2ram stops, no Shutdown
+  target/systemd-shutdown/panic); a manual power-cycle at 01:02:17 CST booted
+  healthy. The user reports the same black-screen warm-reboot issue on an
+  earlier repo kernel version (exact version not recorded), so root cause is
+  unresolved and a new-build regression is not proven. Host flash-probe audit
+  found bounded SPMI polling (~1 ms/transfer) and no shutdown/reboot callback;
+  the scratch `CONFIG_V4L2_FLASH_LED_CLASS=n` incremental plan (~6-8 min) is
+  documented in B-205 but was not run. Recovery entry `arch-elish-prev.conf`
+  was hardened to extracted `sm8250-xiaomi-elish-{csot,boe}-prev.dtb` (csot
+  `f9ce9187…`, boe `e8117eb4…`) with prev kernel `3d843c8a…` and initramfs
+  `25fa26cc…`; cached rollback pkg `5ecfe71c…` is older non-LTO `90de99b2…`.
+- **Depth sensor:** disabled and detached (`0004`); mainline SM8250 has no
+  working VFE480 processed YUV/RGB output, so do not spend time on that path.
 - `CONFIG_DMABUF_HEAPS_SYSTEM=y` prevents the kernel from booting (three attempts,
   backlight only, then fastboot); the CMA heap alias is used instead.
-- The camera is not "daily usable": no auto-exposure or focus tuning, only RAW and
-  libcamera capture.
 
 ## References
 
