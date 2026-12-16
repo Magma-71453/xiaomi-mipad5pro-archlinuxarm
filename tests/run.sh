@@ -306,6 +306,17 @@ PY
         rc=1
     fi
 
+    # Local packages replace the repo build in place; stale directories the old
+    # package owned must be pruned when empty (libssc left
+    # /usr/lib/installed-tests/libssc unowned after moving to /usr/libexec).
+    if grep -q 'owned-elsewhere.txt' "$brootfs" \
+        && grep -q 'rmdir -- "$TREE/$stale_dir" 2>/dev/null || true' "$brootfs"; then
+        printf '  ok  local package replacement prunes stale empty owned directories\n'
+    else
+        printf '  FAIL build-rootfs.sh no longer prunes stale directories from replaced packages\n'
+        rc=1
+    fi
+
     # Audit #2: every source archive compiled into the shipped rootfs is pinned.
     local pkgbuild skips=0
     for pkgbuild in "$REPO"/packages/local/libssc/PKGBUILD "$REPO"/packages/local/iio-sensor-proxy/PKGBUILD; do

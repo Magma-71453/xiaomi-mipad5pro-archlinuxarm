@@ -1751,15 +1751,39 @@ install_local_packages() {
     # owned that this build no longer ships (3.9-1 installed the daemon under
     # /usr/lib, ours goes to /usr/libexec), then drop its record so pacman lists
     # one version.
-    bsdtar -tf "$pkg" | sort > "$STATE/new-files.txt"
+    bsdtar -tf "$pkg" | sed 's#/$##' | LC_ALL=C sort -u > "$STATE/new-files.txt"
     for old in "$TREE"/var/lib/pacman/local/"$name"-*; do
       [ -d "$old" ] || continue
       [ -f "$old/files" ] || continue
-      tail -n +2 "$old/files" | while IFS= read -r stale; do
-        [ -n "$stale" ] || continue
-        [ -d "$TREE/$stale" ] && continue
-        grep -qxF "$stale" "$STATE/new-files.txt" || rm -f "$TREE/$stale"
+      awk 'f && /^%/{exit} /^%FILES%$/{f=1; next} f && NF' "$old/files" |
+        while IFS= read -r stale; do
+          [ -n "$stale" ] || continue
+          [ -d "$TREE/$stale" ] && continue
+          grep -qxF "$stale" "$STATE/new-files.txt" || rm -f "$TREE/$stale"
+        done
+      # Drop directories the replaced package owned that are absent from the
+      # new package and not owned by any remaining package, deepest first;
+      # rmdir leaves non-empty directories untouched. Without this, moving
+      # libssc's test server from /usr/lib to /usr/libexec left an unowned
+      # empty /usr/lib/installed-tests/libssc directory in the rootfs.
+      local stale_dir other owned_elsewhere
+      owned_elsewhere=$STATE/owned-elsewhere.txt
+      : > "$owned_elsewhere"
+      for other in "$TREE"/var/lib/pacman/local/*/files; do
+        if [ "$other" = "$old/files" ]; then continue; fi
+        awk 'f && /^%/{exit} /^%FILES%$/{f=1; next} f && NF' "$other" >> "$owned_elsewhere"
       done
+      sed 's#/$##' "$owned_elsewhere" | LC_ALL=C sort -u > "$owned_elsewhere.sorted"
+      awk 'f && /^%/{exit} /^%FILES%$/{f=1; next} f && NF' "$old/files" |
+        sed 's#/$##' | LC_ALL=C sort -ru |
+        while IFS= read -r stale_dir; do
+          [ -n "$stale_dir" ] || continue
+          [ -d "$TREE/$stale_dir" ] || continue
+          if [ -L "$TREE/$stale_dir" ]; then continue; fi
+          if grep -qxF "$stale_dir" "$STATE/new-files.txt"; then continue; fi
+          if grep -qxF "$stale_dir" "$owned_elsewhere.sorted"; then continue; fi
+          rmdir -- "$TREE/$stale_dir" 2>/dev/null || true
+        done
       rm -rf "$old"
     done
     bsdtar -x -p -f "$pkg" -C "$TREE" --numeric-owner --same-owner \

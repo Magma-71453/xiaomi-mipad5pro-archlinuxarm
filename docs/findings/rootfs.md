@@ -80,3 +80,19 @@ Host loop check (2026-12-04): an 8 GiB image (`block_count=2097152`) attached to
 `fsck_rc=0`, `resize_rc=0`, ending at 16,777,216 blocks (68,719,476,736 B). That is
 host evidence; the device resize path now runs through the initcpio hook and was
 not separately captured with the U-Boot chain.
+
+## Ownership audit (2026-12-15 rootfs image)
+
+Audit of `output/20261215/gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst`
+against its embedded pacman local database (712 packages) on 2026-12-17: 136,331
+of 141,523 tar entries are package-owned. The 5,192 unowned entries are pacman
+local DB metadata (2,859), generated MIME database output (1,084), generated
+CA-trust output (686), firmware and hexagonfs (330), static `configs/rootfs`
+overlay (112), generated systemd links/masks (66), device overlay (7), generated
+dconf databases (2), the tar root entry (1), 44 other generated caches, symlinks,
+backups and empty runtime/state directories, and one stray empty directory
+`/usr/lib/installed-tests/libssc/` (bug.md B-207). No unmanaged binaries or
+libraries were found. Six DB file entries are intentional removals: four
+`/boot/dtbs/...` entries pruned by `prune_boot` and two systemd firstboot wants
+links removed by `apply_systemd`. The stray directory was fixed in
+`scripts/build-rootfs.sh` for the next build; this image was not rebuilt.

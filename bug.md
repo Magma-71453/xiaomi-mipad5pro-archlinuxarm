@@ -1671,6 +1671,38 @@ new kernel/image. Do not claim the host-built kernel is boot-clean.
   `scripts/build-rootfs.sh`, `configs/rootfs/etc/systemd/system/schedplace.service`,
   `tests/run.sh`.
 
+### B-207 — unowned empty directory left when a local package replaces a repo package
+
+**Status:** fixed in the build script; `output/20261215` still carries the empty
+directory because no rootfs rebuild was run.
+
+- Symptom (rootfs ownership audit of
+  `output/20261215/gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst`,
+  2026-12-17): every tar entry was matched against the 712 packages in the
+  embedded pacman local DB (136,331 owned of 141,523 entries). All unowned
+  entries are intentional overlay, firmware, pacman DB metadata or generated
+  caches/state except one empty directory: `/usr/lib/installed-tests/libssc/`.
+- Root cause: the rootfs build installs local `libssc` 0.4.4-3 over repo
+  `libssc` 0.4.4-1. `scripts/build-rootfs.sh` removed stale files of the
+  replaced package but skipped directory entries (`[ -d ... ] && continue`),
+  leaving `/usr/lib/installed-tests/libssc/` empty after `ssc-server` moved to
+  `/usr/libexec/installed-tests/libssc/ssc-server`.
+- Fix: `install_local_packages` now prunes directories owned by the replaced
+  package that are absent from the new package and not owned by any remaining
+  package (`owned-elsewhere.txt`), deepest first with `rmdir` so non-empty
+  directories remain. Package integrity itself was otherwise clean: 586
+  inventory packages match the DB (the 126 base bootstrap packages are omitted
+  by design), 0 duplicates/version mismatches, and six DB file entries are
+  intentional removals (four `/boot/dtbs/...` entries pruned by `prune_boot`,
+  two systemd firstboot wants links removed by `apply_systemd`).
+- Verification: scratch simulation of the extracted pruning block removed the
+  stale `libssc` directory while keeping `/usr/lib/installed-tests` and the
+  new `/usr/libexec/installed-tests/libssc`; `TMPDIR=/tmp bash tests/run.sh`
+  passes with the added static check. No full rootfs rebuild was run, so
+  `output/20261215` still contains the empty directory; it has no functional
+  effect and this is not yet retested on the device.
+- Evidence: `scripts/build-rootfs.sh`, `tests/run.sh`, `docs/findings/rootfs.md`.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |
