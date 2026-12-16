@@ -13,6 +13,8 @@
 #   中间产物全部位于 $BUILD_DIR（默认 .build/kbuild）。
 # =============================================================================
 set -euo pipefail
+# Never emit world-writable modules/headers if invoked under a permissive umask.
+umask 022
 
 STAGE="init"
 trap 'rc=$?; echo "[build-kernel] FAILED stage=${STAGE} rc=${rc}" >&2; echo "[build-kernel] see logs under ${BUILD_DIR:-?}" >&2' ERR
@@ -299,6 +301,60 @@ apply_patches() {
       END { exit((ok["boe"] && ok["csot"]) ? 0 : 1) }
     ' "$SRC_DIR/drivers/gpu/drm/panel/panel-novatek-nt36523.c" ||
       die "elish panel modes are not using DIV_ROUND_UP(..., 1000) for 120 Hz clock (bug.md B-171)"
+  fi
+  if [ -f "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi" ]; then
+    awk '
+      function delta(s,    o, c) {
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        return o - c
+      }
+      {
+        d = delta($0)
+        if (!cam_depth && /^[[:space:]]*camera_wide: camera@10[[:space:]]*\{/) {
+          cam_depth = d
+          next
+        }
+        if (cam_depth > 0) {
+          if (cam_depth == 1 && /^[[:space:]]*flash-leds = <&rear_flash>;/)
+            has_link = 1
+          cam_depth += d
+          if (cam_depth < 0) cam_depth = 0
+        }
+        if (!flash_depth && /^[[:space:]]*&pm8150l_flash[[:space:]]*\{/) {
+          flash_depth = d
+          next
+        }
+        if (flash_depth > 0) {
+          if (flash_depth == 1 && /^[[:space:]]*rear_flash: led-0[[:space:]]*\{/)
+            has_led = 1
+          flash_depth += d
+          if (flash_depth < 0) flash_depth = 0
+        }
+      }
+      END { exit((has_link && has_led) ? 0 : 1) }
+    ' "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi" ||
+      die "camera_wide is missing flash-leds = <&rear_flash> or pm8150l_flash is missing rear_flash label (patch 0010, bug.md B-203)"
+  fi
+  if [ -f "$SRC_DIR/drivers/media/i2c/ov13b10.c" ]; then
+    awk '
+      /^static int ov13b10_get_selection\(/ { has_fn = 1 }
+      /^static const struct v4l2_subdev_pad_ops ov13b10_pad_ops[[:space:]]*=/ { in_ops = 1; next }
+      in_ops && /^\};/ { in_ops = 0 }
+      in_ops && /^[[:space:]]*\.get_selection = ov13b10_get_selection,/ { has_op = 1 }
+      END { exit((has_fn && has_op) ? 0 : 1) }
+    ' "$SRC_DIR/drivers/media/i2c/ov13b10.c" ||
+      die "ov13b10.c is missing ov13b10_get_selection implementation or pad_ops wiring (patch 0011, bug.md B-202)"
+  fi
+  if [ -f "$SRC_DIR/drivers/media/i2c/ov8856.c" ]; then
+    awk '
+      /^static int ov8856_get_selection\(/ { has_fn = 1 }
+      /^static const struct v4l2_subdev_pad_ops ov8856_pad_ops[[:space:]]*=/ { in_ops = 1; next }
+      in_ops && /^\};/ { in_ops = 0 }
+      in_ops && /^[[:space:]]*\.get_selection = ov8856_get_selection,/ { has_op = 1 }
+      END { exit((has_fn && has_op) ? 0 : 1) }
+    ' "$SRC_DIR/drivers/media/i2c/ov8856.c" ||
+      die "ov8856.c is missing ov8856_get_selection implementation or pad_ops wiring (patch 0011, bug.md B-202)"
   fi
 }
 

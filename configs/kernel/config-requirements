@@ -10,5 +10,9 @@ CONFIG_SECURITY_LANDLOCK=y
 # GPU 冷却设备注册（DTS 的 gpu-top/bottom-thermal passive trip 依赖它）
 CONFIG_DEVFREQ_THERMAL=y
 
+# 相机 V4L2 闪光灯类与 CN3927/DW9714 对焦马达模块（B-203 / camera M3）
+CONFIG_V4L2_FLASH_LED_CLASS=y
+CONFIG_VIDEO_DW9714=m
+
 # ThinLTO 内核（configs/kernel/fragments/95-elish-thinlto.config）
 CONFIG_LTO_CLANG_THIN=y

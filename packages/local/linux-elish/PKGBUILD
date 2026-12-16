@@ -95,12 +95,26 @@ prepare() {
 	make O=. ARCH=arm64 LLVM=1 olddefconfig
 	# Keep in sync with configs/kernel/config-requirements so a standalone
 	# on-device rebuild refuses a config that lost these symbols.
-	grep -qx 'CONFIG_SECURITY_LANDLOCK=y' .config ||
+	grep -qx 'CONFIG_SECURITY_LANDLOCK=y' .config || {
 		error "CONFIG_SECURITY_LANDLOCK=y missing (pacman download sandbox)"
-	grep -qx 'CONFIG_DEVFREQ_THERMAL=y' .config ||
+		return 1
+	}
+	grep -qx 'CONFIG_DEVFREQ_THERMAL=y' .config || {
 		error "CONFIG_DEVFREQ_THERMAL=y missing (GPU cooling device)"
-	grep -qx 'CONFIG_LTO_CLANG_THIN=y' .config ||
+		return 1
+	}
+	grep -qx 'CONFIG_V4L2_FLASH_LED_CLASS=y' .config || {
+		error "CONFIG_V4L2_FLASH_LED_CLASS=y missing (camera V4L2 flash class)"
+		return 1
+	}
+	grep -qx 'CONFIG_VIDEO_DW9714=m' .config || {
+		error "CONFIG_VIDEO_DW9714=m missing (camera VCM actuator module)"
+		return 1
+	}
+	grep -qx 'CONFIG_LTO_CLANG_THIN=y' .config || {
 		error "CONFIG_LTO_CLANG_THIN=y missing (ThinLTO)"
+		return 1
+	}
 }
 
 build() {

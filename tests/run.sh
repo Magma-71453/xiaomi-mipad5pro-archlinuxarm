@@ -129,6 +129,72 @@ static_checks() {
         rc=1
     fi
 
+    local camfrag="$REPO/configs/kernel/fragments/91-camera-support.config"
+    if [ -f "$camfrag" ] \
+        && grep -qx 'CONFIG_V4L2_FLASH_LED_CLASS=y' "$camfrag" \
+        && grep -qx 'CONFIG_VIDEO_DW9714=m' "$camfrag"; then
+        printf '  ok  kernel fragment enables V4L2 flash class and DW9714 VCM module (B-203)\n'
+    else
+        printf '  FAIL configs/kernel/fragments/91-camera-support.config missing CONFIG_V4L2_FLASH_LED_CLASS=y or CONFIG_VIDEO_DW9714=m\n'
+        rc=1
+    fi
+
+    if grep -qx 'umask 022' "$REPO/scripts/build-kernel.sh" \
+        && grep -q 'flash-leds = <&rear_flash>;' "$REPO/scripts/build-kernel.sh" \
+        && grep -q 'ov13b10_get_selection' "$REPO/scripts/build-kernel.sh" \
+        && grep -q 'ov8856_get_selection' "$REPO/scripts/build-kernel.sh"; then
+        printf '  ok  build-kernel.sh sets umask 022 and enforces 0010/0011 post-patch structural guards\n'
+    else
+        printf '  FAIL scripts/build-kernel.sh missing umask 022 or 0010/0011 post-patch guards\n'
+        rc=1
+    fi
+
+    # Keep standalone linux-elish PKGBUILD prepare() config assertions in sync
+    # with configs/kernel/config-requirements and ensure each check fails closed
+    # (makepkg's error() prints to stderr and returns 0, so `|| error` does not
+    # abort prepare()).
+    local kreq="$REPO/configs/kernel/config-requirements"
+    local kpkg="$REPO/packages/local/linux-elish/PKGBUILD"
+    if python3 - "$kreq" "$kpkg" <<'PY'; then
+import re, sys
+reqs = []
+for raw in open(sys.argv[1]):
+    line = raw.split("#", 1)[0].strip()
+    if line:
+        reqs.append(line)
+pkg = open(sys.argv[2]).read()
+m = re.search(r'^prepare\(\)\s*\{(.*?)^\}', pkg, re.M | re.S)
+if not m:
+    sys.exit("prepare() not found in PKGBUILD")
+body = m.group(1)
+missing = []
+nonfatal = []
+for req in reqs:
+    pat = re.compile(
+        r"grep\s+-qx\s+'" + re.escape(req) + r"'\s+\.config\s*\|\|\s*\{([^}]*)\}",
+        re.S,
+    )
+    bm = pat.search(body)
+    if not bm:
+        if f"grep -qx '{req}' .config" in body:
+            nonfatal.append(req)
+        else:
+            missing.append(req)
+    elif "return 1" not in bm.group(1):
+        nonfatal.append(req)
+if missing or nonfatal:
+    if missing:
+        print("missing from PKGBUILD prepare():", ", ".join(missing), file=sys.stderr)
+    if nonfatal:
+        print("non-fatal check in PKGBUILD prepare() (missing return 1):", ", ".join(nonfatal), file=sys.stderr)
+    sys.exit(1)
+PY
+        printf '  ok  linux-elish PKGBUILD prepare() fails closed on all config-requirements symbols\n'
+    else
+        printf '  FAIL linux-elish PKGBUILD prepare() config-requirements parity / fail-closed check\n'
+        rc=1
+    fi
+
     local pconf="$REPO/configs/rootfs/etc/pacman.conf"
     if grep -Eq '^IgnorePkg\s*=.*\blinux\b.*\blinux-headers\b' "$pconf" \
         && grep -Eq '^NoExtract\s*=.*usr/share/alsa/ucm2/Xiaomi/elish/\*' "$pconf" \
