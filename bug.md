@@ -1642,6 +1642,35 @@ new kernel/image. Do not claim the host-built kernel is boot-clean.
 - Evidence: `docs/device-verification.md` (2026-12-17 section),
   `docs/camera-bringup.md` section 10.
 
+### B-206 — compile freeze and hard reset with thread placement; schedplace masked in shipped rootfs
+
+**Status:** open; user-reported, not reproduced or root-caused on the device.
+
+- Symptom (user report, 2026-12-17): compiling software on the tablet with
+  `schedplace` active froze the system; recovery required a forced hard reset,
+  which then left software corrupted. The user asked for thread placement to
+  be disabled in the build. It is not yet proven whether the daemon, the
+  `compile-keep`/cpuset rules or another compile-time factor caused the
+  freeze; B-198 previously fixed compile threads being placed on little cores.
+- Fix (build configuration): `schedplace.service` is no longer enabled by
+  `scripts/build-rootfs.sh`; the unit is masked to `/dev/null`
+  (`configs/rootfs/etc/systemd/system/schedplace.service` plus
+  `apply_systemd`), stale `*.wants`/`*.requires` links are removed, and
+  `verify_rootfs_payload` fails closed if the mask or cleanup regresses. The
+  binary, config and unit remain installed for manual opt-in after unmasking.
+  `output/20261215` (built before this change) still contains
+  `multi-user.target.wants/schedplace.service`; a new rootfs build or a device
+  sync of the mask is needed.
+- Verification (host): `TMPDIR=/tmp bash tests/run.sh` reports `9 step(s),
+  0 failed` including `ok schedplace.service masked to /dev/null in overlay and
+  build-rootfs.sh (B-206)`; `bash -n scripts/build-rootfs.sh tests/run.sh`
+  passes. Not verified on device: masking the unit, compiling without
+  schedplace and confirming no freeze, forced reset or corruption remain
+  pending, as does reproducing the original freeze.
+- Evidence: `docs/build-performance.md`, `perf/schedplace/README.md`,
+  `scripts/build-rootfs.sh`, `configs/rootfs/etc/systemd/system/schedplace.service`,
+  `tests/run.sh`.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |

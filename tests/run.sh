@@ -291,6 +291,21 @@ PY
         rc=1
     fi
 
+    # B-206: schedplace.service is masked in the shipped rootfs. Heavy compiles
+    # were user-reported to freeze and force hard resets with it enabled, so it
+    # stays installed only for manual opt-in and must never be enabled by the build.
+    local scp_overlay="$REPO/configs/rootfs/etc/systemd/system/schedplace.service"
+    if [ -L "$scp_overlay" ] && [ "$(readlink "$scp_overlay")" = /dev/null ] \
+        && grep -q 'ln -sfn /dev/null "$unit_dir/schedplace.service"' "$brootfs" \
+        && ! sed -n '/for u in NetworkManager\.service/,/; do$/p' "$brootfs" | grep -q 'schedplace\.service' \
+        && grep -q 'die "schedplace.service is not masked to /dev/null"' "$brootfs" \
+        && grep -q 'die "stale schedplace.service enablement link present: $stale"' "$brootfs"; then
+        printf '  ok  schedplace.service masked to /dev/null in overlay and build-rootfs.sh (B-206)\n'
+    else
+        printf '  FAIL schedplace.service must be masked to /dev/null and never enabled by build-rootfs.sh (B-206)\n'
+        rc=1
+    fi
+
     # Audit #2: every source archive compiled into the shipped rootfs is pinned.
     local pkgbuild skips=0
     for pkgbuild in "$REPO"/packages/local/libssc/PKGBUILD "$REPO"/packages/local/iio-sensor-proxy/PKGBUILD; do

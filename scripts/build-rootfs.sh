@@ -1067,7 +1067,7 @@ apply_systemd() {
            gdm.service wlp-mac.service wlp-mac.timer \
            elish-bt-mac.timer elish-bt-autoconnect.timer \
            log2ram.service elish-pacman-keyring.service elish-pacman-keyring.timer \
-           schedplace.service elish-powerprofiles.service upower.service \
+           elish-powerprofiles.service upower.service \
            elish-abl-mark-success.service; do
     systemd_enable "$u"
   done
@@ -1098,6 +1098,20 @@ apply_systemd() {
   ln -sfn /dev/null "$unit_dir/fstrim.timer"
   ln -sfn /dev/null "$unit_dir/systemd-time-wait-sync.service"
   ln -sfn /dev/null "$unit_dir/systemd-networkd-wait-online.service"
+  # Thread placement daemon disabled by default (bug.md B-206): user-reported
+  # compile freezes, hard resets and software corruption. The binary, config and
+  # unit stay installed so manual opt-in is still possible after unmasking.
+  ln -sfn /dev/null "$unit_dir/schedplace.service"
+  local schedplace_link
+  for schedplace_link in "$unit_dir"/*.wants/schedplace.service \
+                         "$TREE/usr/lib/systemd/system"/*.wants/schedplace.service \
+                         "$unit_dir"/*.requires/schedplace.service \
+                         "$TREE/usr/lib/systemd/system"/*.requires/schedplace.service; do
+    if [ -L "$schedplace_link" ]; then
+      rm -- "$schedplace_link"
+      log "removed schedplace enablement: $schedplace_link"
+    fi
+  done
   # Redundant here: NetworkManager manages the only link (networkd reports it
   # unmanaged), chronyd keeps the clock, and there is no systemd-boot, TPM, homed
   # user or sysext/confext. Masking also stops a package upgrade from re-enabling
@@ -1159,6 +1173,7 @@ apply_systemd() {
   log "GDM enabled: $(readlink "$unit_dir/display-manager.service")"
   log "default target: $(readlink "$unit_dir/default.target")"
   log "fstrim.timer masked"
+  log "schedplace.service masked (thread placement disabled by default)"
 }
 
 install_modules() {
@@ -1845,7 +1860,7 @@ PYEOF
 # The full image and Actions use the same final-tree checks. Partial builds may
 # omit the kernel, device overlay or local packages explicitly.
 verify_rootfs_payload() {
-  local inventory=$TREE/etc/elish-packages.txt pkg file
+  local inventory=$TREE/etc/elish-packages.txt pkg file stale
   if [ "$SKIP_LOCAL_PKGS" -eq 0 ]; then
     for pkg in libssc iio-sensor-proxy libgtop; do
       grep -Eq "^$pkg [^ ]+ local$" "$inventory" || die "missing local package: $pkg"
@@ -1865,6 +1880,11 @@ verify_rootfs_payload() {
     done
     [ -s "$TREE/usr/lib/systemd/system/schedplace.service" ] || die "missing schedplace.service"
   fi
+  [ "$(readlink "$TREE/etc/systemd/system/schedplace.service" 2>/dev/null)" = /dev/null ] \
+    || die "schedplace.service is not masked to /dev/null"
+  stale=$(find "$TREE/etc/systemd/system" "$TREE/usr/lib/systemd/system" \
+    -mindepth 2 -type l -name schedplace.service 2>/dev/null | head -n 1 || true)
+  [ -z "$stale" ] || die "stale schedplace.service enablement link present: $stale"
   grep -q '^rtkit ' "$inventory" || die "missing rtkit package"
   # Optional self-hosted [elish] entry (docs/pacman-repo.md). Handled by
   # apply_elish_pacman_repo: auto-enabled only when a repository URL is set or

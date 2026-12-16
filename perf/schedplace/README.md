@@ -80,8 +80,13 @@ On the device (with `sudo`), observe in dry-run mode before enabling:
 
 ```sh
 sudo schedplace --once --dry-run --config /etc/schedplace/schedplace.conf
+sudo systemctl unmask schedplace.service
 sudo systemctl enable --now schedplace
 sudo systemctl kill -s USR1 schedplace && journalctl -u schedplace -n 40 --no-pager
 ```
+
+In the shipped rootfs the unit is masked to `/dev/null` by default because of a
+user-reported compile freeze, hard reset and software corruption (bug.md B-206);
+unmask with `sudo systemctl unmask schedplace.service` before enabling.
 
 Acceptance criteria: `decisions` increases as GNOME render/input threads run, and `refused_writes` stays at `0`.

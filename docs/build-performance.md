@@ -45,13 +45,23 @@ for t in /proc/*/task/*; do c=$(cat "$t/comm" 2>/dev/null) || continue;
   case "$c" in gnome-shell*|Mutter*|KMS*|gsd-*) echo "$c";; esac; done | sort | uniq -c | sort -rn
 ```
 
-Observe before enabling on the device:
+Observe before enabling on the device (manual opt-in only, after unmasking):
 
 ```sh
 sudo schedplace --once --dry-run --config /etc/schedplace/schedplace.conf
+sudo systemctl unmask schedplace.service
 sudo systemctl enable --now schedplace
 sudo systemctl kill -s USR1 schedplace && journalctl -u schedplace -n 40 --no-pager
 ```
+
+`schedplace.service` is **masked in the shipped rootfs by default**
+(`/etc/systemd/system/schedplace.service -> /dev/null`, enforced by
+`scripts/build-rootfs.sh`) because a user reported compile freezes, forced hard
+resets and software corruption with thread placement active (B-206); the root
+cause has not been independently reproduced on the device. The binary, config
+and unit stay installed, but the commands above are manual opt-in only: unmask
+first (`sudo systemctl unmask schedplace.service`), enable, and verify on the
+device. Re-enabling on the device is pending verification.
 
 Criterion: `decisions` grows with GNOME render/input threads while
 `refused_writes` stays 0. The daemon opens the cpuset controller itself, so a
