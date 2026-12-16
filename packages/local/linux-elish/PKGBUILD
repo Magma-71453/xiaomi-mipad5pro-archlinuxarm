@@ -145,9 +145,9 @@ package_linux-elish() {
 	# .ko.zst form). The symlinks modules_install adds are dropped: the build
 	# tree they point at does not exist on the tablet.
 	if [[ -n ${ELISH_PREBUILT_DIR:-} ]]; then
-		cp -a "$prebuilt/modinstall/lib/modules/$_krel/." "$pkgdir/usr/lib/modules/$_krel/"
+		cp -a --no-preserve=ownership "$prebuilt/modinstall/lib/modules/$_krel/." "$pkgdir/usr/lib/modules/$_krel/"
 	else
-		cp -a "$srcdir/modstage/lib/modules/$_krel/." "$pkgdir/usr/lib/modules/$_krel/"
+		cp -a --no-preserve=ownership "$srcdir/modstage/lib/modules/$_krel/." "$pkgdir/usr/lib/modules/$_krel/"
 	fi
 	rm -f "$pkgdir/usr/lib/modules/$_krel/"{build,source}
 
@@ -182,14 +182,14 @@ package_linux-elish-headers() {
 
 	install -d "$pkgdir/usr/lib/modules/$_krel" "$pkgdir/usr/src"
 	if [[ -n ${ELISH_PREBUILT_DIR:-} ]]; then
-		cp -a "$headers/." "$pkgdir/usr/lib/modules/$_krel/build/"
+		cp -a --no-preserve=ownership "$headers/." "$pkgdir/usr/lib/modules/$_krel/build/"
 	else
 		# In-tree build: ship the generated-tree pieces the headers tarball
 		# would have carried, not the whole 1.8 GiB source tree.
 		install -d "$pkgdir/usr/lib/modules/$_krel/build"
-		cp -a Makefile .config Module.symvers include scripts arch/arm64/Makefile \
+		cp -a --no-preserve=ownership Makefile .config Module.symvers include scripts arch/arm64/Makefile \
 			arch/arm64/include "$pkgdir/usr/lib/modules/$_krel/build/"
-		cp -a "$srcdir/hdrstage/usr/include" "$pkgdir/usr/lib/modules/$_krel/build/"
+		cp -a --no-preserve=ownership "$srcdir/hdrstage/usr/include" "$pkgdir/usr/lib/modules/$_krel/build/"
 	fi
 	ln -s "../lib/modules/$_krel/build" "$pkgdir/usr/src/linux-elish"
 }
