@@ -139,6 +139,32 @@ static_checks() {
         rc=1
     fi
 
+    local dbgfrag="$REPO/configs/kernel/fragments/92-debug-observability.config"
+    local dbgunit="$REPO/configs/rootfs/etc/systemd/system/elish-debug.service"
+    local dbgbin="$REPO/configs/rootfs/usr/local/bin/elish-debug-mode"
+    local dbgnm="$REPO/configs/rootfs/etc/NetworkManager/conf.d/20-usb0-unmanaged.conf"
+    if [ -f "$dbgfrag" ] \
+        && grep -qx 'CONFIG_DETECT_HUNG_TASK=y' "$dbgfrag" \
+        && grep -qx 'CONFIG_DETECT_HUNG_TASK_BLOCKER=y' "$dbgfrag" \
+        && grep -qx 'CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=0' "$dbgfrag" \
+        && grep -qx 'CONFIG_U_SERIAL_CONSOLE=y' "$dbgfrag" \
+        && grep -qx 'CONFIG_NETCONSOLE=m' "$dbgfrag" \
+        && grep -qx 'CONFIG_NETCONSOLE_DYNAMIC=y' "$dbgfrag" \
+        && [ -f "$dbgunit" ] \
+        && grep -qx 'ConditionKernelCommandLine=elish.debug=1' "$dbgunit" \
+        && [ -x "$dbgbin" ] && bash -n "$dbgbin" \
+        && [ -f "$dbgnm" ] && grep -q 'interface-name:usb0' "$dbgnm" \
+        && [ "$(stat -c %a "$dbgfrag")" = 644 ] \
+        && [ "$(stat -c %a "$dbgunit")" = 644 ] \
+        && [ "$(stat -c %a "$dbgbin")" = 755 ] \
+        && [ "$(stat -c %a "$dbgnm")" = 644 ] \
+        && grep -q 'elish-debug\.service' "$REPO/scripts/build-rootfs.sh"; then
+        printf '  ok  debug mode observability fragment, cmdline-gated service, USB ACM/ECM + netconsole helper wired\n'
+    else
+        printf '  FAIL debug mode kernel fragment, elish-debug.service, elish-debug-mode or build-rootfs wiring incomplete\n'
+        rc=1
+    fi
+
     local camyaml camyaml_ok=1
     for camyaml in ov13b10.yaml ov8856.yaml; do
         local yp="$REPO/configs/rootfs/usr/share/libcamera/ipa/simple/$camyaml"

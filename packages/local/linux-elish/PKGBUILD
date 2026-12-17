@@ -111,6 +111,42 @@ prepare() {
 		error "CONFIG_VIDEO_DW9714=m missing (camera VCM actuator module)"
 		return 1
 	}
+	grep -qx 'CONFIG_DETECT_HUNG_TASK=y' .config || {
+		error "CONFIG_DETECT_HUNG_TASK=y missing (debug mode D-state hang detector)"
+		return 1
+	}
+	grep -qx 'CONFIG_DETECT_HUNG_TASK_BLOCKER=y' .config || {
+		error "CONFIG_DETECT_HUNG_TASK_BLOCKER=y missing (debug mode lock-holder backtrace)"
+		return 1
+	}
+	grep -qx 'CONFIG_WQ_WATCHDOG=y' .config || {
+		error "CONFIG_WQ_WATCHDOG=y missing (debug mode workqueue stall detector)"
+		return 1
+	}
+	grep -qx 'CONFIG_SOFTLOCKUP_DETECTOR=y' .config || {
+		error "CONFIG_SOFTLOCKUP_DETECTOR=y missing (debug mode softlockup detector)"
+		return 1
+	}
+	grep -qx 'CONFIG_HARDLOCKUP_DETECTOR=y' .config || {
+		error "CONFIG_HARDLOCKUP_DETECTOR=y missing (debug mode hardlockup detector)"
+		return 1
+	}
+	grep -qx 'CONFIG_ARM64_PSEUDO_NMI=y' .config || {
+		error "CONFIG_ARM64_PSEUDO_NMI=y missing (debug mode GICv3 pseudo-NMI backtrace)"
+		return 1
+	}
+	grep -qx 'CONFIG_U_SERIAL_CONSOLE=y' .config || {
+		error "CONFIG_U_SERIAL_CONSOLE=y missing (debug mode USB CDC-ACM kernel console)"
+		return 1
+	}
+	grep -qx 'CONFIG_NETCONSOLE=m' .config || {
+		error "CONFIG_NETCONSOLE=m missing (debug mode netconsole module)"
+		return 1
+	}
+	grep -qx 'CONFIG_NETCONSOLE_DYNAMIC=y' .config || {
+		error "CONFIG_NETCONSOLE_DYNAMIC=y missing (debug mode configfs netconsole)"
+		return 1
+	}
 	grep -qx 'CONFIG_LTO_CLANG_THIN=y' .config || {
 		error "CONFIG_LTO_CLANG_THIN=y missing (ThinLTO)"
 		return 1

@@ -195,7 +195,7 @@ field_of() { # $1=file $2=key
   awk -v key="$2" '$1 == key { sub(/^[^ \t]+[ \t]+/, ""); print; exit }' "$1"
 }
 
-check_entry() { # $1=img $2=entry basename $3=panel $4=normal|fallback
+check_entry() { # $1=img $2=entry basename $3=panel $4=normal|fallback|debug
   local img=$1 entry=$2 panel=$3 kind=$4 src="$WORK/$2.txt"
   local want_initrd="/initramfs-linux-elish.img"
   [ "$kind" = fallback ] && want_initrd="/initramfs-linux-elish-fallback.img"
@@ -224,6 +224,30 @@ check_entry() { # $1=img $2=entry basename $3=panel $4=normal|fallback
   case " $options " in
     *" root=/dev/"*) die "$img: $entry uses a device root instead of PARTLABEL=linux" ;;
   esac
+  if [ "$kind" = debug ]; then
+    case " $options " in
+      *" elish.debug=1 "*) ;;
+      *) die "$img: $entry is missing elish.debug=1 (options: $options)" ;;
+    esac
+    case " $options " in
+      *" console=ttyGS0,115200 "*) ;;
+      *) die "$img: $entry is missing console=ttyGS0,115200 (options: $options)" ;;
+    esac
+    case " $options " in
+      *" irqchip.gicv3_pseudo_nmi=1 "*) ;;
+      *) die "$img: $entry is missing irqchip.gicv3_pseudo_nmi=1 (options: $options)" ;;
+    esac
+    case " $options " in
+      *" nowatchdog "*) die "$img: debug entry $entry must not set nowatchdog" ;;
+    esac
+  else
+    case " $options " in
+      *" elish.debug=1 "*) die "$img: non-debug entry $entry must not set elish.debug=1" ;;
+    esac
+    case " $options " in
+      *" irqchip.gicv3_pseudo_nmi=1 "*) die "$img: non-debug entry $entry must not set irqchip.gicv3_pseudo_nmi=1" ;;
+    esac
+  fi
 }
 
 check_image() { # $1=image [$2=expected size MiB]
@@ -255,8 +279,10 @@ check_image() { # $1=image [$2=expected size MiB]
            /dtbs/qcom/sm8250-xiaomi-elish-csot.dtb \
            /dtbs/qcom/sm8250-xiaomi-elish-boe.dtb \
            /loader/entries/arch-elish-csot.conf \
+           /loader/entries/arch-elish-csot-debug.conf \
            /loader/entries/arch-elish-csot-fallback.conf \
            /loader/entries/arch-elish-boe.conf \
+           /loader/entries/arch-elish-boe-debug.conf \
            /loader/entries/arch-elish-boe-fallback.conf; do
     img_has "$img" "::$f" || die "$img: missing $f"
   done
@@ -305,6 +331,7 @@ PY
   local panel
   for panel in csot boe; do
     check_entry "$img" "arch-elish-$panel.conf" "$panel" normal
+    check_entry "$img" "arch-elish-$panel-debug.conf" "$panel" debug
     check_entry "$img" "arch-elish-$panel-fallback.conf" "$panel" fallback
   done
 

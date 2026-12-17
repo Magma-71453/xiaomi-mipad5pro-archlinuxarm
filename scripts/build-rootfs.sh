@@ -1068,7 +1068,7 @@ apply_systemd() {
            elish-bt-mac.timer elish-bt-autoconnect.timer \
            log2ram.service elish-pacman-keyring.service elish-pacman-keyring.timer \
            elish-powerprofiles.service upower.service \
-           elish-abl-mark-success.service; do
+           elish-abl-mark-success.service elish-debug.service; do
     systemd_enable "$u"
   done
   if [ -x "$TREE/usr/bin/hexagonrpcd" ]; then
@@ -1904,6 +1904,19 @@ verify_rootfs_payload() {
     done
     [ -s "$TREE/usr/lib/systemd/system/schedplace.service" ] || die "missing schedplace.service"
   fi
+  # Debug Mode overlay is cmdline-gated, but its files, modes, ownership and
+  # systemd enablement must always be present in the assembled tree.
+  for file in etc/elish-debug.conf etc/NetworkManager/conf.d/20-usb0-unmanaged.conf \
+              etc/systemd/system/elish-debug.service; do
+    [ -s "$TREE/$file" ] || die "missing /$file"
+    [ "$(stat -c '%u:%g %a' -- "$TREE/$file")" = "0:0 644" ] \
+      || die "/$file must be 0644 root:root (got $(stat -c '%u:%g %a' -- "$TREE/$file"))"
+  done
+  [ -x "$TREE/usr/local/bin/elish-debug-mode" ] || die "missing executable /usr/local/bin/elish-debug-mode"
+  [ "$(stat -c '%u:%g %a' -- "$TREE/usr/local/bin/elish-debug-mode")" = "0:0 755" ] \
+    || die "/usr/local/bin/elish-debug-mode must be 0755 root:root"
+  [ -L "$TREE/etc/systemd/system/multi-user.target.wants/elish-debug.service" ] \
+    || die "elish-debug.service is not enabled in multi-user.target.wants"
   [ "$(readlink "$TREE/etc/systemd/system/schedplace.service" 2>/dev/null)" = /dev/null ] \
     || die "schedplace.service is not masked to /dev/null"
   stale=$(find "$TREE/etc/systemd/system" "$TREE/usr/lib/systemd/system" \

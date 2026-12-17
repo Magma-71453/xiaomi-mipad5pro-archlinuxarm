@@ -3,8 +3,8 @@
 # make-esp-image.sh — build the flashable FAT32 ESP (systemd-boot) for elish.
 #
 # The image is written to the FAT partition boot_b/Linux ESP and holds only what
-# systemd-boot needs: EFI/BOOT/BOOTAA64.EFI, loader.conf, one entry per panel
-# variant (plus a fallback entry each) and the kernel payload it boots.
+# systemd-boot needs: EFI/BOOT/BOOTAA64.EFI, loader.conf, normal/debug/fallback
+# entries per panel variant and the kernel payload it boots.
 #
 # Rootless: mkfs.fat on a plain file + mtools (mmd/mcopy/mdir). If dosfstools or
 # mtools is missing on the host, the x86_64 Arch packages are fetched into
@@ -196,22 +196,37 @@ ensure_tools() {
 }
 
 # --------------------------------------------------------------- payload -----
-write_loader_conf() { # $1=dest  $2=default entry
-  # timeout 1 (was 3): the 3 s systemd-boot menu countdown was pure boot delay;
-  # any key press still stops the countdown and opens the menu (panel choice,
-  # fallback entry). Do not set 0 if the BOE entry must stay reachable by key.
-  printf 'default %s\ntimeout 1\nconsole-mode max\neditor no\n' "$2" >"$1"
+DAILY_CMDLINE_EXTRA="nowatchdog workqueue.watchdog_thresh=0"
+DEBUG_CMDLINE_EXTRA="elish.debug=1 ignore_loglevel irqchip.gicv3_pseudo_nmi=1 workqueue.watchdog_thresh=30 sysrq_always_enabled systemd.debug-shell=1"
+
+build_daily_cmdline() {
+  printf '%s %s' "$CMDLINE" "$DAILY_CMDLINE_EXTRA"
 }
 
-write_entry() { # $1=dest $2=title $3=initrd basename $4=panel
-  local initrd_line=""
+build_debug_cmdline() {
+  local base="$CMDLINE"
+  case " $base " in
+    *" console=tty0 "*) base="${base/console=tty0/console=ttyGS0,115200 console=tty0}" ;;
+    *) base="$base console=ttyGS0,115200 console=tty0" ;;
+  esac
+  printf '%s %s' "$base" "$DEBUG_CMDLINE_EXTRA"
+}
+
+write_loader_conf() { # $1=dest  $2=default entry
+  # Default boots standard daily mode; timeout 3 gives enough time on the
+  # tablet menu (Volume-Up / keyboard) to select debug mode manually.
+  printf 'default %s\ntimeout 3\nconsole-mode max\neditor no\n' "$2" >"$1"
+}
+
+write_entry() { # $1=dest $2=title $3=initrd basename $4=panel [$5=options]
+  local initrd_line="" opts="${5:-$(build_daily_cmdline)}"
   [ -n "$3" ] && initrd_line="initrd $3"$'\n'
   {
     printf 'title   %s\n' "$2"
     printf 'linux   /vmlinuz-linux-elish\n'
     printf '%s' "$initrd_line"
     printf 'devicetree /dtbs/qcom/sm8250-xiaomi-elish-%s.dtb\n' "$4"
-    printf 'options %s\n' "$CMDLINE"
+    printf 'options %s\n' "$opts"
   } >"$1"
 }
 
@@ -280,8 +295,10 @@ PY
   # driver U-Boot and systemd-boot will use.
   local must=(/EFI/BOOT/BOOTAA64.EFI /loader/loader.conf /vmlinuz-linux-elish
               /dtbs/qcom/sm8250-xiaomi-elish-csot.dtb /dtbs/qcom/sm8250-xiaomi-elish-boe.dtb
-              /loader/entries/arch-elish-csot.conf /loader/entries/arch-elish-csot-fallback.conf
-              /loader/entries/arch-elish-boe.conf /loader/entries/arch-elish-boe-fallback.conf)
+              /loader/entries/arch-elish-csot.conf /loader/entries/arch-elish-csot-debug.conf
+              /loader/entries/arch-elish-csot-fallback.conf
+              /loader/entries/arch-elish-boe.conf /loader/entries/arch-elish-boe-debug.conf
+              /loader/entries/arch-elish-boe-fallback.conf)
   local f
   for f in "${must[@]}"; do
     mdir -i "$img" </dev/null "::${f}" >/dev/null 2>&1 ||
@@ -314,11 +331,16 @@ build_one() { # $1=panel
 
   def="arch-elish-$panel.conf"
   write_loader_conf "$work/loader/loader.conf" "$def"
+  local daily_opts debug_opts
+  daily_opts="$(build_daily_cmdline)"
+  debug_opts="$(build_debug_cmdline)"
   for p in csot boe; do
     write_entry "$work/loader/entries/arch-elish-$p.conf" \
-      "Arch Linux elish ($p panel)" "/initramfs-linux-elish.img" "$p"
+      "Arch Linux elish ($p panel)" "/initramfs-linux-elish.img" "$p" "$daily_opts"
+    write_entry "$work/loader/entries/arch-elish-$p-debug.conf" \
+      "Arch Linux elish ($p panel, debug mode)" "/initramfs-linux-elish.img" "$p" "$debug_opts"
     write_entry "$work/loader/entries/arch-elish-$p-fallback.conf" \
-      "Arch Linux elish ($p panel, fallback initramfs)" "/initramfs-linux-elish-fallback.img" "$p"
+      "Arch Linux elish ($p panel, fallback initramfs)" "/initramfs-linux-elish-fallback.img" "$p" "$daily_opts"
   done
 
   # mtools ignores the geometry checks a 4K-sector FAT trips over; the actual

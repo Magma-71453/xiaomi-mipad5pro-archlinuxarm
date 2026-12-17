@@ -390,6 +390,34 @@ jobs:
             for name in "${names[@]}"; do
               mapfile -t matches < <(grep -E "^${name}-[0-9][^/]*[.]pkg[.]tar[.]zst$" \
                 "$RUNNER_TEMP/release-assets.txt" || true)
+              # Reuse only an asset matching the current PKGBUILD version: a
+              # stale 7.3.8-1 asset on pacman-latest must never be reused for a
+              # 7.3.8-2 tree (or any other pkgver/pkgrel bump).
+              local pkgbuild_dir="packages/local/$name" pv="" pr="" want_prefix=""
+              if [ "$name" = linux-elish-headers ]; then
+                pkgbuild_dir="packages/local/linux-elish"
+              fi
+              if [ -f "$pkgbuild_dir/PKGBUILD" ]; then
+                pv="$(sed -n 's/^pkgver=//p' "$pkgbuild_dir/PKGBUILD" | head -n 1)"
+                pr="$(sed -n 's/^pkgrel=//p' "$pkgbuild_dir/PKGBUILD" | head -n 1)"
+                if [ -n "$pv" ] && [ -n "$pr" ]; then
+                  want_prefix="${name}-${pv}-${pr}-"
+                fi
+              fi
+              if [ -n "$want_prefix" ]; then
+                local -a filtered=()
+                local m
+                for m in "${matches[@]}"; do
+                  case "$m" in
+                    "$want_prefix"*) filtered+=("$m") ;;
+                  esac
+                done
+                if [ "${#filtered[@]}" -gt 0 ]; then
+                  matches=("${filtered[@]}")
+                else
+                  matches=()
+                fi
+              fi
               if [ "${#matches[@]}" -ne 1 ]; then
                 echo "reuse $group: expected exactly one $name package asset, found ${#matches[@]}" >&2
                 failed=1

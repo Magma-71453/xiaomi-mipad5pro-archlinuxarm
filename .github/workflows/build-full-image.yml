@@ -548,7 +548,7 @@ jobs:
       - name: Verify the ESP images and the boot payload
         # The tablet UFS reports 4096-byte logical sectors, so a 512-byte FAT BPB
         # cannot be read by U-Boot; the images must be 4K FAT32 with systemd-boot
-        # and one entry per panel. scripts/verify-boot-payload.sh is the same
+        # and normal/debug/fallback entries per panel. scripts/verify-boot-payload.sh is the same
         # fail-closed verifier a local release runs (ESP, initramfs, kernel/DTB
         # match, boot_b mapping), so CI cannot check less than the host.
         run: |

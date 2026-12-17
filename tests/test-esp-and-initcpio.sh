@@ -104,8 +104,10 @@ else
                 fi
             done
             MTOOLS_SKIP_CHECK=1 mdir -i "$img" ::/loader/entries > "$WORK/entries-$panel.log" 2>&1
-            for entry in arch-elish-csot.conf arch-elish-csot-fallback.conf \
-                         arch-elish-boe.conf arch-elish-boe-fallback.conf; do
+            for entry in arch-elish-csot.conf arch-elish-csot-debug.conf \
+                         arch-elish-csot-fallback.conf \
+                         arch-elish-boe.conf arch-elish-boe-debug.conf \
+                         arch-elish-boe-fallback.conf; do
                 if grep -qi -- "$entry" "$WORK/entries-$panel.log"; then
                     pass "esp-$panel carries $entry"
                 else
@@ -115,7 +117,7 @@ else
             MTOOLS_SKIP_CHECK=1 mtype -i "$img" ::/loader/loader.conf > "$WORK/loader-$panel.conf" 2>/dev/null
             assert_contains "esp-$panel loader.conf defaults to the $panel entry" \
                 "default arch-elish-$panel.conf" "$WORK/loader-$panel.conf"
-            assert_contains "esp-$panel loader.conf sets timeout 1" "timeout 1" "$WORK/loader-$panel.conf"
+            assert_contains "esp-$panel loader.conf sets timeout 3" "timeout 3" "$WORK/loader-$panel.conf"
             assert_contains "esp-$panel loader.conf sets console-mode max" "console-mode max" "$WORK/loader-$panel.conf"
             assert_contains "esp-$panel loader.conf disables the editor" "editor no" "$WORK/loader-$panel.conf"
             MTOOLS_SKIP_CHECK=1 mtype -i "$img" ::/loader/entries/arch-elish-$panel.conf \
@@ -127,6 +129,16 @@ else
             assert_contains "esp-$panel entry keeps systemd.gpt_auto=no (B-029)" \
                 "systemd.gpt_auto=no" "$WORK/entry-$panel.conf"
             assert_contains "esp-$panel entry keeps the 256 MiB CMA pool" "cma=256M" "$WORK/entry-$panel.conf"
+            assert_contains "esp-$panel daily entry disables lockup watchdogs" "nowatchdog" "$WORK/entry-$panel.conf"
+            assert_not_contains "esp-$panel daily entry never sets elish.debug=1" "elish.debug=1" "$WORK/entry-$panel.conf"
+            assert_not_contains "esp-$panel daily entry never enables pseudo-NMI" "irqchip.gicv3_pseudo_nmi=1" "$WORK/entry-$panel.conf"
+            MTOOLS_SKIP_CHECK=1 mtype -i "$img" ::/loader/entries/arch-elish-$panel-debug.conf \
+                > "$WORK/entry-$panel-debug.conf" 2>/dev/null
+            assert_contains "esp-$panel debug entry sets elish.debug=1" "elish.debug=1" "$WORK/entry-$panel-debug.conf"
+            assert_contains "esp-$panel debug entry attaches ttyGS0 console" "console=ttyGS0,115200" "$WORK/entry-$panel-debug.conf"
+            assert_contains "esp-$panel debug entry enables GICv3 pseudo-NMI" "irqchip.gicv3_pseudo_nmi=1" "$WORK/entry-$panel-debug.conf"
+            assert_contains "esp-$panel debug entry enables SysRq" "sysrq_always_enabled" "$WORK/entry-$panel-debug.conf"
+            assert_not_contains "esp-$panel debug entry does not disable watchdogs" "nowatchdog" "$WORK/entry-$panel-debug.conf"
             MTOOLS_SKIP_CHECK=1 mtype -i "$img" ::/loader/entries/arch-elish-$panel-fallback.conf \
                 > "$WORK/entry-$panel-fb.conf" 2>/dev/null
             assert_contains "esp-$panel fallback entry uses the fallback initramfs" \
