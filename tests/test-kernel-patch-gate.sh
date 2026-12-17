@@ -108,7 +108,7 @@ if [ "${#KERNEL_TREES[@]}" -gt 0 ]; then
     expect_ok "repository patch set is fully applied in ${KERNEL_TREES[0]#$REPO/}" \
         --patches "$REPO/configs/kernel/patches" --tree "${KERNEL_TREES[0]}" --record "$RECORD"
     assert_contains "record carries a patchset digest" "patchset " "$RECORD"
-    assert_eq "record lists all eleven patches" "11" \
+    assert_eq "record lists all twelve patches" "12" \
         "$(grep -c '  [0-9][0-9][0-9][0-9]-.*\.patch$' "$RECORD")"
     expect_ok "a freshly recorded set matches itself" \
         --patches "$REPO/configs/kernel/patches" --expect "$RECORD"
