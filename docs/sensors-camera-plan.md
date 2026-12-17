@@ -7,10 +7,9 @@ On CSOT (2026-12-17), V4L2 flash (`B-203`) is device verified and sensor
 `get_selection` plus SoftISP black-level profiles (`B-202`) are partially
 device verified (remaining upstream `libcamera` helpers/CCM are open); the VCM
 read-only probe was inconclusive. Display-rotation following in Snapshot
-(`#364`), autofocus, and full color calibration remain open, and the
-post-install warm-reboot black-screen hang (`B-205`) is unresolved (reproduced
-on a controlled same-slot restart and user-reported on an earlier repo kernel
-version), so the new kernel is not claimed boot-clean. See
+(`#364`), autofocus, and full color calibration remain open. The post-install
+warm-reboot black-screen hang (`B-205`) was fixed on 7.3.8-2 by patch `0012`
+and device-verified with two clean warm reboots on 2026-12-18 (B-208). See
 [camera-bringup.md](camera-bringup.md)
 sections 7–10 for dated device evidence and M3 details.
 
@@ -120,20 +119,23 @@ device by themselves.
   `CameraSensorHelper`/`camera_sensor_properties` entries for OV13B10/OV8856
   (`unitCellSize = {1120, 1120}`), and ColorChecker CCM/AWB tuning is not yet
   measured.
-- **Kernel warm-reboot hang (`B-205`, unresolved):** the first post-install
-  reboot hung at a black screen and a controlled same-slot `systemctl reboot`
-  at 00:48:52 CST reproduced it (9/9 ICMP checks failed 16:49:44Z–16:57:59Z;
-  journal `-b -1` ends 00:48:54 after log2ram stops, no Shutdown
-  target/systemd-shutdown/panic); a manual power-cycle at 01:02:17 CST booted
-  healthy. The user reports the same black-screen warm-reboot issue on an
-  earlier repo kernel version (exact version not recorded), so root cause is
-  unresolved and a new-build regression is not proven. Host flash-probe audit
-  found bounded SPMI polling (~1 ms/transfer) and no shutdown/reboot callback;
-  the scratch `CONFIG_V4L2_FLASH_LED_CLASS=n` incremental plan (~6-8 min) is
-  documented in B-205 but was not run. Recovery entry `arch-elish-prev.conf`
-  was hardened to extracted `sm8250-xiaomi-elish-{csot,boe}-prev.dtb` (csot
-  `f9ce9187…`, boe `e8117eb4…`) with prev kernel `3d843c8a…` and initramfs
-  `25fa26cc…`; cached rollback pkg `5ecfe71c…` is older non-LTO `90de99b2…`.
+- **Kernel warm-reboot hang (`B-205`, fixed 2026-12-18):** historically, the
+  first post-install reboot hung at a black screen and a controlled same-slot
+  `systemctl reboot` at 00:48:52 CST reproduced it (9/9 ICMP checks failed
+  16:49:44Z–16:57:59Z; journal `-b -1` ends 00:48:54 after log2ram stops, no
+  Shutdown target/systemd-shutdown/panic); a manual power-cycle at 01:02:17
+  CST booted healthy. The user also reported the same black-screen warm-reboot
+  issue on an earlier repo kernel version (exact version not recorded). Root
+  cause was established by the 7.3.4–7.3.8 bisect (B-208): fastrpc assigned
+  the reusable 8 MiB `adsp-rpc-remote-heap` CMA region at probe without
+  allocating it, and the assignment was never undone on reboot. Patch `0012`
+  allocates the region and adds a reboot notifier that returns it to HLOS when
+  `!audio_init_mem`; on 7.3.8-2 (CSOT) two consecutive warm reboots were clean
+  and Debug + Daily Mode stress passed on 2026-12-18. Recovery entry
+  `arch-elish-prev.conf` remains hardened to extracted
+  `sm8250-xiaomi-elish-{csot,boe}-prev.dtb` (csot `f9ce9187…`, boe
+  `e8117eb4…`) with prev kernel `3d843c8a…` and initramfs `25fa26cc…`; cached
+  rollback pkg `5ecfe71c…` is older non-LTO `90de99b2…`.
 - **Depth sensor:** disabled and detached (`0004`); mainline SM8250 has no
   working VFE480 processed YUV/RGB output, so do not spend time on that path.
 - `CONFIG_DMABUF_HEAPS_SYSTEM=y` prevents the kernel from booting (three attempts,

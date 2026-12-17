@@ -20,8 +20,9 @@ raise gain "to be safe".
 
 ## The kernel patch series
 
-`0001`–`0011` apply in filename order with `-p1` (`0003`/`0004`/`0008`–`0011`
-cover camera and `0005`–`0007` cover display/HDR, built in the same pass).
+`0001`–`0012` apply in filename order with `-p1` (`0003`/`0004`/`0008`–`0011`
+cover camera, `0005`–`0007` cover display/HDR, and `0012` fixes fastrpc CMA/XPU
+and warm reboot (B-208/B-205); all are built in the same pass).
 Audio-relevant ones:
 
 | Patch | Purpose |

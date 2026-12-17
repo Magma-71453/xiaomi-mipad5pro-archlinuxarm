@@ -1,4 +1,4 @@
-# Sending the eleven elish kernel patches upstream
+# Sending the twelve elish kernel patches upstream
 
 Status: **prepared only, nothing sent.** No `git send-email` was run and no
 mailing-list subscription or maintainer identity exists yet. This page is the
@@ -8,7 +8,7 @@ checklist for the "upstream the patch series" part of the kernel quality gate
 Maintainers and lists below come from
 `scripts/get_maintainer.pl --no-git --no-git-fallback --no-rolestats -f`
 (originally queried on 7.3.0 for `0001`–`0007` and on `elish-7.3.8` for
-`0008`–`0011`); re-run it before sending, since maintainers change.
+`0008`–`0012`); re-run it before sending, since maintainers change.
 
 ## Per-patch target
 
@@ -23,8 +23,9 @@ Maintainers and lists below come from
 | `0007-drm-panel-nt36523-round-up-elish-clock.patch` | `panel-novatek-nt36523.c` | dri-devel; Jianhua Lu, Neil Armstrong, Jessica Zhang, Maarten Lankhorst, Maxime Ripard | already has a Subject/description and passes checkpatch cleanly; still needs a Signed-off-by |
 | `0008-elish-camera-rotation-landscape.patch` | `sm8250-xiaomi-elish-common.dtsi` | as 0002 | already has a Subject/description and passes checkpatch cleanly; still needs a Signed-off-by and confirmation of the physical sensor mounting orientation against upstream DT bindings (B-204) |
 | `0009-ov8856-ov13b10-drop-flip-controls.patch` | `drivers/media/i2c/ov8856.c`, `drivers/media/i2c/ov13b10.c` | linux-media; Sakari Ailus, Mauro Carvalho Chehab, Arec Kao | device/user-space workaround (OV8856 VFLIP breaks 3280x2464 / 1080p streaming when libcamera drives sensor flips; B-204). Passes checkpatch cleanly, needs Signed-off-by; upstream should fix OV8856 VFLIP or handle it in libcamera rather than dropping V4L2 flip controls — keep local or mark as non-upstreamable workaround |
-| `0010-elish-camera-flash-leds-link.patch` | `sm8250-xiaomi-elish-common.dtsi` | as 0002 | has Subject/description and passes checkpatch cleanly; needs Signed-off-by and real-device V4L2 flash subdev verification (B-203) |
+| `0010-elish-camera-flash-leds-link.patch` | `sm8250-xiaomi-elish-common.dtsi` | as 0002 | has Subject/description and passes checkpatch cleanly; needs Signed-off-by (real-device V4L2 flash subdev verification passed 2026-12-17 on CSOT, B-203) |
 | `0011-ov13b10-ov8856-get-selection.patch` | `drivers/media/i2c/ov13b10.c`, `drivers/media/i2c/ov8856.c` | as 0009 | has Subject/description and passes checkpatch + W=1 cleanly; split into one commit per sensor, add Signed-off-by, and verify active/try selection rectangles with libcamera on hardware (B-202) |
+| `0012-misc-fastrpc-allocate-reusable-reserved-memory-before-scm-assign.patch` | `drivers/misc/fastrpc.c` | linux-arm-msm, linux-kernel; Srinivas Kandagatla, Ekansh Gupta, Arnd Bergmann, Greg Kroah-Hartman | has Subject/description and passes checkpatch + W=1 cleanly; add Signed-off-by, a proper `Fixes: 9e47ad9c562e ("misc: fastrpc: Allocate entire reserved memory for Audio PD in probe")` tag and the CVE-2026-138849 / reusable-CMA regression report, plus device Tested-by (7.3.8-2 Debug + Daily Mode, two warm reboots, B-208/B-205) |
 
 ## Before any send
 
@@ -44,7 +45,7 @@ Maintainers and lists below come from
 ## Current local gate status
 
 - `scripts/check-kernel-quality.sh --checkpatch`: 0 ERROR, 12 WARNINGs across
-  all eleven patches (`0001`–`0011`, verified on `elish-7.3.8`; `0007`–`0011`
+  all twelve patches (`0001`–`0012`, verified on `elish-7.3.8`; `0007`–`0012`
   produce 0 findings), all 12 listed with reasons in
   `configs/kernel/checkpatch-baseline.txt`.
 - `scripts/check-kernel-quality.sh --dt-binding-check`: SKIP (no patch touches
@@ -52,7 +53,9 @@ Maintainers and lists below come from
 - `scripts/check-kernel-quality.sh --w1-log`: 0 warnings in patched files
   (`0 baselined, 0 new` across a full `KERNEL_W=1` ThinLTO `build-kernel.sh
   --rebuild` on `elish-7.3.8`, 1125 kernel-wide warnings; 0 warnings on
-  `ov13b10`, `ov8856`, `dw9714`, `v4l2-flash-led-class`, and `leds-qcom-flash`).
+  `ov13b10`, `ov8856`, `dw9714`, `v4l2-flash-led-class`, `leds-qcom-flash`,
+  and `fastrpc.c` in the 0012 `drivers/misc/fastrpc.o` W=1 compile on
+  2026-12-18).
 - `configs/kernel/dtbs-check-baseline.txt`: updated the four `dual-fuelgauge`
   phandle bytes (`master-fuel-gauge` `0x145 -> 0x146`, `slave-fuel-gauge`
   `0x146 -> 0x147`, verified via `dtc` on both CSOT and BOE DTBs) after `0010`

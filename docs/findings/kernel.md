@@ -1,7 +1,7 @@
 # Kernel: hardware baseline
 
 The kernel keeps the `main` branch `configs/kernel` contract: the postmarketOS
-SM8250 config, eleven local patches (`0001`–`0011`) and seven fragments. A desktop change is not new
+SM8250 config, twelve local patches (`0001`–`0012`) and eight fragments. A desktop change is not new
 hardware verification; do not touch the kernel contract when changing user space.
 
 | File | Purpose |
@@ -18,20 +18,23 @@ hardware verification; do not touch the kernel contract when changing user space
 | `patches/0009-ov8856-ov13b10-drop-flip-controls.patch` | omit `V4L2_CID_HFLIP`/`VFLIP` on OV8856/OV13B10 so libcamera keeps rotation in PipeWire tags instead of triggering broken OV8856 vflip (B-204) |
 | `patches/0010-elish-camera-flash-leds-link.patch` | label PM8150L `led-0` as `rear_flash` and link rear OV13B10 via `flash-leds` for V4L2 flash subdev binding (B-203, device verified 2026-12-17 on the 00:26 boot: T2 `white:flash` `/dev/v4l-subdev25`, ancillary link flags `0x20000003`, torch; entity/subdev numbers can renumber across boots) |
 | `patches/0011-ov13b10-ov8856-get-selection.patch` | implement `.get_selection` (`NATIVE_SIZE`/`CROP_BOUNDS`/`CROP_DEFAULT`/`CROP`) in OV13B10 and OV8856 drivers (B-202, device verified 2026-12-17 partial: T3 0 ENOTTY, YAML profiles loaded, captures) |
+| `patches/0012-misc-fastrpc-allocate-reusable-reserved-memory-before-scm-assign.patch` | allocate the `adsp-rpc-remote-heap` DMA/CMA region before `qcom_scm_assign_mem()`, verify `dma_addr == res.start`, release it on remove/error, and return it to HLOS on reboot when the Audio PD was never initialized (B-208, B-205; device verified 2026-12-18 on 7.3.8-2 Debug + Daily Mode and two warm reboots) |
 | `fragments/50-f2fs-builtin.config` | f2fs available before the root mount |
 | `fragments/60-bluetooth-full.config` | RFCOMM/BNEP/MSFTEXT/AOSPEXT for full BT support (B-049) |
 | `fragments/70-thp-madvise.config` | THP `madvise` policy |
 | `fragments/80-landlock-sandbox.config` | `CONFIG_SECURITY_LANDLOCK=y` so pacman 7 can run its download sandbox |
 | `fragments/90-devfreq-thermal.config` | `CONFIG_DEVFREQ_THERMAL=y` so the Adreno 650 GPU registers as a thermal cooling device (B-196) |
 | `fragments/91-camera-support.config` | `CONFIG_V4L2_FLASH_LED_CLASS=y` (B-203, device verified 2026-12-17, paired with `0010`) and `CONFIG_VIDEO_DW9714=m` (CN3927/DW9714 VCM module for M3 probing; T4 read-only probe inconclusive) |
-| `fragments/95-elish-thinlto.config` | `CONFIG_LTO_CLANG_THIN=y` ThinLTO kernel profile (D-023, pending fresh full-flash device test; host-built ThinLTO kernel boots after manual power-cycle but hangs on warm reboot, B-205 reproduced/unresolved, not proven a new-build regression) |
+| `fragments/92-debug-observability.config` | cmdline-gated Debug Mode observability (`DETECT_HUNG_TASK`, `DETECT_HUNG_TASK_BLOCKER`, `DEFAULT_HUNG_TASK_TIMEOUT=0`, `WQ_WATCHDOG`, `SOFTLOCKUP_DETECTOR`, `HARDLOCKUP_DETECTOR`, `HARDLOCKUP_DETECTOR_PREFER_BUDDY`, `ARM64_PSEUDO_NMI`, `U_SERIAL_CONSOLE`, `NETCONSOLE=m`, `NETCONSOLE_DYNAMIC`, `NETCONSOLE_EXTENDED_LOG`); paired with `elish-debug.service`/`elish-debug-mode` and the `usb0` unmanaged NetworkManager conf; active only when `elish.debug=1` is on the cmdline (device verified 2026-12-18 in Debug and Daily Mode) |
+| `fragments/95-elish-thinlto.config` | `CONFIG_LTO_CLANG_THIN=y` ThinLTO kernel profile (D-023; 7.3.8-2 device-verified via package update in Debug + Daily Mode and two warm reboots on 2026-12-18, B-205/B-208; fresh full-flash device verification pending) |
 
 Patches apply in filename order with `-p1`; fragments merge in filename order.
 The CS35L41 reference-clock fix stays inside `0001` (not a separate patch),
 keeping the channel map and the sysclk call in a single
 `for_each_rtd_codec_dais` loop; `0008` and `0009` are the camera orientation
-patches (B-204), `0010` wires V4L2 flash (B-203), and `0011` adds sensor
-`get_selection` (B-202).
+patches (B-204), `0010` wires V4L2 flash (B-203), `0011` adds sensor
+`get_selection` (B-202), and `0012` fixes the fastrpc CMA/XPU assignment
+(B-208, B-205).
 
 ## Packaging
 
@@ -113,7 +116,8 @@ test on 7.3.8 passes (PCC/GC programmed only on colour-mode transitions).
 ## Device status (2026-12-17)
 
 On the CSOT unit, the rebuilt 7.3.8 package (`linux-elish` `586b9f48…`, Image
-`0849efbc…`, 11 patches including `0010`/`0011`, ThinLTO) ran device tests
+`0849efbc…`, 11 patches including `0010`/`0011`, ThinLTO; later extended to
+12 patches with `0012`) ran device tests
 T1–T7 on the 00:26 boot after a manual power-cycle (T1–T3 and T5–T7 pass; T4
 inconclusive): B-203 V4L2 flash is device verified, B-202
 `get_selection`/SoftISP profiles are partially device verified (upstream
@@ -124,13 +128,56 @@ controlled same-slot `systemctl reboot` at 00:48:52 CST reproduced the hang
 after log2ram stops, no Shutdown target/systemd-shutdown/panic), and a manual
 power-cycle at 01:02:17 CST booted healthy. The user also reports the same
 black-screen warm-reboot issue on an earlier kernel version from the repo
-(exact version not recorded), so B-205 root cause remains unresolved and a
-new-build regression is not proven. Host flash-probe audit found only bounded
+(exact version not recorded), so at the time B-205 root cause was unresolved
+and a new-build regression was not proven. Host flash-probe audit found only bounded
 SPMI polling (~1 ms/transfer) and no shutdown/reboot callback; the scratch
 `CONFIG_V4L2_FLASH_LED_CLASS=n` incremental plan (~6-8 min) is documented but
 was not run. Recovery entry `arch-elish-prev.conf` was hardened to the
 extracted `sm8250-xiaomi-elish-{csot,boe}-prev.dtb` (csot `f9ce9187…`, boe
 `e8117eb4…`) with prev kernel `3d843c8a…` and initramfs `25fa26cc…`; the
 cached rollback pkg `5ecfe71c…` is older non-LTO `90de99b2…`, not the
-pre-install kernel. The kernel is not claimed boot-clean until B-205 is
-resolved. See [device-verification](../device-verification.md).
+pre-install kernel. (Historical: B-205 was fixed on 2026-12-18 by `0012`; see
+below.) See [device-verification](../device-verification.md).
+
+## Device status (2026-12-18)
+
+On the CSOT unit, the host-built `linux-elish 7.3.8-2` package (12 patches
+including `0012`, ThinLTO; package `ee83badc…`, headers `b6a87471…`, Image/
+vmlinuz `2f577d19…`, 51,241,472 B) was installed over `7.3.4-6` with
+`pacman -U`; the boot-kernel hook synced `/boot/vmlinuz-linux-elish` and
+`mkinitcpio` rebuilt both initramfs images, DTBs unchanged (`5fb94844…` csot /
+`3ffb8cef…` boe). `drivers/misc/fastrpc.c` patch `0012` allocates the 8 MiB
+`adsp-rpc-remote-heap` CMA pool before `qcom_scm_assign_mem()` and returns it
+to HLOS on reboot when `!audio_init_mem` (B-208).
+
+- Debug Mode (`arch-elish-csot-debug.conf`): `Linux elish 7.3.8 #6 SMP PREEMPT
+  Fri Dec 18 02:19:14 CST 2026 aarch64`; cmdline `elish.debug=1
+  irqchip.gicv3_pseudo_nmi=1 workqueue.watchdog_thresh=30`; dmesg reports the
+  8 MiB CMA pool at `0xff800000` mapped `reusable adsp-rpc-remote-heap` and
+  assigned to the ADSP fastrpc node, with zero heap-allocation errors;
+  `/dev/fastrpc-{adsp,cdsp,cdsp-secure,sdsp}` and
+  `/dev/dma_heap/adsp-rpc-remote-heap` exist; `/proc/vmstat` `nr_free_cma
+  6646`, `cma_alloc_success 8`, `cma_alloc_fail 0`. The extended stress run
+  (`VERIFY_738_DEBUG_*`, 18:27:31Z–18:30:37Z: apps, 128 MiB push+depmod, 4x
+  tar+zstd+extract, 5 torture rounds with 4-job io_uring fio, extra 128 MiB
+  push + 60 s idle) passed with all rc=0 and 0 lockup signatures in device
+  dmesg and host netconsole (1713-line current-boot segment).
+- Warm reboot and Standard Daily Mode (`arch-elish-csot.conf`): two
+  consecutive clean warm reboots, both initiated from Debug Mode — Debug
+  Mode → Debug Mode (marker `VERIFY_738_WARM_REBOOT_START
+  2026-12-17T18:31:30Z`, SSH_OK 18:32:05Z) and Debug Mode → Daily Mode
+  (marker `VERIFY_738_WARM_REBOOT2_DAILY_START 2026-12-17T18:34:33Z`, SSH
+  returned 18:35:19Z, uptime 18.46 s) — confirmed B-205 fixed (a reboot
+  initiated from Standard Daily Mode was not separately exercised; same
+  kernel binary/reboot-notifier path). Daily Mode cmdline `console=tty0
+  loglevel=7 systemd.gpt_auto=no cma=256M nowatchdog
+  workqueue.watchdog_thresh=0` (no `elish.debug=1`/`irqchip.gicv3_pseudo_nmi=1`),
+  `elish-debug.service` inactive (condition unmet), no `usb0` gadget, 0
+  failed units, gdm/hexagonrpcd-sdsp/iio-sensor-proxy active, GNOME session,
+  Wi-Fi, Bluetooth, audio and adb healthy, fastrpc/CMA dmesg clean. Daily
+  stress (`VERIFY_738_DAILY_*`, 18:35:54Z–18:37:38Z: apps, 128 MiB
+  push+depmod, 3 torture rounds, 30 s idle) completed with apps/push/depmod
+  rc=0, all 3 fio runs complete 8001 ms reports (short=0/dropped=0; Daily
+  `fio_rc` captured `tail`, not fio), and 0 lockups; 10 WARNINGs were
+  pre-existing boot-time SPMI/clk lines at t<2 s. Device left healthy in
+  Daily Mode. See [device-verification](../device-verification.md) and B-208.

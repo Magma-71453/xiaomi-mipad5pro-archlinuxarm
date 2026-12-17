@@ -118,9 +118,12 @@ evidence for BOE or another tablet.
 
 `esp-csot.img` and `esp-boe.img` are 384 MiB FAT32 images with 4096-byte logical
 sectors. They carry `EFI/BOOT/BOOTAA64.EFI` (`systemd-boot`), `loader/loader.conf`
-(`timeout 1`, D-021), four loader entries (using the shared cmdline from
-`scripts/lib/boot-cmdline`, D-020), `/vmlinuz-linux-elish`, both initramfs
-images and the panel DTBs. The boot payload verifier checks the image’s BPB
+(`timeout 3`, D-021 amendment 2026-12-18), six loader entries — normal, debug
+and fallback per panel, using the shared daily cmdline from
+`scripts/lib/boot-cmdline` (D-020) plus `-debug` entries with
+`elish.debug=1 irqchip.gicv3_pseudo_nmi=1 console=ttyGS0,115200` —
+`/vmlinuz-linux-elish`, both initramfs images and the panel DTBs. The boot
+payload verifier checks the image’s BPB
 (4096-byte sectors, FAT32); a 512-byte-sector image is unreadable by U-Boot on
 this device. The `esp` partition must exist with GPT type `esp` and label `esp`
 (see [partitioning.md](partitioning.md)).

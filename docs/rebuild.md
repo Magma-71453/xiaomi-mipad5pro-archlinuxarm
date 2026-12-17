@@ -457,9 +457,12 @@ scripts/verify-boot-payload.sh --image boot/esp-csot.img --size-mib 384
 
 It requires 4096-byte-sector FAT32 labelled `ELISH_ESP` whose BPB size matches
 the file, `fsck.fat -n` clean, an AArch64 systemd-boot `BOOTAA64.EFI`, a
-`loader.conf` default that is a panel entry (never the fallback), and per panel a
-normal and a fallback entry that name `/vmlinuz-linux-elish`, the matching
-initramfs and device tree and `root=PARTLABEL=linux rootfstype=f2fs`. With
+`loader.conf` default that is a panel daily entry (never the fallback or debug
+entry), and per panel a normal, a debug and a fallback entry that name
+`/vmlinuz-linux-elish`, the matching initramfs and device tree and
+`root=PARTLABEL=linux rootfstype=f2fs`; the debug entry must set `elish.debug=1`,
+`irqchip.gicv3_pseudo_nmi=1` and `console=ttyGS0,115200` and must not set
+`nowatchdog`. With
 `--release-dir`, the kernel, both device trees and both initramfs images inside
 the ESP must be byte-identical to `kernel/` and `boot/`, `boot/u-boot.img` must
 be a valid boot image with an empty ramdisk, and it must be the only `boot_b`
@@ -500,7 +503,7 @@ disable signature checking.
 | `scripts/build-kernel.sh` | patched kernel, DTBs, modules, headers, `Image` | LLVM toolchain |
 | `scripts/build-kernel-pkg.sh` | `linux-elish` + `linux-elish-headers` packages | `makepkg` on the host, or the aarch64 chroot (the script re-executes itself under `sudo` and runs makepkg as an unprivileged `builder` account — `PKG_BACKEND=host|chroot` forces one) |
 | `scripts/build-uboot.sh` | mainline U-Boot `v2026.10` → `u-boot.img` | `gcc` + `binutils` (GNU `ld.bfd`; cross builds also need `binutils-aarch64-linux-gnu`, which the script fetches on x86_64 — `ld.lld` is refused), `bison`, `flex`, `swig`, `python`, `openssl`, `gnutls`, `uuid` |
-| `scripts/make-esp-image.sh` | 384 MiB 4K FAT32 ESP images with `systemd-boot` (`timeout 1`, D-021; cmdline from `scripts/lib/boot-cmdline`, D-020) | `dosfstools`, `mtools` |
+| `scripts/make-esp-image.sh` | 384 MiB 4K FAT32 ESP images with `systemd-boot` (`timeout 3`, D-021 amendment 2026-12-18; six entries normal/debug/fallback per panel; cmdline from `scripts/lib/boot-cmdline`, D-020) | `dosfstools`, `mtools` |
 | `scripts/build-local-pkgs.sh` | `libssc` / `iio-sensor-proxy` / `libgtop` (default); opt-in `mesa-turnip-git` when named explicitly ([gpu-turnip.md](gpu-turnip.md)) | `.build/aarch64-chroot` |
 | `scripts/build-hexagonrpcd.sh` | sensor DSP FastRPC daemon (pinned commit) | aarch64 chroot, qemu binfmt on x86_64 |
 | `scripts/build-schedplace.sh` | thread-placement daemon | aarch64 chroot |

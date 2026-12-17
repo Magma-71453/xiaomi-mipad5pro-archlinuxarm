@@ -9,7 +9,10 @@ stays in git history.
 **Current state:** the GNOME image has passed real-device acceptance — GDM →
 GNOME 51.2, touch keyboard, audio, auto-rotation, Wi-Fi/BT with derived MACs,
 suspend/resume, tmpfs logging with `fstrim` masked, first-boot keyring, colour-mode
-switching, camera RAW frames. The packaged-kernel boot chain (U-Boot →
+switching, camera RAW frames. The `7.3.8-2` kernel package (12 patches
+including `0012`) passed Debug Mode, two consecutive warm reboots (B-205
+fixed) and Standard Daily Mode stress on the CSOT unit on 2026-12-18
+(B-208). The packaged-kernel boot chain (U-Boot →
 `systemd-boot` → ESP → `linux-elish`) completed on hardware for the first time on
 2026-12-12 on the CSOT unit, including the first-boot resize; that check is one
 unit, one panel and one image, and BOE remains untested. Commands and results are
@@ -1381,9 +1384,9 @@ patch, and removes the list; all must fail. No device behaviour is changed.
   (`AnalogueGainLinear{ 1, 0, 0, 128 }` for both sensors, matching `0x3508`
   register scaling) and `camera_sensor_properties` (`unitCellSize = {1120,
   1120}`), plus real CCM/AWB calibration. The post-install warm-reboot
-  black-screen hang (`B-205`, reproduced on a controlled same-slot restart;
-  unresolved and user-reported on an earlier repo kernel version) remains
-  open, so the kernel package is not yet called boot-clean. Read-only VCM
+  black-screen hang (`B-205`, reproduced on a controlled same-slot restart
+  and user-reported on an earlier repo kernel version) was fixed by `0012` on
+  `7.3.8-2` and device-verified on 2026-12-18 (B-205/B-208). Read-only VCM
   probe on 2026-12-17 was
   inconclusive: `I2C_SLAVE` + SMBus `READ_BYTE` at `0x0c` on `i2c-20` during
   a 10-frame rear stream returned `ENXIO` while `vreg_l4p` (`regulator.34`,
@@ -1460,10 +1463,10 @@ patch, and removes the list; all must fail. No device behaviour is changed.
   intensity 1568); switching `led_mode=0` (Off) returned brightness=0,
   `strobe_status=0`, `faults=0`. No faults.
 - Status: fixed and device verified 2026-12-17 on CSOT (T2 on the 00:26
-  boot). The post-install warm-reboot black-screen hang (`B-205`, reproduced
-  on a controlled same-slot restart; unresolved and user-reported on an
-  earlier repo kernel) means the kernel package is not yet called
-  boot-clean.
+  boot). The post-install warm-reboot black-screen hang (`B-205`) reproduced
+  on a controlled same-slot restart and user-reported on an earlier repo
+  kernel was fixed on `7.3.8-2` by `0012` and device-verified on 2026-12-18
+  (B-205/B-208).
 - Evidence: `docs/camera-bringup.md` sections 7, 8 and 10,
   `docs/device-verification.md` (2026-12-17 section).
 
@@ -1513,11 +1516,10 @@ patch, and removes the list; all must fail. No device behaviour is changed.
 - Evidence: `docs/camera-bringup.md` section 9, `docs/device-verification.md`
   camera section.
 
-### B-205 — post-install warm-reboot hang at a black screen (unresolved)
+### B-205 — post-install warm-reboot hang at a black screen (fixed 2026-12-18)
 
-**Status:** open, unresolved; reproduced on a controlled same-slot restart.
-Root cause is not established and it is not proven to be a regression of the
-new kernel/image. Do not claim the host-built kernel is boot-clean.
+**Status:** fixed and device-verified on 2026-12-18 (kernel `7.3.8-2`,
+patch `0012`, B-208); the historical 2026-12-17 evidence is retained below.
 
 - Symptom (device CSOT, 2026-12-17 CST): after `pacman -U` installed
   `linux-elish` + `linux-elish-headers` 7.3.8-1 (new Image `0849efbc…`, pkg
@@ -1631,16 +1633,32 @@ new kernel/image. Do not claim the host-built kernel is boot-clean.
     (`3d843c8a…`) and `initramfs-linux-elish-prev.img` (`25fa26cc…`);
     `loader.conf` default/timeout were unchanged. The cached rollback pkg
     still installs older non-LTO `90de99b2…`, not `3d843c8a…`.
-- Status: opened 2026-12-17 after the first post-install reboot; the hang
-  reproduced on a controlled same-slot restart and the cause remains
-  unresolved. A user report says the same issue occurs on an earlier repo
-  kernel version, so a new-kernel regression is not proven. Further
-  diagnosis (serial/display capture, the scratch
-  `CONFIG_V4L2_FLASH_LED_CLASS=n` build, or an authorized older-kernel /
-  prev-entry warm-reboot control) is needed before calling any kernel
-  boot-clean.
-- Evidence: `docs/device-verification.md` (2026-12-17 section),
-  `docs/camera-bringup.md` section 10.
+- Resolution (2026-12-18): the 7.3.4–7.3.8 hard-lockup bisect and
+  `drivers/misc/fastrpc.c` audit (B-208) identified the probe-time
+  `qcom_scm_assign_mem()` of the `reusable` 8 MiB `adsp-rpc-remote-heap` CMA
+  region without allocating it from CMA. Driver remove does not run on
+  reboot, so the XPU assignment survived a warm reset and the next kernel
+  touched XPU-owned pages before console and network came up. Patch `0012`
+  allocates the region with `dma_alloc_attrs(..., DMA_ATTR_NO_KERNEL_MAPPING)`
+  before the assignment and adds a reboot notifier that returns the region to
+  HLOS when the Audio PD never received the heap (`!audio_init_mem`; on elish
+  only `/dev/fastrpc-sdsp` is used and SDSP has no memory-region).
+- Verification (CSOT, 2026-12-18, `linux-elish 7.3.8-2`, vmlinuz `2f577d19…`,
+  package `ee83badc…`): two consecutive user-authorized warm reboots, both
+  initiated from Debug Mode, were clean. Warm reboot #1 from Debug Mode
+  (`=== VERIFY_738_WARM_REBOOT_START 2026-12-17T18:31:30Z ===` logged to
+  `/dev/kmsg`) returned healthy in Debug Mode (SSH_OK at 18:32:05Z, ~35 s
+  after the marker; `LoaderEntryOneShot` absent from the efivar list; no
+  black-screen hang). Warm reboot #2 (`=== VERIFY_738_WARM_REBOOT2_DAILY_START
+  2026-12-17T18:34:33Z ===`) returned on SSH at 18:35:19Z (uptime 18.46 s)
+  in Standard Daily Mode with 0 failed units, clean fastrpc/CMA dmesg and a
+  passed Daily Mode stress run (0 lockup signatures). B-205 is fixed;
+  `7.3.8-2` is boot-clean for warm reboots initiated from Debug Mode into both
+  Debug and Daily Mode (a reboot initiated from Standard Daily Mode was not
+  separately exercised; same kernel binary/reboot-notifier path; fresh
+  full-flash image acceptance remains pending).
+- Evidence: `docs/device-verification.md` (2026-12-17 and 2026-12-18
+  sections), `docs/camera-bringup.md` section 10, B-208.
 
 ### B-206 — compile freeze and hard reset with thread placement; schedplace masked in shipped rootfs
 
@@ -1702,6 +1720,130 @@ directory because no rootfs rebuild was run.
   `output/20261215` still contains the empty directory; it has no functional
   effect and this is not yet retested on the device.
 - Evidence: `scripts/build-rootfs.sh`, `tests/run.sh`, `docs/findings/rootfs.md`.
+
+### B-208 — 7.3.4–7.3.8 fastrpc probe-time SCM assign of reusable CMA heap causes CPU hard lockups
+
+**Status:** fixed and device-verified on 2026-12-18 (kernel `7.3.8-2`, patch
+`0012`; Debug Mode, two warm reboots and Standard Daily Mode).
+
+- Symptom: `linux-elish` 7.3.4, 7.3.5 and 7.3.8 hard-lock multiple CPUs under
+  Debug Mode (`irqchip.gicv3_pseudo_nmi=1`) during memory pressure (tar+zstd,
+  large `adb push`, `io_uring` torture). Split-4 `7.3.4-5` locked CPUs 3/6/7:
+  `kcompactd0` stuck in `__buffer_migrate_folio` -> `invalidate_bh_lrus` ->
+  `smp_call_function_many_cond`, a kworker in `kick_all_cpus_sync` <-
+  `netstamp_clear`, and CPUs 3/6/7 did not respond to the NMI backtrace.
+  7.3.3 was good; the same probe-time assignment also left the warm-reboot
+  black-screen hang B-205.
+- Root cause: 7.3.4 included upstream commit `9e47ad9c562e` (stable
+  `827cf4797be4`, "misc: fastrpc: Allocate entire reserved memory for Audio PD
+  in probe", CVE-2026-138849). In `drivers/misc/fastrpc.c`,
+  `fastrpc_init_reserved_mem()` calls `qcom_scm_assign_mem(res.start, 8 MiB,
+  HLOS -> LPASS/ADSP_HEAP)` at rpmsg probe on the `adsp-rpc-remote-heap`
+  range without allocating it from the DMA pool. `sm8250.dtsi` defines that
+  node as `shared-dma-pool`, dynamic `alloc-ranges`, `reusable`, alignment
+  4 MiB, size 8 MiB (no `reg`, no `no-map`), so `rmem_cma_setup()` creates a
+  CMA pool at `0xff800000` and the pages remain free in buddy as
+  `MIGRATE_CMA` (also exposed through `/dev/dma_heap/adsp-rpc-remote-heap`).
+  Ownership has already moved to LPASS/ADSP_HEAP, so any HLOS CMA allocation,
+  compaction/migration or dma-heap access touches XPU-protected memory and
+  hangs the CPU. 7.3.3 allocated the heap first via
+  `fastrpc_remote_heap_alloc()` -> `dma_alloc_coherent()` ->
+  `cma_alloc_aligned(rdev->cma_area)` and only then called
+  `qcom_scm_assign_mem()`. The assignment is never undone on reboot because
+  driver remove does not run, explaining B-205.
+- Bisect matrix (CSOT device, Debug Mode, 7.3.3 -> 7.3.4 delta):
+  - baseline `7.3.3-1` GOOD; `7.3.4-1`, `7.3.5-1`, `7.3.8-1` BAD.
+  - Split-1 `7.3.4-2` (Group B 734 / Group A 733): GOOD.
+  - Split-2a `7.3.4-3` (Group B + A-H1 734 / A-H2 733): GOOD -> culprit in
+    A-H2.
+  - Split-3 `7.3.4-4` (`a-h2a`, +A2a 734): GOOD -> culprit in A2b.
+  - Split-4 `7.3.4-5` (`a-h2b-cheap`, A2b cheap 734, Group I + Group II):
+    BAD -> hard lockup CPUs 3/6/7, stacks above.
+  - Split-5 `7.3.4-6` (`a-h2b-cheap-i`, Group I 734 / Group II 733): GOOD ->
+    culprit in Group II (18 compiled files at 7.3.3 including
+    `drivers/misc/fastrpc.c`, dma-iommu, qcom-ipcc, qcom-geni-se,
+    remoteproc_elf_loader, slimbus, devtmpfs, i2c, tpm, hwrng, wcd934x, ghes,
+    speakup, hpre, efi libstub, fpga).
+  - Split-5 boot dmesg confirmed the CMA region (`Reserved memory: created CMA
+    memory pool at 0x00000000ff800000, size 8 MiB`; `OF: reserved mem:
+    0xff800000..0xffffffff (8192 KiB) map reusable adsp-rpc-remote-heap`;
+    `qcom,fastrpc 17300000.remoteproc...: assigned reserved memory node
+    adsp-rpc-remote-heap`). A fastrpc-only test `7.3.4-7` was built
+    (`a-h2b-cheap-ii-fastrpc`, package `31d99408…`, Image `2ef9dcbb…`) but
+    not sent to the device; the fix was verified directly on full `7.3.8-2`.
+- Fix: `configs/kernel/patches/0012-misc-fastrpc-allocate-reusable-reserved-memory-before-scm-assign.patch`
+  (added to `configs/kernel/patches/series`, `PKGBUILD` `pkgrel=2`):
+  - Allocate the whole region with `dma_alloc_attrs(rdev, size, &dma_addr,
+    GFP_KERNEL, DMA_ATTR_NO_KERNEL_MAPPING)` before
+    `qcom_scm_assign_mem()` whenever it is backed by a DMA pool
+    (`rdev->cma_area` for reusable CMA or `rdev->dma_mem` for a fixed coherent
+    pool), verify `dma_addr == res.start`, cache the region for ADSP and SDSP,
+    and release it via `fastrpc_release_reserved_mem()` (SCM unassign back to
+    HLOS, then `dma_free_attrs(..., DMA_ATTR_NO_KERNEL_MAPPING)`) on probe
+    error and remove. Fixed `no-map` regions without a DMA pool (for example
+    hamoa/lemans/monaco DTS) keep the previous raw-range handling; their pages
+    are never in buddy. Set the 32-bit DMA mask before
+    `of_reserved_mem_device_init_by_idx()` and release the reserved-memory
+    device reference on probe error and remove.
+  - Add a reboot notifier, unregistered first in `fastrpc_rpmsg_remove()`, that
+    returns the region to HLOS and frees it only when `!cctx->audio_init_mem`.
+    On elish the Audio PD is never initialized (only `/dev/fastrpc-sdsp` is
+    used; SDSP has no memory-region), so the 8 MiB is released before warm
+    reset; if Audio PD was initialized the region is left assigned because
+    the DSP may still use it.
+- Verification (host, 2026-12-18): `check-kernel-patches.sh --tree` accepts
+  all 12 patches (reverse, fuzz 0, digest `0bba79258b5aca9a349110406e870da00f81e73e455a3aea130cb364b7b0a055`);
+  `check-kernel-quality.sh --checkpatch` reports 12 findings, 12 baselined,
+  0 new; W=1 `drivers/misc/fastrpc.o` compile has 0 warnings and `--w1-log`
+  0 new; `check-kernel-config.sh` 14/14 requirements hold; `tests/run.sh`
+  passes `9 step(s), 0 failed`; `linux-elish-7.3.8-2` package `ee83badc…`
+  (30,521,724 B) and headers `b6a87471…` (11,948,952 B), vmlinuz `2f577d19…`
+  (51,241,472 B, identical in `/usr/lib/modules/7.3.8/vmlinuz` and
+  `/boot/vmlinuz-linux-elish`), 607 modules, both DTBs unchanged.
+- Verification (device CSOT, 2026-12-18, `7.3.8-2`):
+  - Debug Mode (`arch-elish-csot-debug.conf`): `Linux elish 7.3.8 #6 SMP
+    PREEMPT Fri Dec 18 02:19:14 CST 2026 aarch64`, cmdline `elish.debug=1
+    irqchip.gicv3_pseudo_nmi=1 workqueue.watchdog_thresh=30`, 0 failed units,
+    gdm + hexagonrpcd-sdsp active, `usb0 UP <device-ip>/24`, adb online,
+    netconsole live. dmesg shows the 8 MiB CMA pool at `0xff800000` mapped
+    `reusable adsp-rpc-remote-heap` and assigned to the ADSP fastrpc node,
+    with zero `failed to allocate reserved heap` / `reserved heap allocated
+    at ... expected ...` errors; `/dev/fastrpc-{adsp,cdsp,cdsp-secure,sdsp}`
+    and `/dev/dma_heap/adsp-rpc-remote-heap` exist; `/proc/vmstat` reports
+    `nr_free_cma 6646`, `cma_alloc_success 8`, `cma_alloc_fail 0` (debugfs
+    `/sys/kernel/debug/cma` not mounted). Extended stress run
+    `VERIFY_738_DEBUG_*` (18:27:31Z–18:30:37Z): three Android apps, 128 MiB
+    dd+adb push+depmod, 4x tar+zstd+extract (37,489,181 B each), 5 torture
+    rounds (~10 s idle + 8 s 4-job io_uring fio 291–335 MiB/s r/w + 64 MiB
+    adb push + force-stop/relaunch), extra 128 MiB push (169.7 MB/s) + 60 s
+    idle, all rc=0. Device dmesg strict lockup signature count 0; only
+    pre-existing boot-time SPMI/clk WARNINGs at t=0.38–1.96 s; host netconsole
+    current-boot segment (1713 lines) had 0 strict lockups and no fastrpc
+    errors.
+  - Warm reboot and Standard Daily Mode (`arch-elish-csot.conf`): two
+    consecutive clean warm reboots initiated from Debug Mode (B-205 resolution
+    above; #1 returned in Debug Mode, #2 landed in Daily Mode), which has
+    `console=tty0 loglevel=7 systemd.gpt_auto=no cma=256M nowatchdog
+    workqueue.watchdog_thresh=0`, no `elish.debug=1`, no
+    `irqchip.gicv3_pseudo_nmi=1`; `elish-debug.service` inactive because its
+    condition is unmet; no `usb0` gadget; 0 failed units; gdm,
+    hexagonrpcd-sdsp, iio-sensor-proxy active; GNOME session `elish` seat0
+    tty2; wlp1s0 connected; BT controller `elish`; audio card0 Pro + PipeWire;
+    adb online; fastrpc/CMA dmesg clean; `cma_alloc_success 8`,
+    `cma_alloc_fail 0`. Daily stress `VERIFY_738_DAILY_*` (18:35:54Z–18:37:38Z):
+    3 Android apps, 128 MiB dd+adb push (103 MB/s)+depmod and 3 torture rounds
+    (10 s idle + 64 MiB push + 8 s 4-job io_uring fio 203–492 MiB/s r/w +
+    force-stop/relaunch) and 30 s idle -> `ALL_DONE`; apps/push/dd/depmod rc=0,
+    all 3 fio runs printed complete 8001 ms reports with short=0/dropped=0, and
+    the Daily script's `fio_rc` captured `tail` rather than fio (the Debug
+    script used `PIPESTATUS[0]`); post-run dmesg strict lockups 0, no
+    lockup/WARNING/kernel error/fastrpc error after t=30 s (10 WARNINGs all
+    pre-existing boot-time SPMI/clk at t<2 s; benign Android userspace
+    apexd/servicemanager/certinstaller lines at 44–51 s excluded); host
+    netconsole post-reboot segment (1584 lines) strict lockups 0. Device left
+    healthy in Standard Daily Mode.
+- Evidence: `docs/device-verification.md` (2026-12-18 section),
+  `docs/findings/kernel.md`, `configs/kernel/patches/0012-misc-fastrpc-allocate-reusable-reserved-memory-before-scm-assign.patch`.
 
 ## Closed records kept for traceability
 

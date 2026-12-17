@@ -399,11 +399,13 @@ with the lens uncovered.
 
 ## 8. M3 status (2026-12-15 / 2026-12-17)
 
-Note: the new host-built kernel hangs at a black screen on warm reboot
-(`B-205`, reproduced on a controlled same-slot restart; unresolved, and the
-user reports the same on an earlier repo kernel version). All device results
-in this section were collected on the 00:26 boot after a manual power-cycle
-booted the new kernel healthy; the kernel is not claimed boot-clean.
+Note (historical): at the time of these 2026-12-17 runs the new host-built
+kernel hung at a black screen on warm reboot (`B-205`, reproduced on a
+controlled same-slot restart; the user also reported the same on an earlier
+repo kernel version). All device results in this section were collected on
+the 00:26 boot after a manual power-cycle booted the new kernel healthy.
+`B-205` was later fixed by patch `0012` on 7.3.8-2 and device-verified with
+two clean warm reboots on 2026-12-18 (B-205/B-208).
 
 - **Orientation (default landscape UI)**: fixed by kernel patches 0008
   (`rotation = <180>` front OV8856, `rotation = <0>` rear OV13B10) and 0009
@@ -492,9 +494,8 @@ calibration or depth work was part of this fix.
 
 **Status: device verified on CSOT (2026-12-17) for section 10.1 and partially
 for section 10.2; the section 10.3 read-only probe was inconclusive. Kernel boot
-cleanliness remains open under B-205 (post-install warm-reboot black-screen
-hang reproduced on a controlled same-slot restart; unresolved, and the user
-reports the same on an earlier repo kernel version).**
+cleanliness (B-205) was fixed on 2026-12-18 by patch `0012` on 7.3.8-2, with
+two clean warm reboots and Debug + Daily Mode stress verified (B-205/B-208).**
 
 ### 10.1 V4L2 flash class wiring (B-203)
 

@@ -396,8 +396,9 @@ CSOT unit while it ran the 2026-12-15 Actions ThinLTO kernel (`3d843c8a…`,
 and `mkinitcpio` rebuilt both initramfs images (`8d648111…`); DTBs became csot
 `5fb94844…` / boe `3ffb8cef…`.
 
-- **B-205 (unresolved; reproduced on controlled restart): post-install
-  warm-reboot hang.** After installation, `sudo -n systemctl reboot` at
+- **B-205 (historical: fixed 2026-12-18 on 7.3.8-2, see the 2026-12-18
+  section): post-install warm-reboot hang.** After installation,
+  `sudo -n systemctl reboot` at
   00:14:22 CST left the tablet on a black screen and unreachable for more
   than 10 min; a manual power-cycle was required. The new kernel then booted
   healthy at 00:26:26 CST and T1–T7 ran on that boot. A controlled same-slot
@@ -407,9 +408,10 @@ and `mkinitcpio` rebuilt both initramfs images (`8d648111…`); DTBs became csot
   power-cycle at 01:02:17 CST brought the device back, booting healthy on the
   same kernel (0 failed units). The user also reported that the same
   black-screen warm-reboot issue occurs on an earlier kernel version from
-  this repository (exact version not recorded), so root cause remains
-  unresolved and it is not proven to be a regression of the new kernel/image.
-  The kernel is **not** claimed boot-clean while B-205 is open.
+  this repository (exact version not recorded), so root cause was unresolved
+  at the time and it was not proven to be a regression of the new kernel/image.
+  (Historical: the kernel was not claimed boot-clean while B-205 was open; it
+  was fixed on 7.3.8-2 and warm-reboot verified on 2026-12-18.)
   - Previous boot `journalctl -b -1` (5040 lines) started on the pre-install
     `runner@…` Ubuntu clang 21.1.8 ThinLTO `7.3.8 #1 … Tue Dec 15 19:44:48 UTC
     2026` kernel. Shutdown ran 00:14:22–00:14:25, stopping sessions, GDM, iio,
@@ -462,7 +464,8 @@ and `mkinitcpio` rebuilt both initramfs images (`8d648111…`); DTBs became csot
     multi-minute hang, though the new early-boot PMIC register writes remain
     an untested behavioral difference. The largest untested build difference
     is the host clang 23.1.7 ThinLTO rebuild versus the pre-install Actions
-    clang 21.1.8 ThinLTO build; root cause remains unresolved. A scratch
+    clang 21.1.8 ThinLTO build; root cause was unresolved at the time (later
+    resolved by `0012`, B-208). A scratch
     incremental `CONFIG_V4L2_FLASH_LED_CLASS=n` test plan (~6-8 min, reflink
     copy of `.build/kbuild/obj`, only `leds-qcom-flash.o` recompiled and
     `v4l2-flash-led-class.o` dropped from ThinLTO `vmlinux`, tracked files
@@ -555,6 +558,120 @@ and `mkinitcpio` rebuilt both initramfs images (`8d648111…`); DTBs became csot
   device runs; `qbootctl -n 1` checked/wrote only the existing slot `_b`
   success latch, and slot `_a` was untouched.
 
+## 7.3.8-2 fastrpc/CMA fix, warm-reboot retest and Debug/Daily Mode acceptance (CSOT, 2026-12-18)
+
+Host-built `linux-elish` `7.3.8-2` (`ee83badc…`, 30,521,724 B) and
+`linux-elish-headers` `7.3.8-2` (`b6a87471…`, 11,948,952 B) carrying patch
+`0012` (B-208/B-205) were installed over `7.3.4-6` via `pacman -U`; the
+boot-kernel hook synced `/boot/vmlinuz-linux-elish` (`2f577d19…`, 51,241,472 B,
+identical to `/usr/lib/modules/7.3.8/vmlinuz`) and `mkinitcpio` rebuilt both
+initramfs images for `7.3.8`; DTBs csot `5fb94844…` / boe `3ffb8cef…` and
+`config-7.3.8` (`2ee7662a…`) were unchanged from 7.3.8-1. Package contents
+were 607 modules plus both DTBs and the boot-kernel hook.
+
+### Phase 1 — Debug Mode (`arch-elish-csot-debug.conf`) pass
+
+- Boot: `Linux elish 7.3.8 #6 SMP PREEMPT Fri Dec 18 02:19:14 CST 2026
+  aarch64`; `/proc/cmdline` carries `elish.debug=1
+  irqchip.gicv3_pseudo_nmi=1 workqueue.watchdog_thresh=30`; `pacman -Q
+  linux-elish linux-elish-headers` = `7.3.8-2`; 0 failed units; gdm and
+  hexagonrpcd-sdsp active; `usb0 UP <device-ip>/24`; `adb devices` online;
+  host netconsole live (`MARKER_738_DEBUG_CHECK_20261217T182712Z`, line
+  23394).
+- fastrpc/CMA: dmesg reports `Reserved memory: created CMA memory pool at
+  0x00000000ff800000, size 8 MiB`, `OF: reserved mem:
+  0xff800000..0xffffffff (8192 KiB) map reusable adsp-rpc-remote-heap` and
+  `qcom,fastrpc 17300000.remoteproc...: assigned reserved memory node
+  adsp-rpc-remote-heap`, with **zero** `failed to allocate reserved heap` or
+  `reserved heap allocated at ... expected ...` errors.
+  `/dev/fastrpc-{adsp,cdsp,cdsp-secure,sdsp}` and
+  `/dev/dma_heap/adsp-rpc-remote-heap` exist; `/proc/vmstat` reports
+  `nr_free_cma 6646`, `cma_alloc_success 8`, `cma_alloc_fail 0` (debugfs
+  `/sys/kernel/debug/cma` was not mounted).
+- Stress `VERIFY_738_DEBUG_*` (18:27:31Z–18:30:37Z, monotonic 80.19–265.85 s),
+  all rc=0: Step 1 three Android apps launched; Step 2 128 MiB dd+adb
+  push+rm+depmod; Step 3 4x tar+zstd+extract (37,489,181 B each); Step 4 5
+  torture rounds (~10 s idle + 8 s 4-job io_uring fio 291–335 MiB/s r/w + 64
+  MiB adb push + force-stop/relaunch); Step 5 extra 128 MiB push (169.7 MB/s)
+  + 60 s idle -> `ALL_DONE`.
+- Audit: device dmesg strict lockup signature count (`Watchdog detected
+  hard/soft LOCKUP`, `rcu_preempt detected stalls`, `detected stalls on
+  CPUs`, `haven't responded to the NMI`, `kernel BUG`, `Oops`, `panic`, `task
+  blocked >20s`, `workqueue lockup`) = **0**; only pre-existing boot-time
+  SPMI/clk WARNINGs at t=0.38–1.96 s; no lockup/WARNING/kernel error after
+  t=30 s (benign Android userspace apexd/servicemanager/certinstaller lines at
+  44–51 s excluded). Host
+  `elish-pnmi-netconsole.log` current-boot segment (1713 lines) had **0**
+  strict lockups and no fastrpc errors.
+
+### Phase 2 — Warm-reboot B-205 retest and Standard Daily Mode pass
+
+- Warm reboot #1 from Debug Mode: `=== VERIFY_738_WARM_REBOOT_START
+  2026-12-17T18:31:30Z ===` was written to `/dev/kmsg`, then one
+  `sudo -n systemctl reboot` was issued. The device returned healthy in under
+  1 min (SSH_OK at 18:32:05Z, ~35 s after the marker) with no black-screen
+  hang (B-205 did not reproduce). systemd-boot selected the Debug Mode entry
+  again (`LoaderEntrySelected` = debug entry; `LoaderEntryOneShot` absent
+  from the efivar list), while `loader.conf` default remained
+  `arch-elish-csot.conf`.
+- Warm reboot #2 into default Daily Mode: `===
+  VERIFY_738_WARM_REBOOT2_DAILY_START 2026-12-17T18:34:33Z ===`, one
+  `sudo -n systemctl reboot` (also initiated from Debug Mode); SSH returned
+  at 18:35:19Z (uptime 18.46 s) in Standard Daily Mode. Two consecutive clean
+  warm reboots fixed B-205. Both warm reboots were initiated from Debug Mode
+  (Debug → Debug and Debug → Daily); a warm reboot initiated from Standard
+  Daily Mode was not separately exercised, though the kernel binary and
+  reboot-notifier path are identical.
+- Standard Daily Mode checks (`arch-elish-csot.conf`): `Linux elish 7.3.8 #6
+  SMP PREEMPT Fri Dec 18 02:19:14 CST 2026 aarch64`; cmdline `console=tty0
+  loglevel=7 systemd.gpt_auto=no cma=256M nowatchdog
+  workqueue.watchdog_thresh=0` (no `elish.debug=1`, no
+  `irqchip.gicv3_pseudo_nmi=1`); `elish-debug.service` `inactive (dead)` with
+  `ConditionKernelCommandLine=elish.debug=1 was not met`; no `usb0` gadget
+  and netconsole silent (25140 lines); vmlinuz `2f577d19…`;
+  `/dev/fastrpc-sdsp` and `/dev/dma_heap/adsp-rpc-remote-heap` present;
+  fastrpc/CMA dmesg clean (same CMA pool and assigned remote-heap, 0 heap
+  errors); 0 failed units; gdm, hexagonrpcd-sdsp and iio-sensor-proxy active;
+  GNOME session `elish` seat0 tty2; wlp1s0 Wi-Fi connected; Bluetooth
+  controller `elish` default; audio card0 Pro + PipeWire; adb online;
+  `cma_alloc_success 8`, `cma_alloc_fail 0`.
+- Daily stress `VERIFY_738_DAILY_*` (18:35:54Z–18:37:38Z, monotonic
+  52.61–156.09 s): 3 Android apps, 128 MiB dd+adb push (103 MB/s)+depmod and
+  3 torture rounds (10 s idle + 64 MiB push + 8 s 4-job io_uring fio
+  203–492 MiB/s r/w + force-stop/relaunch) + 30 s idle -> `ALL_DONE`.
+  Apps/push/dd/depmod rc=0; all 3 fio runs printed complete 8001 ms reports
+  with short=0/dropped=0, while the Daily script's `fio_rc` captured `tail`'s
+  status rather than fio's (the Debug script used `PIPESTATUS[0]`). Post-run
+  dmesg strict lockup signatures = **0**; no lockup/WARNING/kernel
+  error/fastrpc error after t=30 s (10 WARNINGs, all pre-existing boot-time
+  SPMI/clk at t<2 s). Host netconsole post-reboot segment (1584 lines) strict
+  lockup matches = **0**.
+- Safety: no commits/pushes, no slot switches or reflashes, no Wi-Fi/network
+  configuration changes. Device left healthy in Standard Daily Mode on
+  `7.3.8-2`. Logs are redacted in the device scratch directory; host log is
+  `elish-pnmi-netconsole.log`.
+
+### Host and parity checks (2026-12-18)
+
+- `check-kernel-patches.sh --patches configs/kernel/patches --tree
+  .build/kbuild/src/linux-elish-7.3.8`: 12 patches, reverse fuzz 0 clean,
+  digest `0bba79258b5aca9a349110406e870da00f81e73e455a3aea130cb364b7b0a055`.
+- `check-kernel-quality.sh --checkpatch`: 12 findings, 12 baselined, 0 new, 0
+  stale; W=1 `drivers/misc/fastrpc.o` compile 0 warnings and `--w1-log` 0
+  new; `check-kernel-config.sh` 14/14 requirements hold.
+- `TMPDIR=/tmp bash tests/run.sh`: `9 step(s), 0 failed`.
+- `check-package-quality.sh --allow-missing-namcap` passed (namcap skipped on
+  x86_64 host); `check-kernel-headers.sh` passed.
+- GitHub Actions parity: `build-boot.yml`, `build-full-image.yml`,
+  `publish-pacman.yml` run the same `scripts/build-kernel.sh` with
+  `KERNEL_W=1` (all fragments including `92-debug-observability.config` and
+  `0012`), `check-kernel-patches.sh`, `check-kernel-quality.sh`,
+  `build-kernel-pkg.sh` and `check-package-quality.sh --require-namcap`; all
+  package paths use `linux-elish-[0-9]*` globs so `pkgrel=2` works unchanged.
+  `ci.yml` runs `tests/run.sh` and host-only `checkpatch`; `build-rootfs.sh`
+  enables `elish-debug.service` and `make-esp-image.sh` emits the `-debug`
+  boot entries for both panels on the same kernel binary.
+
 ## Still uncovered
 
 - Camera: M2 device checks (2026-12-15) verify both sensors, libcamera
@@ -567,12 +684,13 @@ and `mkinitcpio` rebuilt both initramfs images (`8d648111…`); DTBs became csot
   captures); the VCM read-only probe was inconclusive (T4). Remaining gaps are
   Snapshot display-rotation following (upstream GNOME Snapshot #364),
   autofocus (no VCM DT node; `CONFIG_VIDEO_DW9714=m` built for probing),
-  `libcamera` helpers/static properties and CCM/AWB calibration, depth, and the
-  unresolved post-install warm-reboot black-screen hang (B-205; reproduced
-  on a controlled same-slot restart and user-reported on an earlier repo
-  kernel version, not proven a new-build regression); the new kernel is not
-  claimed boot-clean until B-205 is resolved. See
-  `docs/camera-bringup.md` sections 7-10.
+  `libcamera` helpers/static properties and CCM/AWB calibration, and depth.
+  The post-install warm-reboot black-screen hang (B-205) was fixed by patch
+  `0012` on 7.3.8-2 and device-verified on 2026-12-18 with two clean warm
+  reboots plus Debug and Daily Mode stress (B-208; see the 2026-12-18
+  section). Fresh full-flash image acceptance of the 12-patch ThinLTO kernel
+  and Debug Mode remains pending; the 2026-12-18 check was a `pacman -U`
+  package update. See `docs/camera-bringup.md` sections 7-10.
 - Full acoustic metrics (noise floor, full duplex) and quantified charge
   power/temperature rise.
 - Dolby Vision output (mainline has no DV display path).

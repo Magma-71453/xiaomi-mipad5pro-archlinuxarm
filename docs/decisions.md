@@ -13,7 +13,7 @@ current pipeline are kept here.
 | D-018 | The DTB follows the kernel with zero padding | `scripts/make-bootimg.py --verify`, `tests/test-bootimg.sh` |
 | D-019 | Mainline U-Boot in `boot_b` boots a 4K-sector FAT32 ESP with `systemd-boot` and a pacman-packaged `linux-elish` | `scripts/build-uboot.sh`, `scripts/make-esp-image.sh`, `packages/local/linux-elish` |
 | D-020 | Diagnostic boot cmdline: `loglevel=7`, no `quiet`, read from one shared `scripts/lib/boot-cmdline` | `scripts/lib/boot-cmdline`, the three boot generators |
-| D-021 | Boot critical path: BT address/autoconnect units are timer-triggered, systemd-boot menu timeout is 1 s, U-Boot `BOOTDELAY=0`, and `alsa-restore`/`archlinux-keyring-wkd-sync` are masked | `elish-bt-*.timer`, `scripts/make-esp-image.sh`, `configs/uboot/elish.config`, `scripts/build-rootfs.sh` |
+| D-021 | Boot critical path: BT address/autoconnect units are timer-triggered, systemd-boot menu timeout is 3 s for manual Debug Mode selection (amended 2026-12-18; originally 1 s), U-Boot `BOOTDELAY=0`, and `alsa-restore`/`archlinux-keyring-wkd-sync` are masked | `elish-bt-*.timer`, `scripts/make-esp-image.sh`, `configs/uboot/elish.config`, `scripts/build-rootfs.sh` |
 | D-022 | Kernel basis moves to `elish-7.3.8` (mainline v7.3.8 + fork sm8250-7.3.0 delta); HDR helper uses the atomic commit passed to `atomic_begin` | `scripts/build-kernel.sh`, `packages/local/linux-elish/PKGBUILD`, `configs/kernel/patches/0006` |
 | D-023 | SM8250 compile profile (`configs/makepkg/90-elish.conf`, ThinLTO fragment, `KCFLAGS=-mtune=cortex-a77`) and the GPG-signed six-package `[elish]` pacman repository on `pacman-latest` | `configs/makepkg/90-elish.conf`, `configs/kernel/fragments/95-elish-thinlto.config`, `scripts/build-kernel.sh`, `.github/workflows/publish-pacman.yml`, `scripts/publish-pacman-repo.sh` |
 
@@ -208,9 +208,11 @@ in the printed total), `graphical.target @12.212 s`.
   they no longer delay multi-user/graphical.target and still finish before the
   login session needs Bluetooth. The autoconnect helper exits before the 5 s
   settle when `trusted_devices` is empty.
-- `scripts/make-esp-image.sh` writes `timeout 1` (was 3) in the ESP
-  `loader/loader.conf`; any key press still stops the countdown and opens the
-  menu (panel choice, fallback entry).
+- `scripts/make-esp-image.sh` wrote `timeout 1` (was 3) in the ESP
+  `loader/loader.conf`; any key press still stopped the countdown and opened the
+  menu (panel choice, fallback entry). Amended 2026-12-18: Debug Mode entries
+  require manual selection, so it now writes `timeout 3` again (see amendment
+  below).
 - U-Boot `CONFIG_BOOTDELAY=0` is set explicitly in `configs/uboot/elish.config`.
   `board/qualcomm/qcom-phone.env` already contains `bootdelay=0`, so there
   was no U-Boot countdown to remove and the measured firmware time stayed at
@@ -225,6 +227,16 @@ in the printed total), `graphical.target @12.212 s`.
 **Not changed:** the 3.69 s kernel time is initramfs boot only on a steady-state
 boot (the 15 s first-boot kernel time was the B-173 f2fs fsck+resize, skipped
 when the filesystem already fills `PARTLABEL=linux`).
+
+**Amendment (2026-12-18).** Dual-entry Debug Mode (`92-debug-observability.config`
+plus `elish.debug=1` boot entries) requires manual selection in the systemd-boot
+menu. `scripts/make-esp-image.sh` therefore writes `timeout 3` in
+`loader/loader.conf` (reverting the D-021 1 s timeout) and six entries per ESP:
+normal, debug and fallback for CSOT and BOE. The default remains the panel daily
+entry; debug entries add `elish.debug=1 ignore_loglevel
+irqchip.gicv3_pseudo_nmi=1 workqueue.watchdog_thresh=30 sysrq_always_enabled
+systemd.debug-shell=1 console=ttyGS0,115200 console=tty0`. The remaining D-021
+measures (BT timers, U-Boot `BOOTDELAY=0`, masked services) are unchanged.
 
 ## D-022: kernel basis 7.3.8 and HDR helper state
 
