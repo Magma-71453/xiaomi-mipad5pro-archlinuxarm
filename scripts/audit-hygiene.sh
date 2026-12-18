@@ -14,6 +14,9 @@
 #      ones (boot_b / esp / linux), e.g. an esp image marked "boot_b";
 #   6. README.md is not a relative symlink to English-README.md (the English README
 #      is the default entry point; SChinese-README.md is the Chinese mirror).
+#   7. an ELF binary (0x7f 'ELF' magic) exists outside .git/, output/, .build/,
+#      local/ and --ignore-dir paths whose repo-relative path is not in
+#      ALLOWED_BINARIES (default: parted-arm64 only);
 #
 # Missing MANIFEST / FLASH-LOG files are WARN, never a crash (other modules may
 # not have produced their output and no real flashing has happened yet). Files
@@ -34,8 +37,11 @@ ARTIFACT_GLOBS='*.img *.img.gz *.img.xz *.img.zst *.ko *.o *.dtb *.dtbo *.apk *.
 # 真正要抓的是 abuild/chroot/pkg 这类 AUR/打包中间树。
 ARTIFACT_DIRS='abuild chroot pmbootstrap-work .src .output pkg __pycache__'
 # Paths git status may legitimately show: the repo layout declared in README.md.
-# Anything outside it (stray binaries, build dirs, scratch files at the root) fails.
-ALLOWED_STATUS_PREFIXES=${HYGIENE_ALLOWED_STATUS:-scripts/ tests/ configs/ patches/ perf/ docs/ output/ packages/ bug.md README.md English-README.md SChinese-README.md AGENTS.md LICENSE .gitignore .github/}
+# Directory entries (ending in "/") match as prefixes; all other entries match
+# exact filenames, so parted-arm64.bak or AGENTS.md.tmp cannot slip through.
+ALLOWED_STATUS_PREFIXES=${HYGIENE_ALLOWED_STATUS:-scripts/ tests/ configs/ patches/ perf/ docs/ output/ packages/ bug.md README.md English-README.md SChinese-README.md AGENTS.md LICENSE .gitignore .github/ parted-arm64}
+# The only repository-relative path allowed to contain ELF magic.
+ALLOWED_BINARIES=${HYGIENE_ALLOWED_BINARIES:-parted-arm64}
 # Every entry of a MANIFEST must name the partition the operator flashes it to.
 # "embedded" and "-" mean packaged inside another artifact / never flashed.
 ALLOWED_TARGETS=${HYGIENE_ALLOWED_TARGETS:-boot_b esp linux embedded -}
@@ -58,7 +64,7 @@ while [ $# -gt 0 ]; do
         --ignore-dir) IGNORE_DIRS+=("${2%/}"); shift 2 ;;
         --strict) STRICT=1; shift ;;
         --quiet) QUIET=1; shift ;;
-        -h|--help) sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,/^set -uo pipefail$/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
         *) printf 'error: unknown argument %s\n' "$1" >&2; exit 1 ;;
     esac
 done
@@ -114,6 +120,44 @@ if [ -n "${dir_hits# }" ]; then
     done
 else
     ok "no artifact directories (abuild/chroot/.src/.output/pkg/pmbootstrap-work/__pycache__)"
+fi
+
+# --------------------------------------------------------- 1b. ELF gate -----
+say "-- ELF binaries outside output/"
+elf_rc=0
+elf_disallowed=$(
+    find "$REPO_ROOT" "${FIND_EXCLUDES[@]}" -type f -print0 2>/dev/null |
+        python3 -c '
+import os, sys
+root = sys.argv[1]
+allowed = set(sys.argv[2:])
+for raw in sys.stdin.buffer.read().split(b"\0"):
+    if not raw:
+        continue
+    path = os.fsdecode(raw)
+    rel = os.path.relpath(path, root)
+    try:
+        with open(path, "rb") as fh:
+            magic = fh.read(4)
+    except OSError:
+        print("UNREADABLE:" + rel)
+        continue
+    if magic == b"\x7fELF" and rel not in allowed:
+        print(rel)
+' "$REPO_ROOT" $ALLOWED_BINARIES
+) || elf_rc=$?
+if [ "$elf_rc" -ne 0 ]; then
+    fail "ELF binary scan failed (exit $elf_rc)"
+elif [ -n "$elf_disallowed" ]; then
+    while IFS= read -r hit; do
+        [ -n "$hit" ] || continue
+        case "$hit" in
+            UNREADABLE:*) fail "cannot read file for ELF check: ${hit#UNREADABLE:}" ;;
+            *) fail "ELF binary in repo outside the whitelist: $hit (allowed: ${ALLOWED_BINARIES:-none})" ;;
+        esac
+    done <<< "$elf_disallowed"
+else
+    ok "no disallowed ELF binaries (allowed: ${ALLOWED_BINARIES:-none})"
 fi
 
 # --------------------------------------------------- 2. MANIFEST digests ----
@@ -282,9 +326,19 @@ else
                 *' -> '*) path="${path##* -> }" ;;
             esac
             allowed=0
-            for prefix in $ALLOWED_STATUS_PREFIXES; do
-                case "$path" in
-                    "$prefix"*) allowed=1; break ;;
+            for entry in $ALLOWED_STATUS_PREFIXES; do
+                case "$entry" in
+                    */)
+                        case "$path" in
+                            "$entry"*) allowed=1; break ;;
+                        esac
+                        ;;
+                    *)
+                        if [ "$path" = "$entry" ]; then
+                            allowed=1
+                            break
+                        fi
+                        ;;
                 esac
             done
             if [ "$allowed" -eq 0 ]; then

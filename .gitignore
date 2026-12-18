@@ -1,13 +1,12 @@
 # ---- 只跟踪源码 / 脚本 / 配置 / 补丁 / 文档，绝不跟踪二进制产物 ----
+# 唯一例外：仓库根目录 parted-arm64（静态 aarch64 GNU Parted），
+# 由 scripts/audit-hygiene.sh 的 ELF 白名单强制守护。
 
 # 构建产物出口（build-*.sh 会重新创建）
 output/
 
 # 计划
 plan.md
-
-# parted 二进制
-parted-arm64
 
 # 镜像与打包产物
 *.img

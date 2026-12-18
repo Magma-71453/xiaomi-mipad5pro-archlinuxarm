@@ -49,7 +49,9 @@ restore them.
 2. Deliverables go to `output/YYYYMMDD/` only, with `MANIFEST` and checksums.
    `.build/` is an ignored cache/intermediate tree. Keep parameters and source
    provenance.
-3. Never track binaries, firmware, images, download caches or credential files.
+3. Never track binaries, firmware, images, download caches or credential files,
+   except the sole whitelisted repository-root `parted-arm64` utility (enforced
+   by `scripts/audit-hygiene.sh`).
 4. **`bug.md` is the only defect ledger.** Number entries `B-nnn` ascending and
    record symptom, root cause, fix and verification, distinguishing historical
    evidence from current retests. Do not create a second issue file.
@@ -76,6 +78,7 @@ restore them.
 | `configs/rootfs/{etc,usr,home}/` | rootfs overlay source of truth |
 | `configs/rootfs/etc/mkinitcpio.d/linux-elish.preset`, `usr/lib/initcpio/{install,hooks}/` | initramfs generation |
 | `packages/local/` | locally patched packages and the `linux-elish` PKGBUILD |
+| `parted-arm64` | sole whitelisted tracked binary: static aarch64 GNU Parted 3.8 for manual Recovery partitioning (SHA-256 `01f78cae475222fd96cf556eaf38b8c4fc7016138cabd2bbd6cf1cf6fca54609`); enforced by `scripts/audit-hygiene.sh` ELF and status gates |
 | `perf/schedplace/` | thread-placement daemon |
 | `scripts/`, `scripts/lib/` | build, resolve, verify, flash tooling |
 | `tests/run.sh` | host regression entry point |

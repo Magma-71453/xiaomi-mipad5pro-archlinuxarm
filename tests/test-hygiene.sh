@@ -25,6 +25,11 @@ run_audit() {
     bash "$AUDIT" --repo "$FAKE" --date 20261024 > "$WORK/audit.out" 2> "$WORK/audit.err"
 }
 
+write_fake_elf() {
+    # Only the 4-byte ELF magic is needed by the ELF gate.
+    printf '\177ELF\002\001\001\000' > "$1"
+}
+
 emit "test-hygiene: audit-hygiene.sh against a temp repo copy"
 
 # --- 1: clean skeleton passes -------------------------------------------------
@@ -58,6 +63,51 @@ for dirname in abuild chroot .src __pycache__; do
     assert_eq "artifact directory $dirname/ fails the audit" 1 "$rc"
     assert_contains "$dirname/ is named in the failure" "artifact directory in repo" "$WORK/audit.out"
 done
+
+# --- 4b: ELF gate: only root parted-arm64 is allowed --------------------------
+reset_repo
+write_fake_elf "$FAKE/parted-arm64"
+if run_audit; then rc=0; else rc=$?; fi
+assert_eq "whitelisted root parted-arm64 ELF passes" 0 "$rc"
+assert_contains "allowed ELF gate reports only parted-arm64 allowed" "no disallowed ELF binaries (allowed: parted-arm64)" "$WORK/audit.out"
+
+for stray in "tools/other-bin" "stray-elf" "parted-arm64.bak"; do
+    reset_repo
+    mkdir -p "$FAKE/$(dirname "$stray")"
+    write_fake_elf "$FAKE/$stray"
+    if run_audit; then rc=0; else rc=$?; fi
+    assert_eq "stray ELF $stray fails the audit" 1 "$rc"
+    assert_contains "stray ELF $stray is named" "ELF binary in repo outside the whitelist: $stray" "$WORK/audit.out"
+done
+
+reset_repo
+mkdir -p "$FAKE/tools"
+write_fake_elf "$FAKE/tools/other-bin"
+if bash "$AUDIT" --repo "$FAKE" --date 20261024 --ignore-dir tools > "$WORK/audit.out" 2> "$WORK/audit.err"; then rc=0; else rc=$?; fi
+assert_eq "stray ELF inside --ignore-dir is skipped" 0 "$rc"
+assert_contains "ignored-dir skip is announced" "skipping caller-requested path: tools" "$WORK/audit.out"
+
+# --- 4c: git status matches exact filenames (directory prefixes only with /) --
+reset_repo
+git -C "$FAKE" init -q 2>/dev/null
+write_fake_elf "$FAKE/parted-arm64"
+if run_audit; then rc=0; else rc=$?; fi
+assert_eq "untracked root parted-arm64 is allowed by git status" 0 "$rc"
+assert_contains "git status accepts the whitelisted exact name" "git status only touches:" "$WORK/audit.out"
+
+reset_repo
+git -C "$FAKE" init -q 2>/dev/null
+printf 'plain text\n' > "$FAKE/parted-arm64.bak"
+if run_audit; then rc=0; else rc=$?; fi
+assert_eq "parted-arm64.bak cannot slip through git status as a prefix" 1 "$rc"
+assert_contains "parted-arm64.bak is named as an unexpected path" "git status shows unexpected path: parted-arm64.bak" "$WORK/audit.out"
+
+reset_repo
+git -C "$FAKE" init -q 2>/dev/null
+printf 'plain text\n' > "$FAKE/AGENTS.md.tmp"
+if run_audit; then rc=0; else rc=$?; fi
+assert_eq "AGENTS.md.tmp cannot slip through git status as a prefix" 1 "$rc"
+assert_contains "AGENTS.md.tmp is named as an unexpected path" "git status shows unexpected path: AGENTS.md.tmp" "$WORK/audit.out"
 
 # --- 5: MANIFEST digests are verified ---------------------------------------
 reset_repo
