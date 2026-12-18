@@ -126,12 +126,73 @@ sha256sum -c gnome-rootfs/linux-rootfs-f2fs.img.sha256
 
 **Prerequisites, all of them:**
 
-- `fastboot` installed on the host (`android-tools`) and a USB link that stays up;
+- `fastboot` installed on the host (`android-tools`), `adb` for the Recovery partitioning step, and a USB link that stays up;
 - the tablet in bootloader / fastboot mode, visible in `fastboot devices`;
-- the partition layout checked, and Android confirmed intact on slot `a`;
-- a recovery path prepared (see below).
+- the partition layout prepared and checked: a stock/Android-only tablet first needs `esp` (at least 384 MiB) and `linux` (at least 8 GiB) created manually in Recovery (see below); an existing install only needs the layout checked;
+- Android intact on slot `a`;
+- TWRP or OFRP recovery available for a first installation, and a recovery path prepared (see below).
 
-A first installation overwrites the `linux` partition and erases `dtbo_b`; it does **not** repartition and does not touch Android's `userdata`. The layout has to exist and be checked beforehand — the flash does not prepare Android data partitions. Back up anything important first.
+`scripts/flash-elish.sh` is the only flashing entry point. It writes only `boot_b` (U-Boot), `esp` and `linux`, and erases `dtbo_b` once under the `--allow-dtbo-erase` + `--confirm-erase dtbo_b` gate; it refuses `flashall`, `wipe`, `format`, `userdata` and every other partition. **It never repartitions and never touches Android's `userdata`.** Preparing partitions on a stock tablet is a separate manual Recovery step that shrinks and reformats `userdata` (erasing Android user data — **back up everything first**); skip that step when `esp` and `linux` already exist with enough capacity.
+
+### Partitioning a new tablet (manual Recovery step)
+
+This walkthrough is adapted from the downstream [Lilageau/xiaomi-elish-fedora](https://github.com/Lilageau/xiaomi-elish-fedora) installation guide (`docs/Installation-Guide.md`) for our `elish-archlinux` F2FS layout; it runs in TWRP/OFRP Recovery through ADB, **not** in `scripts/flash-elish.sh`.
+
+> **Critical safety boundary:** back up all Android data first. Shrinking `userdata` truncates its filesystem and **wipes Android user data**; recovery **Format Data** is mandatory afterwards. Never touch slot `a` or Android/system partitions (`boot_a`, `dtbo_a`, `super`/`system_a`/`vendor_a`/`product_a`, `modem`, `persist`, `efs`, etc.). Only resize the existing `userdata` partition and create `esp` + `linux` in the freed tail space.
+
+1. **Boot into Recovery and enable ADB.** Use an elish TWRP/OFRP recovery image; temporary boot is recommended because it does not flash recovery: `fastboot boot <your-recovery>.img`. Alternatively boot an installed recovery, or enable USB debugging in Android and run `adb reboot recovery`. Enable ADB/MTP in Recovery if needed; `adb devices` should show `<serial>  recovery`.
+
+2. **Confirm the panel.** In the Recovery ADB shell run:
+   ```bash
+   adb shell cat /proc/cmdline
+   ```
+   A `msm_drm.dsi_display0=` value containing `42_02_0a` selects `esp-csot.img`; `35_02_0b` selects `esp-boe.img`. Stop if the panel is unknown.
+
+3. **Verify and push the repository's `parted` binary (on the host, with `adb`).** This repository tracks `./parted-arm64` as its **sole whitelisted tracked binary** (enforced by `scripts/audit-hygiene.sh`): a statically linked aarch64 GNU Parted 3.8 binary for Android 21 (NDK r28c), 1,704,672 bytes, SHA-256 `01f78cae475222fd96cf556eaf38b8c4fc7016138cabd2bbd6cf1cf6fca54609`. It ships at the repository checkout root (canonical repository: [Magma-71453/xiaomi-mipad5pro-archlinuxarm](https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm)); take it directly from there, verify it and push it to Recovery:
+   ```bash
+   sha256sum parted-arm64
+   # expected: 01f78cae475222fd96cf556eaf38b8c4fc7016138cabd2bbd6cf1cf6fca54609
+   file parted-arm64
+   # expected: ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, for Android 21, built by NDK r28c (13676358), stripped
+   adb push parted-arm64 /tmp/parted
+   adb shell chmod 755 /tmp/parted
+   adb shell /tmp/parted --version
+   ```
+   `adb shell /tmp/parted --version` should report `parted (GNU parted) 3.8`; stop if either the hash or `file` result does not match.
+
+4. **Inspect the partition table.** Open `adb shell` in Recovery and run:
+   ```bash
+   /tmp/parted -s /dev/block/sda unit GiB print
+   ```
+   Confirm `/dev/block/sda` is the internal tablet disk and unmount `data` if Recovery mounted it (if `parted` warns the partition is in use, stop, unmount and retry). Record the `userdata` row's partition number, start and end. The example below (`34`, `11.0GiB` to `117.0GiB`) is illustrative only; use your device's own `print` output.
+
+5. **Resize `userdata` and create `esp` + `linux`.** Use whole MiB/GiB boundaries for the device's 4096-byte logical sectors (parted's default 1 MiB alignment). Keep enough space for Android and split as in the downstream guide: `new_end = start + (end − start) ÷ 2`, then give 512 MiB to `esp` and the rest to `linux`.
+   - **`esp`** must be at least 384 MiB (402,653,184 bytes) for our 384 MiB FAT32 4096-byte-sector `esp-csot.img` / `esp-boe.img`; **512 MiB** is recommended to leave room for future loader/initramfs growth.
+   - **`linux`** must be at least 8 GiB (8,589,934,592 bytes) for the default `linux-rootfs-f2fs.img`; allocate the remaining disk (`100%`) because first boot grows F2FS to the full `linux` partition after its fsck gate. An exactly-8-GiB partition leaves no room to grow.
+   ```bash
+   # Shrinking prompts for confirmation; omit -s here and type Yes
+   /tmp/parted /dev/block/sda unit GiB resizepart 34 64.0GiB
+   /tmp/parted -s /dev/block/sda unit GiB mkpart esp fat32 64.0GiB 64.5GiB
+   /tmp/parted -s /dev/block/sda unit GiB mkpart linux ext4 64.5GiB 100%
+   ```
+   `mkpart` creates partition entries only and does not format them; the raw ESP/F2FS images are written later by `flash-elish.sh`. `ext4` is only the GPT Linux-filesystem type hint for the entry named `linux`; our root filesystem is F2FS and must not be formatted on the device.
+
+6. **Set the ESP flag, verify, then format data.** Find the new `esp` partition number from `print` (example `35`; use your output):
+   ```bash
+   /tmp/parted -s /dev/block/sda unit GiB print
+   /tmp/parted -s /dev/block/sda set 35 esp on
+   # If Name is not exactly esp / linux, fix it with the numbers from print:
+   /tmp/parted -s /dev/block/sda name 35 esp
+   /tmp/parted -s /dev/block/sda name 36 linux
+   /tmp/parted -s /dev/block/sda unit GiB print
+   ```
+   Confirm `userdata` is smaller, `esp` is named `esp` with the `esp` flag, `linux` is named `linux` and at least 8 GiB, boundaries are whole MiB/GiB values (optionally `parted ... align-check optimal <number>`), and slot `a` partitions were untouched. Still in Recovery, use **Wipe → Format Data** and confirm `yes` (resizing corrupts the `userdata` filesystem; this rebuilds it and erases Android user data). Exit the shell and reboot to bootloader:
+   ```bash
+   exit
+   adb reboot bootloader
+   ```
+
+Full details and safety notes are in [docs/flash-guide.md](docs/flash-guide.md); partition expectations are in [docs/partitioning.md](docs/partitioning.md).
 
 ### Preparing the images
 
@@ -149,16 +210,17 @@ D=output/YYYYMMDD
 read -r -p 'Confirmed panel (csot or boe): ' panel
 ```
 
+A first installation overwrites the `linux` partition and erases `dtbo_b`; `scripts/flash-elish.sh` itself does not repartition and never touches Android's `userdata`. Run the manual Recovery partitioning step above first on a stock tablet; if `esp` and `linux` already exist, verify the layout before flashing. Back up anything important first.
+
 ### Running the flash
 
 A first installation has to erase `dtbo_b` first: Android's dtbo overlay keeps the panel DTB from taking effect. Do this **once**, as its own invocation, with both confirmations:
 
 ```bash
-bash scripts/flash-elish.sh --release-dir "$D" --panel "$panel" \
-     --erase dtbo_b --allow-dtbo-erase --dry-run
-
-bash scripts/flash-elish.sh --release-dir "$D" --panel "$panel" \
-     --erase dtbo_b --allow-dtbo-erase --execute --confirm-erase dtbo_b
+args=(--release-dir "$D" --manifest "$D/MANIFEST" --panel "$panel" \
+      --erase dtbo_b --allow-dtbo-erase)
+bash scripts/flash-elish.sh "${args[@]}" --dry-run
+bash scripts/flash-elish.sh "${args[@]}" --execute --confirm-erase dtbo_b
 ```
 
 Routine flashes and re-flashes use only this argument set, with **no** `--erase`:
@@ -196,6 +258,13 @@ sudo /usr/local/bin/qbootctl -n 1
 
 > `scripts/flash-elish.sh` is the only flash entry point that carries the full gates: it is dry-run by default, writes only with an explicit `--execute`, and touches only `boot_b`, `esp` and `linux` plus the gated `dtbo_b` erase. The bare `fastboot flash` sequence printed in the release notes writes the same partitions but **drops** the image digests, the capacity check and the erase confirmation, so it will not stop when something is wrong.
 
+### First boot
+
+- **ESP menu and panel:** `loader/loader.conf` uses `timeout 3`, defaults to the Daily entry for the selected panel (`arch-elish-csot.conf` or `arch-elish-boe.conf`), and carries six entries: Daily, Debug Mode (`arch-elish-<panel>-debug.conf`, cmdline-gated `elish.debug=1`) and fallback-initramfs (`arch-elish-<panel>-fallback.conf`) for both CSOT and BOE. The default boot is Daily; select Debug Mode manually from the systemd-boot menu (Volume Up/Down). If the wrong panel image was flashed, reflash the matching `esp-<panel>.img`.
+- **F2FS auto-resize:** the initramfs `elish-f2fs-resize` hook runs an offline `fsck.f2fs` gate, then grows the root filesystem to the full `linux` partition with `resize.f2fs -f -F`; logs go to `/tmp/resize.log` and persist as `/var/log/resize.log`. If the gate fails, boot stops without mounting root read-write; see [docs/flash-guide.md](docs/flash-guide.md) for recovery.
+- **First-boot keyring:** `elish-pacman-keyring.service` initializes pacman’s keyring (Arch Linux keys plus the drzee key) and writes `/etc/pacman.d/gnupg/.elish-initialized`. Confirm the marker and `systemctl status elish-pacman-keyring --no-pager` after first boot; a successful oneshot may show inactive, and the retry timer stops once the marker exists.
+- **Desktop and credentials:** GDM auto-login starts GNOME 51.2 on Wayland; change the default `elish` / `root` passwords immediately as noted in section 3.
+
 ### An existing Linux install
 
 If the tablet already runs this project, do not re-flash the whole image.
@@ -219,7 +288,7 @@ sudo pacman -Q linux-elish linux-elish-headers
 
 > Same-release `pacman -U` updates are verified on the CSOT tablet (`7.3.0-1` on 2026-12-14 and `7.3.8-1` on 2026-12-15; see [docs/device-verification.md](docs/device-verification.md) and [docs/kernel-update.md](docs/kernel-update.md)). A release-crossing `pacman -U` across tags without reflashing is still unverified.
 
-Every other maintenance action updates the affected files only — never repartition and never overwrite the whole `linux` partition.
+Every other maintenance action updates the affected files only — never repartition and never overwrite the whole `linux` partition. Do not re-flash the rootfs to maintain an existing device.
 
 ---
 

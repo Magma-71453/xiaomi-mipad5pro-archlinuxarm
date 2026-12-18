@@ -126,21 +126,82 @@ sha256sum -c gnome-rootfs/linux-rootfs-f2fs.img.sha256
 
 **前置条件（缺一不可）：**
 
-- 主机已安装 `fastboot`（`android-tools`），USB 线可稳定传输；
+- 主机已安装 `fastboot`（`android-tools`）、用于 Recovery 分区步骤的 `adb`，且 USB 连接稳定；
 - 设备处于 bootloader / fastboot 模式，`fastboot devices` 能看到序列号；
-- 已确认分区布局，并确认 Android 仍完整保留在槽位 `a`；
-- 已准备恢复路径（见下）。
+- 已准备并核对分区布局：原厂/仅 Android 平板需先在 Recovery 手动创建 `esp`（至少 384 MiB）与 `linux`（至少 8 GiB）分区（见下）；已有安装只需核对布局；
+- Android 仍完整保留在槽位 `a`；
+- 首次安装需准备 TWRP 或 OFRP Recovery，并预先准备恢复路径（见下）。
 
-首次安装会覆盖 `linux` 分区并擦除 `dtbo_b`；它**不会**重新分区，也不会改动 Android 的 `userdata`。分区布局必须事先存在并已核对，刷写过程不负责准备 Android 数据分区。刷写前请备份重要数据。
+`scripts/flash-elish.sh` 是唯一的刷写入口：只写入 `boot_b`（U-Boot）、`esp`、`linux`，并在 `--allow-dtbo-erase` + `--confirm-erase dtbo_b` 门禁下擦除一次 `dtbo_b`；它拒绝 `flashall`、`wipe`、`format`、`userdata` 以及其他任何分区。**它绝不重新分区，也绝不触碰 Android 的 `userdata`。** 在原厂平板上准备分区是独立的 Recovery 手动步骤，会缩小并重新格式化 `userdata`（清除 Android 用户数据——**务必先完整备份**）；如果 `esp` 与 `linux` 已存在且容量足够，跳过该步骤。
+
+### 为新平板分区（Recovery 手动步骤）
+
+本流程改编自下游 [Lilageau/xiaomi-elish-fedora](https://github.com/Lilageau/xiaomi-elish-fedora) 安装指南（`docs/Installation-Guide.md`），适配本项目的 `elish-archlinux` F2FS 布局；它通过 ADB 在 TWRP/OFRP Recovery 中执行，**不是** `scripts/flash-elish.sh` 的一部分。
+
+> **关键安全边界：** 务必先备份全部 Android 数据。缩小 `userdata` 会截断其文件系统并**清除全部 Android 用户数据**，随后必须在 Recovery 里执行 **Format Data / 格式化 data**。绝不触碰槽位 `a` 或 Android/系统分区（`boot_a`、`dtbo_a`、`super`/`system_a`/`vendor_a`/`product_a`、`modem`、`persist`、`efs` 等）。只缩小现有的 `userdata` 分区，并在释放出的尾部空间新建 `esp` 和 `linux`。
+
+1. **进入 Recovery 并启用 ADB。** 使用适用于 elish 的 TWRP/OFRP 镜像；推荐临时启动（不会刷入 recovery 分区）：`fastboot boot <your-recovery>.img`。也可启动已安装的 Recovery，或在 Android 中开启 USB 调试后执行 `adb reboot recovery`。如 Recovery 需要，手动开启 ADB/MTP；`adb devices` 应显示 `<serial>  recovery`。
+
+2. **确认面板。** 在 Recovery 的 ADB shell 中执行：
+   ```bash
+   adb shell cat /proc/cmdline
+   ```
+   `msm_drm.dsi_display0=` 的值包含 `42_02_0a` 选择 `esp-csot.img`；包含 `35_02_0b` 选择 `esp-boe.img`。无法确认面板时停止。
+
+3. **校验并推送仓库自带的 `parted` 二进制（在主机上执行，需要 `adb`）。** 本仓库跟踪 `./parted-arm64` 作为**唯一列入白名单的受跟踪二进制**（由 `scripts/audit-hygiene.sh` 强制检查）：它是面向 Android 21（NDK r28c）的静态链接 aarch64 GNU Parted 3.8，大小 1,704,672 字节，SHA-256 `01f78cae475222fd96cf556eaf38b8c4fc7016138cabd2bbd6cf1cf6fca54609`。它随仓库检出于仓库根目录（规范仓库：[Magma-71453/xiaomi-mipad5pro-archlinuxarm](https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm)）；直接从这里取用，校验并推送到 Recovery：
+   ```bash
+   sha256sum parted-arm64
+   # 预期：01f78cae475222fd96cf556eaf38b8c4fc7016138cabd2bbd6cf1cf6fca54609
+   file parted-arm64
+   # 预期：ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, for Android 21, built by NDK r28c (13676358), stripped
+   adb push parted-arm64 /tmp/parted
+   adb shell chmod 755 /tmp/parted
+   adb shell /tmp/parted --version
+   ```
+   `adb shell /tmp/parted --version` 应输出 `parted (GNU parted) 3.8`；任一哈希或 `file` 结果不符时不要继续。
+
+4. **查看分区表。** 在 Recovery 中进入 `adb shell` 并执行：
+   ```bash
+   /tmp/parted -s /dev/block/sda unit GiB print
+   ```
+   确认 `/dev/block/sda` 是平板内部磁盘；如果 Recovery 已挂载 `data`，请先卸载（若 `parted` 警告分区正在使用，请停止、卸载后重试）。记下 `userdata` 行的分区号、起始和结束位置。下面的示例（`34`，`11.0GiB` 到 `117.0GiB`）仅供说明，必须使用自己设备的 `print` 输出。
+
+5. **缩小 `userdata` 并新建 `esp` + `linux`。** 起止点使用整 MiB/GiB，以适配设备 4096 字节逻辑扇区（parted 默认 1 MiB 对齐）。给 Android 保留足够空间；参照下游指南对半切分：`new_end = start + (end − start) ÷ 2`，然后 `esp` 分配 512 MiB，其余全部给 `linux`。
+   - **`esp`** 至少需要 384 MiB（402,653,184 字节），以容纳本项目 384 MiB FAT32、4096 字节扇区的 `esp-csot.img` / `esp-boe.img`；推荐 **512 MiB**，为后续引导器/initramfs 增长留余量。
+   - **`linux`** 至少需要 8 GiB（8,589,934,592 字节），以容纳默认 `linux-rootfs-f2fs.img`；请把剩余磁盘全部分配给它（`100%`），因为首次启动通过 fsck 门禁后会把 F2FS 自动扩展到整个 `linux` 分区。恰好 8 GiB 的分区没有增长空间。
+   ```bash
+   # 缩小分区需交互确认，去掉 -s 并在提示时输入 Yes
+   /tmp/parted /dev/block/sda unit GiB resizepart 34 64.0GiB
+   /tmp/parted -s /dev/block/sda unit GiB mkpart esp fat32 64.0GiB 64.5GiB
+   /tmp/parted -s /dev/block/sda unit GiB mkpart linux ext4 64.5GiB 100%
+   ```
+   `mkpart` 只创建分区表项，不格式化分区；ESP/F2FS 原始镜像随后由 `flash-elish.sh` 写入。`ext4` 只是 `linux` 分区表项的 Linux 文件系统类型提示；本系统根文件系统是 F2FS，不要在设备上格式化它。
+
+6. **设置 ESP 标志、复查，然后格式化 data。** 从 `print` 输出找到新建 `esp` 的分区号（示例 `35`，以实际输出为准）：
+   ```bash
+   /tmp/parted -s /dev/block/sda unit GiB print
+   /tmp/parted -s /dev/block/sda set 35 esp on
+   # 若 Name 列不是精确的 esp / linux，用 print 中的分区号修正：
+   /tmp/parted -s /dev/block/sda name 35 esp
+   /tmp/parted -s /dev/block/sda name 36 linux
+   /tmp/parted -s /dev/block/sda unit GiB print
+   ```
+   确认 `userdata` 已缩小、`esp` 名称为 `esp` 且带 `esp` 标志、`linux` 名称为 `linux` 且不小于 8 GiB、边界为整 MiB/GiB（可选执行 `parted ... align-check optimal <分区号>` 检查对齐），并且槽位 `a` 的分区完全未动。仍在 Recovery 中执行 **Wipe → Format Data / 清除 → 格式化 data** 并输入 `yes` 确认（缩小分区会破坏 `userdata` 文件系统，必须重建，同时会清空 Android 用户数据）。退出 shell 并重启到 bootloader：
+   ```bash
+   exit
+   adb reboot bootloader
+   ```
+
+完整步骤与安全说明见 [docs/flash-guide.md](docs/flash-guide.md)，分区规范见 [docs/partitioning.md](docs/partitioning.md)。
 
 ### 准备镜像
 
 面板标识**只能**从 **Android 系统（或恢复系统）** 的 `/proc/cmdline` 读取；本项目安装的 Linux 其 cmdline 里没有该字段。无法确认面板时，不要继续刷写。
 
-| 面板 | Android `/proc/cmdline` 标识 | 对应 ESP |
-|---|---|---|
-| CSOT | `42_02_0a` | `esp-csot.img` |
-| BOE | `35_02_0b` | `esp-boe.img` |
+| 面板 | Android `/proc/cmdline` 标识 | 对应 ESP       |
+| ---- | ---------------------------- | -------------- |
+| CSOT | `42_02_0a`                   | `esp-csot.img` |
+| BOE  | `35_02_0b`                   | `esp-boe.img`  |
 
 进入仓库根目录，指定解压好的产物目录并选择面板：
 
@@ -149,16 +210,17 @@ D=output/YYYYMMDD
 read -r -p 'Confirmed panel (csot or boe): ' panel
 ```
 
+首次安装会覆盖 `linux` 分区并擦除 `dtbo_b`；`scripts/flash-elish.sh` 本身不会重新分区，也不会触碰 Android 的 `userdata`。原厂平板请先完成上面的 Recovery 手动分区步骤；若 `esp` 与 `linux` 已存在，刷写前先核对布局。刷写前请备份重要数据。
+
 ### 执行刷写
 
 首次安装必须先擦除 `dtbo_b`：Android 的 dtbo 覆盖层会让面板 DTB 不生效。这一步**只做一次**，单独执行，并且必须同时带上两个确认：
 
 ```bash
-bash scripts/flash-elish.sh --release-dir "$D" --panel "$panel" \
-     --erase dtbo_b --allow-dtbo-erase --dry-run
-
-bash scripts/flash-elish.sh --release-dir "$D" --panel "$panel" \
-     --erase dtbo_b --allow-dtbo-erase --execute --confirm-erase dtbo_b
+args=(--release-dir "$D" --manifest "$D/MANIFEST" --panel "$panel" \
+      --erase dtbo_b --allow-dtbo-erase)
+bash scripts/flash-elish.sh "${args[@]}" --dry-run
+bash scripts/flash-elish.sh "${args[@]}" --execute --confirm-erase dtbo_b
 ```
 
 日常刷写与再次刷写只使用下面这组参数，**不得**包含 `--erase`：
@@ -196,6 +258,13 @@ sudo /usr/local/bin/qbootctl -n 1
 
 > `scripts/flash-elish.sh` 是唯一带完整门禁的刷写入口：默认只空跑（dry-run），实际写入必须显式 `--execute`，且只允许 `boot_b`、`esp`、`linux` 三个目标加 `dtbo_b` 的有门禁擦除。Release 说明里给出的裸 `fastboot flash` 序列等价于同样的写入，但**放弃**了镜像校验、容量检查与擦除确认，出问题时不会停下。
 
+### 首次启动
+
+- **ESP 菜单与面板：** `loader/loader.conf` 使用 `timeout 3`，默认启动所选面板的 Daily 项（`arch-elish-csot.conf` 或 `arch-elish-boe.conf`），共携带 6 个引导项：CSOT 与 BOE 各自包含 Daily、Debug Mode（`arch-elish-<panel>-debug.conf`，由 cmdline `elish.debug=1` 门控）与 fallback-initramfs（`arch-elish-<panel>-fallback.conf`）。默认进入 Daily；Debug Mode 需在 systemd-boot 菜单中手动选择（音量键）。如果刷错面板镜像，请重刷匹配的 `esp-<panel>.img`。
+- **F2FS 自动扩容：** initramfs 的 `elish-f2fs-resize` 钩子先运行离线 `fsck.f2fs` 门禁，通过后才执行 `resize.f2fs -f -F` 将根文件系统扩展到整个 `linux` 分区；日志位于 `/tmp/resize.log` 并持久化到 `/var/log/resize.log`。门禁失败时不会以读写方式挂载根文件系统并停止启动；处理方式见 [docs/flash-guide.md](docs/flash-guide.md)。
+- **首次启动 keyring：** `elish-pacman-keyring.service` 初始化 pacman keyring（Arch Linux 密钥与 drzee 源密钥），并写入 `/etc/pacman.d/gnupg/.elish-initialized`。首次启动后确认该标记存在，并查看 `systemctl status elish-pacman-keyring --no-pager`；成功的 oneshot 可能显示 inactive，标记存在后重试定时器也会停止。
+- **桌面与口令：** GDM 自动登录会启动 Wayland 上的 GNOME 51.2；请按第 3 节提示在首次启动后立即修改默认 `elish` / `root` 口令。
+
 ### 已有 Linux 系统
 
 如果设备已经安装本项目，不需要直接重刷完整镜像。
@@ -219,7 +288,7 @@ sudo pacman -Q linux-elish linux-elish-headers
 
 > 同版本 `pacman -U` 内核包更新已在 CSOT 真机验证（2026-12-14 的 `7.3.0-1` 与 2026-12-15 的 `7.3.8-1`，见 [docs/device-verification.md](docs/device-verification.md) 与 [docs/kernel-update.md](docs/kernel-update.md)）；跨标签版本原地 `pacman -U`（不重刷镜像）仍待验证。
 
-其他维护操作只更新对应文件，不要重新分区或整块覆盖 `linux` 分区。
+其他维护操作只更新对应文件，不要重新分区或整块覆盖 `linux` 分区。不要通过重刷 rootfs 来维护已有设备。
 
 ---
 
@@ -238,16 +307,16 @@ sudo pacman -Q linux-elish linux-elish-headers
 
 ## 4. 文档
 
-| 文档 | 内容 |
-|---|---|
-| [docs/rebuild.md](docs/rebuild.md) | 本地完整构建与 GitHub Actions |
-| [docs/flash-guide.md](docs/flash-guide.md) | 完整镜像刷写、内核更新及返回 Android |
-| [docs/kernel-update.md](docs/kernel-update.md) | 设备端内核包更新、外置模块重编与回滚 |
-| [docs/partitioning.md](docs/partitioning.md) | GPT 分区布局与文件系统 |
-| [docs/gnome-desktop.md](docs/gnome-desktop.md) | GNOME 配置与首次启动 |
-| [docs/device-verification.md](docs/device-verification.md) | 实机验证记录 |
-| [docs/decisions.md](docs/decisions.md) | 技术决策及设计依据 |
-| [bug.md](bug.md) | 已知问题与缺陷记录 |
+| 文档                                                       | 内容                                 |
+| ---------------------------------------------------------- | ------------------------------------ |
+| [docs/rebuild.md](docs/rebuild.md)                         | 本地完整构建与 GitHub Actions        |
+| [docs/flash-guide.md](docs/flash-guide.md)                 | 完整镜像刷写、内核更新及返回 Android |
+| [docs/kernel-update.md](docs/kernel-update.md)             | 设备端内核包更新、外置模块重编与回滚 |
+| [docs/partitioning.md](docs/partitioning.md)               | GPT 分区布局与文件系统               |
+| [docs/gnome-desktop.md](docs/gnome-desktop.md)             | GNOME 配置与首次启动                 |
+| [docs/device-verification.md](docs/device-verification.md) | 实机验证记录                         |
+| [docs/decisions.md](docs/decisions.md)                     | 技术决策及设计依据                   |
+| [bug.md](bug.md)                                           | 已知问题与缺陷记录                   |
 
 ---
 
