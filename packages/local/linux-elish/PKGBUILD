@@ -26,7 +26,7 @@
 pkgbase=linux-elish
 pkgname=('linux-elish' 'linux-elish-headers')
 pkgver=7.3.8
-pkgrel=2
+pkgrel=8
 pkgdesc="Mainline Linux kernel for the Xiaomi Mi Pad 5 Pro (xiaomi-elish, SM8250)"
 
 # elish-7.3.8 = mainline v7.3.8 + the sm8250-7.3.0 fork device delta.
@@ -149,6 +149,22 @@ prepare() {
 	}
 	grep -qx 'CONFIG_LTO_CLANG_THIN=y' .config || {
 		error "CONFIG_LTO_CLANG_THIN=y missing (ThinLTO)"
+		return 1
+	}
+	grep -qx 'CONFIG_DUAL_FUEL_GAUGE=y' .config || {
+		error "CONFIG_DUAL_FUEL_GAUGE=y missing (dual fuel gauge aggregator)"
+		return 1
+	}
+	grep -qx 'CONFIG_CHARGER_SC8551=y' .config || {
+		error "CONFIG_CHARGER_SC8551=y missing (SC8551 charge pump)"
+		return 1
+	}
+	grep -qx 'CONFIG_CHARGER_SC8551_CP_MANAGER=y' .config || {
+		error "CONFIG_CHARGER_SC8551_CP_MANAGER=y missing (charge-pump manager)"
+		return 1
+	}
+	grep -qx 'CONFIG_CHARGER_QCOM_SMB2=y' .config || {
+		error "CONFIG_CHARGER_QCOM_SMB2=y missing (SMB5/SMB2 charger)"
 		return 1
 	}
 }

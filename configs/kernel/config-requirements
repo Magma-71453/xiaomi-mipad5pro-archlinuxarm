@@ -27,3 +27,9 @@ CONFIG_NETCONSOLE_DYNAMIC=y
 
 # ThinLTO 内核（configs/kernel/fragments/95-elish-thinlto.config）
 CONFIG_LTO_CLANG_THIN=y
+
+# Fast charge (configs/kernel/fragments/93-charging-fast.config, B-209)
+CONFIG_DUAL_FUEL_GAUGE=y
+CONFIG_CHARGER_SC8551=y
+CONFIG_CHARGER_SC8551_CP_MANAGER=y
+CONFIG_CHARGER_QCOM_SMB2=y
