@@ -1,68 +1,133 @@
 # Power and charging
 
-Two fuel gauges, the bq2597x charge pump and the suspend policy. Suspend/resume is
-device-confirmed; charge rate and temperature rise are not quantified.
+Two fuel gauges, two SC8551 charge pumps (master/slave), the PM8150B SMB5
+direct charger and the suspend policy. Fast charging is driven in the kernel
+by `sc8551-cp-manager` through the TCPM PPS interface (patch `0013`, fragment
+`93-charging-fast.config`). The legacy `elish-fastcharge` userspace script and
+service were removed in B-209; do not reintroduce raw register writes.
 
 | Symptom | Root cause | Handling | Source of truth |
 |---|---|---|---|
-| Power reported at half | only `bq27z561-0` was read, `-1` missed (B-121) | enumerate every `type=Battery`, sum current and voltage | `configs/rootfs/usr/local/bin/elish-fastcharge` |
-| PM8150B current too low | linear branch only, no charge pump | never treat that value as total input power | same |
-| 9 V does not engage the pump | a 2:1 pump needs VBUS ≈ 2× VBAT | controlled by `elish-fastcharge.service` | `configs/rootfs/etc/systemd/system/elish-fastcharge.service` |
+| Power reported at half | only `bq27z561-0` was read, `-1` missed (B-121) | `dual_fuel_gauge` aggregates both packs into `/sys/class/power_supply/battery`; sum every `type=Battery` when reading raw nodes | `drivers/power/supply/dual_fuel_gauge_class.c`, `configs/kernel/fragments/93-charging-fast.config` |
+| PM8150B current too low | linear branch only, no charge pump | never treat the PM8150B value as total pack power; read `/sys/class/power_supply/battery` | same |
+| 9 V contract does not engage the pump | a 2:1 pump needs VBUS ≈ 2×VBAT and a PPS contract | `sc8551-cp-manager` exits the fixed contract to PPS and enables master, then slave at target ≥ 3 A | `drivers/power/supply/sc8551_cp_manager.c`, patch `0013` |
+| Over-temperature | fast charging raises pack temperature | 50 °C throttle to 2 A; 55 °C hard cutoff stops both pumps, exits PPS, restores SMB5 direct with a static 1.5 A input limit and locks until < 50 °C | same plus DT `max-temp-decidegrees` and the SMB5 ICL override in patch `0013` |
+| Gauge read failure | no fresh temperature/pack data | pumps off, SMB5 fallback, warn once | same |
+| Suspend/resume leaves pumps armed | driver work continues across suspend | suspend/remove stops the pumps and restores SMB5; resume restarts regulation | same (`pm_sleep_ptr`) |
 | Trim blocks reboots | historical `fstrim` `D` state | mask `fstrim.timer` in the rootfs | `scripts/build-rootfs.sh` |
 | Power key shuts down unexpectedly (B-097) | grabbing one evdev node cannot cover every power-key source | keep the logind `HandlePowerKey` policy | `configs/rootfs/etc/systemd/logind.conf.d/10-power-key.conf` |
 
-| Parameter | Value |
+| Safety parameter | Value |
 |---|---|
-| Register entry | `/sys/bus/i2c/devices/15-0065/registers` |
-| VBUS | ≥ 8,000,000 µV (9 V PDO) |
-| VBAT | 3,400,000–4,350,000 µV |
-| Temperature ceiling | 420 (42.0 °C) |
-| Poll interval / exit | 10 s; pump off on exit |
-| Over-current protection | 5 A |
+| Throttle | 50.0 °C (`max-temp-decidegrees = <500>`), target pack current capped at 2 A |
+| Hard cutoff | 55.0 °C (driver default `max_temp + 50`), pumps off, PPS exited, SMB5 direct at static 1.5 A input; locked until pack temperature < 50.0 °C |
+| Topoff | 80 % SOC (`topoff-soc-percent = <80>`), also VBAT ≥ FV + 20 mV or pump power < 8 W above 70 % SOC for 12 s; CV/EOC handed to SMB5; re-arms below `topoff_soc - 5` (75 %) after 120 s dwell |
+| Hardware protection | BAT OVP 5.0 V, BUS OVP 12.3 V, AC OVP 13.0 V, BAT OCP 12 A, BUS OCP 4 A per pump (programmed at probe) |
+| Charging path | master pump first; slave added only when target ≥ 3 A; SMB5 buck is stopped while pumps run |
+| PPS envelope | 8–11 V (DT min/max PDO), input limit 6.2 A; 9 V / 6.1 A observed from the applied PD charger |
+| SMB5 ICL control | patch `0013` cancels/disables AICL and latches the software ICL override for SMB5; `pm8150b-charger/current_max` reports the programmed register value (1.5 A during thermal lock, 3 A topoff/fallback) |
+| CV target | 4.45 V normal, 4.55 V fast-charge (DT; driver fallback 4.48 V) |
+| Regulation / safety tick | 1 s (`SC8551_CPM_REG_MS`) |
 
-The script's decision comes from a single pack and is not a full thermal-safety
-guarantee for both packs. Do not write registers from a document; `current_max` is
-the linear-branch input current limit, not a "pump unlock" interface. B-097 is a
-power-key protection incident, not a suspend bug.
+The safety cutoffs come from the higher of the two pack temperatures via
+`dual_fuel_gauge`. `current_max` on the TCPM source supply is the PPS request
+or linear input-current limit, not a "pump unlock" interface. Do not write
+registers from a document; the kernel manager owns both pumps.
 
-## Kernel-tree charging drivers (currently disabled, pending evaluation)
+## 2026-12-19 charging evaluation (CSOT, 7.3.8)
+
+Pre-enablement observation with a PD charger attached and no charging driver
+bound: `tcpm-source-psy-…` negotiated 9 V / 3 A (27 W ceiling) but both packs
+together took only ~0.70 A at 3.864 V ≈ 2.65 W (`power_avg` 1.33 + 1.32 W,
+`time_to_full_now` ≈ 6.8 h). The 9 V contract was not proof of fast charging.
+
+After building the four drivers and loading them on the running 7.3.8 kernel
+(before the safety patch was built in), the manager switched TCPM to PPS and
+enabled both pumps: pack current reached 9.1 A at 4.29 V ≈ 39 W, master and
+slave each drew ~2.9 A / 2.35 A at ~9.0 V input, pack temperature 36–37 °C,
+`faults=0`.
+
+Final package `linux-elish 7.3.8-8` (kernel `7.3.8 #15`) was built
+incrementally with patchset `355062e89ccb663e5ab428dbd26701385a8d3f701a33bc7ed208ff90f89970cc`
+and installed with `pacman -U`; both sc8551 ICs probed as part id `0x51` and
+`sc8551 CP manager ready` was logged. Device verification on CSOT 2026-12-19:
+
+- Fast charge (PPS online=2, `cp_master=1 cp_slave=1 smb5=2`): pack current
+  reached 9.06 A at 4.527 V ≈ 41.0 W at SOC 72 %, pack temperature 40.4 °C,
+  `faults=0`; 7.3.8-7 reached 9.679 A at 4.302 V with master/slave input
+  2.92 A / 2.35 A at ~9.0 V. The reset/recovery regressions were verified
+  on 7.3.8-7 (`sc8551_cp_manager.c` unchanged in 7.3.8-8): a controlled
+  10 A → 4 A → 10 A target dip recovered instead of sticking near 5 A;
+  injecting a 3 A TCPM current limit was corrected back to 5.4 A within one
+  regulation tick; and a forced 11 V idle-pump condition restarted at
+  8.24 V with switching current restored.
+- Thermal protection (debugfs thresholds, defaults restored afterwards):
+  `max_temp=300 cutoff_temp=450` throttled the target to 2 A / 1.4 A input
+  with pumps still on and `lock=0`; `cutoff_temp=320` produced `cp=000`,
+  TCPM fixed 9 V / 3 A, `lock=1`, `pm8150b-charger/current_max=1500000`,
+  measured SMB5 input current ≈ 1.49 A and pack current ≈ 1.65 A at 4.24 V
+  (≈ 7 W), `faults=0`. Restoring `cutoff_temp=550` then `max_temp=500` cleared
+  the lock, re-entered PPS and restarted the pumps.
+- Topoff (default `topoff_soc=80`): handoff logs occurred at SOC 74 %
+  (low-power condition) and SOC 77 % (VBAT 4572 mV), then the 120 s dwell
+  re-armed fast charge at SOC 76 % after `topoff_soc` was briefly raised to
+  83 and immediately restored to 80. At SOC 80–81 % with the default 80 %
+  threshold the manager stayed on the SMB5/topoff path; that state is
+  recorded without a further pass/fail interpretation.
+- Suspend/resume: with the pump active (`tcpm=2/8.88 V/2.2 A`, `cp=110`),
+  `systemctl suspend` logged `PM: suspend entry (s2idle)` and the user woke
+  the device with the power key (`PM: suspend exit`); post-resume state was
+  `tcpm=2/9.0 V/4.15 A`, `cp=111`, `pps=1`, `faults=0`, after which
+  `topoff_soc` was restored to 80 and the SMB5/topoff path applied at SOC 81 %.
+
+Known platform behavior retained as-is: if the charger stays connected across
+a reboot, TCPM can report a non-PD/fixed 5 V source after boot until the cable
+is unplugged and reinserted. This is existing behavior, not a defect of this
+change; tests replug the PD charger after boot. The SMB5 static ICL fix in
+patch `0013` disables AICL and latches the software override so the 1.5 A
+thermal fallback is actually enforced rather than overwritten to ~3 A.
+
+The old userspace script was a gated restart loop (B-209: 5355 restarts) and
+was removed together with its unit and static wants link; there is no userspace
+charger controller left in the rootfs overlay.
+
+## Kernel-tree charging drivers (enabled in 93-charging-fast.config)
 
 `linux-elish-7.3.8` (carried from `qualcomm-sm8250/linux` / `xiaomi-pipa`
 heritage; see also `MollySophia/linux-mainline-pipa`, `pipa-mainline`,
-`TheMojoMan/xiaomi-pipa`, and `Lw5959/xiaomi-elish-linux-6.18`) already
-includes four charging/battery drivers whose matching DT nodes exist in
-`sm8250-xiaomi-elish-common.dtsi`:
+`TheMojoMan/xiaomi-pipa`, and `Lw5959/xiaomi-elish-linux-6.18`) includes four
+charging/battery drivers whose matching DT nodes exist in
+`sm8250-xiaomi-elish-common.dtsi`. All four are built in (`=y`):
 
 - `drivers/power/supply/dual_fuel_gauge_class.c` (`CONFIG_DUAL_FUEL_GAUGE`, node `xiaomi,dual-fuelgauge`)
 - `drivers/power/supply/sc8551.c` (`CONFIG_CHARGER_SC8551`, nodes `southchip,sc8551-master@65` / `slave@66`)
 - `drivers/power/supply/sc8551_cp_manager.c` (`CONFIG_CHARGER_SC8551_CP_MANAGER`, node `xiaomi,sc8551-cp-manager`)
-- `drivers/power/supply/qcom_smbx.c` (`CONFIG_CHARGER_QCOM_SMB2`, node `pm8150b_charger` with `xiaomi,pps-enable`; the baseline config still names the retired symbol `CONFIG_CHARGER_QCOM_SMB5=y`)
+- `drivers/power/supply/qcom_smbx.c` (`CONFIG_CHARGER_QCOM_SMB2`, node `pm8150b_charger`; the baseline config's `CONFIG_CHARGER_QCOM_SMB5=y` is a retired symbol not present in this Kconfig)
 
-Source audit details and trade-offs before enabling any of these:
+Source audit details:
 
-- All four are currently unset in the resolved `.config`, so `elish-fastcharge`
-  exits early when `/sys/bus/i2c/devices/15-0065/registers` is absent.
-- **`CONFIG_DUAL_FUEL_GAUGE`** is read-only (aggregates `bq27z561_master` +
-  `bq27z561_slave` into a single `xiaomi-dual-fuelgauge` power supply: summing
-  `CURRENT_NOW`, `CHARGE_NOW`, `CHARGE_FULL`, `CHARGE_FULL_DESIGN`, and
-  `CYCLE_COUNT`, taking the `CHARGE_FULL`-weighted average of `CAPACITY`, and
-  taking `max()` of single-cell `VOLTAGE_NOW` and `TEMP`) and is lower risk
-  than active charging drivers, though UPower's handling of three battery
-  supplies (`bq27z561-0`, `bq27z561-1`, plus the aggregator) must be checked on
-  hardware to avoid double-counting.
-- **`sc8551_cp_manager.c` DT gap:** `sc8551_cpm_probe()` enables
-  `auto_mode = true` by default and defers probe until `pm8150b_typec`,
-  `pm8150b_charger`, `dual_fuelgauge`, `cp_master`, and `cp_slave` are all
-  bound. However, `&pm8150b_typec` in `sm8250-xiaomi-elish-common.dtsi`
-  currently only advertises `PDO_FIXED(5000, 3000, ...)` and
-  `PDO_VAR(5000, 9000, 3000)` in `sink-pdos` — **there is no `PDO_PPS_APDO`**,
-  so TCPM will never negotiate a PPS contract (`TCPM_PSY_PPS_ONLINE`) for the
-  manager automatically unless a PPS APDO is added to DT (or debugfs
-  `/sys/kernel/debug/sc8551_cp_manager/force` is used for controlled testing).
-- Do **not** enable `CONFIG_CHARGER_SC8551_CP_MANAGER` or
-  `CONFIG_CHARGER_QCOM_SMB2` blindly: active PPS/charge-pump control requires
-  supervised real-device thermal and current verification (and re-checking
-  suspend/resume) before replacing or retiring `elish-fastcharge`.
+- **`CONFIG_DUAL_FUEL_GAUGE`** is read-only: it aggregates `bq27z561_master` +
+  `bq27z561_slave` into one `battery` power supply (summing `CURRENT_NOW`,
+  `CHARGE_NOW`, `CHARGE_FULL`, `CHARGE_FULL_DESIGN`, `CYCLE_COUNT`, taking the
+  `CHARGE_FULL`-weighted average of `CAPACITY`, and `max()` of cell voltage and
+  temperature). UPower's handling of the two raw packs plus the aggregator
+  should be checked in the desktop UI; the kernel side is authoritative.
+- **PPS negotiation works with this charger.** The earlier note about
+  `sink-pdos` lacking `PDO_PPS_APDO` was not a blocker: the PPS APDO comes from
+  the source partner, and TCPM negotiated `TCPM_PSY_PPS_ONLINE` (online=2) at
+  9 V / up to 6.1 A on 2026-12-19. The DT `sink-pdos` list only advertises what
+  elish offers as a source.
+- **Patch `0013`** adds the safety layer in `sc8551_cp_manager.c` and
+  `sc8551.c`, plus the SMB5 static ICL control in `qcom_smbx.c`; DT sets
+  throttle 50 °C and topoff 80 %. The hard cutoff defaults to throttle + 5 °C
+  (55 °C) and can be overridden by DT `cutoff-temp-decidegrees`. The manager
+  re-asserts the live PPS operating current after a TCPM reset, restarts an
+  idle pump at the safe startup voltage, caps regulation against measured
+  VBUS, and re-arms topoff after its dwell. Gauge failure and suspend force
+  SMB5 fallback; removal of the driver also hands back to SMB5. `debugfs`
+  exposes `thermal` (`max_temp`, `cutoff_temp`, `lock`, `sensor_fault`) for
+  diagnostics and writable `max_temp` / `cutoff_temp` / `topoff_soc` /
+  `target_fcc` test controls (restore `500` / `550` / `80` / `10000000`).
 
 ## Wireless stylus charging and magnetic accessories
 
@@ -90,45 +155,50 @@ Source audit details and trade-offs before enabling any of these:
 
 ## Verification
 
+Run on the device (`linux-elish` includes the drivers built in):
+
 ```sh
 ls /sys/class/power_supply/
-grep -H . /sys/class/power_supply/*/type
+cat /sys/class/power_supply/battery/uevent
 cat /sys/class/power_supply/bq27z561-0/uevent
 cat /sys/class/power_supply/bq27z561-1/uevent
-systemctl status elish-fastcharge upower --no-pager
+cat /sys/class/power_supply/tcpm-source-psy-*/uevent
+cat /sys/kernel/debug/sc8551_cp_manager/caps
+cat /sys/kernel/debug/sc8551_cp_manager/thermal
+for f in cp cp_master cp_slave smb5 pps topoff_soc max_temp cutoff_temp target_fcc faults; do
+  printf '%s=' "$f"; cat /sys/kernel/debug/sc8551_cp_manager/$f; done
+dmesg | grep -E 'sc8551|smb5|cp-manager|dual_fuel_gauge'
 systemctl is-enabled fstrim.timer     # expect masked
 ```
 
-Voltages and currents are usually µV/µA; convert to V×A and sum both packs with
-the correct sign.
+Voltages and currents are µV/µA; convert to V×A and sum both packs when reading
+the raw fuel gauges. The `battery` node already sums current and reports the
+higher pack temperature. `cp_master=1 cp_slave=1` and pack current near 9 A at
+9 V PPS are the fast-charge state; `cp=0 smb5=1` with `online=1` is the SMB5
+fallback. `thermal` reports `max_temp=500 cutoff_temp=550 lock=0` by default.
 
-Device read-only observation (CSOT, 2026-12-17, 7.3.8 kernel `0849efbc…`, T6;
-no driver load/unload): `/sys/class/power_supply` exposes three nodes:
+### Historical read-only observation (CSOT, 2026-12-17, 7.3.8, no charging driver)
+
+`/sys/class/power_supply` exposed three nodes:
 
 - `bq27z561-0`: type=Battery, status=Discharging, capacity=59%,
-  capacity_level=Normal, current_now=-565,000 µA, voltage_now=3,898,000 µV,
-  temp=295, cycle_count=373.
+  current_now=-565,000 µA, voltage_now=3,898,000 µV, temp=295, cycle_count=373.
 - `bq27z561-1`: type=Battery, status=Discharging, capacity=60%,
-  current_now=-572,000 µA, voltage_now=3,895,000 µV, temp=294,
-  cycle_count=379.
+  current_now=-572,000 µA, voltage_now=3,895,000 µV, temp=294, cycle_count=379.
 - `tcpm-source-psy-…`: type=USB, online=0, current_now=0, current_max=0,
   voltage_now=0, voltage_max=0, voltage_min=0,
-  usb_type=`[C] PD PD_PPS PD_SPR_AVS PD_PPS_SPR_AVS`, waiting_for_supplier=0.
+  usb_type=`[C] PD PD_PPS PD_SPR_AVS PD_PPS_SPR_AVS`.
 
-`/sys/class/typec/port0` reports data_role=host [device], orientation=unknown,
-port_type=[dual] source sink, power_operation_mode=default, power_role=source
-[sink], preferred_role=sink, select_usb_power_delivery=[pd0],
-supported_accessory_modes=none, usb_power_delivery_revision=3.0,
-usb_typec_revision=1.2, vconn_source=no, waiting_for_supplier=0. No
-partner/cable nodes are exposed and `/sys/class/extcon` is empty. This is a
-read-only observation with the cable offline and both packs discharging;
-charging remains not quantified and was not tested.
+No `pm8150b-charger` power supply existed without the SMB2/SMB5 driver;
+charging was not quantified then.
 
 | Acceptance | Criterion | State |
 |---|---|---|
-| Dual-pack display | GNOME/UPower shows both packs | summation in tree, display not separately checked |
-| Suspend/resume | power key wakes, session usable | device pass |
-| Charging | PD contract, both packs, temperature observed together; pump stops when unplugged | not quantified (2026-12-17 read-only observation only: discharging, tcpm online=0) |
+| Dual-pack display | aggregator exposes both packs | `battery` node present; GNOME/UPower display not separately checked |
+| Fast charge | PPS 9 V, both pumps on, ≈ 9 A / 41 W pack-side, faults 0 | device-verified on 7.3.8-8 (9.06 A at 4.527 V, 40.4 °C); see [device-verification.md](device-verification.md) |
+| Thermal safety | 50 °C throttle / 55 °C cutoff and SMB5 1.5 A fallback | device-verified on 7.3.8-8 with debugfs thresholds (`max_temp=300`, `cutoff_temp=450` then `320`); actual 55 °C not heated; see device-verification.md |
+| Topoff | 80 % SOC default handoff and 120 s dwell re-arm | observed handoff logs at SOC 74 % (low-power) and 77 % (VBAT 4572 mV); re-arm after dwell verified at SOC 76 % with `topoff_soc` briefly nudged to 83 and restored to 80; at SOC 80–81 % with default 80 % the SMB5/topoff path held (recorded neutrally) |
+| Suspend/resume | power key wakes, pumps resume after suspend | device-verified on 7.3.8-8 (s2idle entry/exit, power-key wake, PPS/pumps resumed, faults 0; see device-verification.md) |
 | Timer | `fstrim.timer` masked | device pass |
 
 Prepare an on-site recovery path before suspending, and never inject `KEY_POWER`

@@ -1845,6 +1845,75 @@ directory because no rootfs rebuild was run.
 - Evidence: `docs/device-verification.md` (2026-12-18 section),
   `docs/findings/kernel.md`, `configs/kernel/patches/0012-misc-fastrpc-allocate-reusable-reserved-memory-before-scm-assign.patch`.
 
+### B-209 — `elish-fastcharge` restart loop, and no charge pump in the charging path (2026-12-19)
+
+**Status:** fixed in tree and device-verified as `linux-elish 7.3.8-8`
+(kernel `7.3.8 #15`); host gates pass (`tests/run.sh` 9/0) and device tests
+cover fast charge, thermal cutoff/recovery, topoff/re-arm and suspend/resume.
+
+- Symptom (CSOT, 7.3.8, 2026-12-19): `systemctl status elish-fastcharge` showed
+  `activating (auto-restart)` with restart counter 5355 — one clean exit every
+  ~5 s since boot. With a PD charger attached, TCPM negotiated a 9 V / 3 A
+  contract (27 W ceiling), but both packs together took only ~0.70 A at
+  3.864 V ≈ 2.65 W — the linear branch, not fast charging.
+- Root cause: `/sys/bus/i2c/devices/15-0065` exposed no `registers` attribute
+  (no sc8551/bq25970 driver bound; the four charging drivers were unset in the
+  resolved `.config`). The userspace script treated the missing node as
+  `exit 0`, and `Restart=always` turned that into an endless loop.
+- Fix: removed the obsolete `elish-fastcharge` service, static wants link and
+  `/usr/local/bin/elish-fastcharge` script from the rootfs overlay and device;
+  enabled `DUAL_FUEL_GAUGE`, `CHARGER_SC8551`, `CHARGER_SC8551_CP_MANAGER` and
+  `CHARGER_QCOM_SMB2` built in via `93-charging-fast.config` and patch `0013`.
+  Patch `0013` adds the in-kernel thermal throttle 50 °C / hard cutoff 55 °C,
+  SMB5 static 1.5 A fallback and lock until <50 °C, 80 % topoff with 120 s
+  re-arm, gauge-failure and suspend/remove fallback, hardware BAT/BUS OCP
+  (12 A / 4 A per pump) and debugfs thermal/max_temp/cutoff_temp controls.
+  Additional defects found and fixed during bring-up: topoff re-arm was
+  unreachable from FIXED; the CV cap used requested rather than measured VBUS
+  (locking at ~5 A after a current dip); the low-power topoff timer armed
+  before PPS started; a PPS hard reset left TCPM's live current limit at 3 A
+  while the driver cached 5.4 A; an idle pump could remain enabled but not
+  switching after VBAT sag (`VBUS_ERRORHI`), so it could not restart until the
+  request voltage was lowered; and SMB5's AICL overrode the static ICL unless
+  cancelled/disabled with the software override latched (`qcom_smbx.c`).
+- Verification (2026-12-19, CSOT):
+  - Build/host: patchset `355062e89ccb663e5ab428dbd26701385a8d3f701a33bc7ed208ff90f89970cc`
+    (13 patches), checkpatch 12 baselined / 0 new; incremental build 323 s,
+    warnings 0; package 7.3.8-8 and headers installed with `pacman -U`, vmlinuz
+    `543608923ebb5d346025f58cb3ed142404d0d32a052257837f818e24d2fad66b`;
+    `sha256sum -c` all 8 kernel artifacts passed; `tests/run.sh` with
+    `TMPDIR=/tmp` passed 9 steps / 0 failed (updated the fixture count to 13
+    patches in `tests/test-kernel-patch-gate.sh`).
+  - Device boot: SC8551 master/slave probed (part id `0x51`), `sc8551 CP
+    manager ready`; debugfs defaults `max_temp=500 cutoff_temp=550 lock=0
+    sensor_fault=0 topoff_soc=80 auto=1`; SMB5 `current_max=500000` after
+    probe. Existing behavior retained, not a defect: booting with the charger
+    connected can leave TCPM reporting a non-PD/fixed 5 V source until the
+    cable is unplugged/reinserted.
+  - Fast charge: PPS online=2, `cp=111`, faults 0; 9.061 A at 4.527 V
+    (41.0 W) at SOC 72 %, pack temp 40.4 °C; 7.3.8-7 reached 9.679 A at
+    4.302 V (~41.6 W). Reset recovery verified on 7.3.8-7 (`cp_manager`
+    unchanged in 7.3.8-8): target dip 10→4→10 A recovered; injected 3 A TCPM
+    limit restored to 5.4 A in one tick; forced 11 V idle pump restarted at
+    8.244 V. High-SOC idle restarts at 159/274/784 s (8804/8846/8886 mV) were
+    logged during CV/low-power transitions.
+  - Thermal: debugfs `max_temp=300 cutoff_temp=450` throttled target to 2 A /
+    1.4 A input with pumps on and `lock=0`; `cutoff_temp=320` produced
+    `cp=000`, TCPM fixed 9 V/3 A, `lock=1`, SMB5 `current_max=1.5 A`,
+    measured SMB5 input ≈1.49 A, pack current ≈1.65 A at 4.24 V (~7 W),
+    faults 0; restoring `550/500` cleared the lock and restarted PPS/pumps.
+    Actual 55 °C soak was not heated for safety.
+  - Topoff: handoffs logged at SOC 74 % (low-power) and SOC 77 % (VBAT
+    4572 mV); 120 s dwell re-arm verified at SOC 76 % after briefly nudging
+    `topoff_soc` to 83 and restoring 80; at SOC 80–81 % with default 80 % the
+    SMB5/topoff path held (recorded neutrally). Natural discharge below 75 %
+    while plugged was not run.
+  - Suspend/resume: `systemctl suspend`, user pressed power key; dmesg
+    `PM: suspend entry (s2idle)` and `PM: suspend exit`; before suspend
+    `tcpm=2/8.88 V/2.2 A cp=110 pps=1`, after resume `tcpm=2/9.0 V/4.15 A
+    cp=111 pps=1`, faults 0; all test overrides restored (`topoff_soc=80`,
+    `max_temp=500`, `cutoff_temp=550`, `target_fcc=10000000`, `force=0`, `auto=1`).
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |

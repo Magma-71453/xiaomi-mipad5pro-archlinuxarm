@@ -672,6 +672,70 @@ were 607 modules plus both DTBs and the boot-kernel hook.
   enables `elish-debug.service` and `make-esp-image.sh` emits the `-debug`
   boot entries for both panels on the same kernel binary.
 
+## 7.3.8-8 charging, thermal and suspend verification (CSOT, 2026-12-19)
+
+Package `linux-elish 7.3.8-8` / `linux-elish-headers 7.3.8-8` installed by
+`pacman -U` on the running device (no rootfs reflash; old userspace
+`elish-fastcharge` service/script absent). Kernel `7.3.8 #15`, vmlinuz
+`543608923ebb5d346025f58cb3ed142404d0d32a052257837f818e24d2fad66b` on
+`/usr/lib/modules/7.3.8/vmlinuz` and `/boot/vmlinuz-linux-elish`; patchset
+`355062e89ccb663e5ab428dbd26701385a8d3f701a33bc7ed208ff90f89970cc` (13
+patches); checkpatch 12 baselined / 0 new; host `tests/run.sh` with
+`TMPDIR=/tmp`: `9 step(s), 0 failed`; `sha256sum -c` on all 8 kernel
+artifacts passed. The package build was incremental (compiled only
+`qcom_smbx.o` for this revision; link/modules 323 s, warnings 0).
+
+- Boot/probe: dmesg `sc8551 15-0065/0066: SC8551 master/slave probed (part id
+  0x51)` and `sc8551 CP manager ready (limits Vbus=12000000 Ibus=6200000
+  Fcc=12400000, PDO=8000000..11000000 uV)`; power supplies `battery`,
+  `bq27z561-0/-1`, `pm8150b-charger`, `sc8551-master/slave`,
+  `tcpm-source-psy-*`. Debugfs defaults: `max_temp=500 cutoff_temp=550
+  lock=0 sensor_fault=0 topoff_soc=80 auto=1`; SMB5 `current_max=500000`
+  after probe (the getter now reads the programmed ICL register, not the
+  stale AICL status).
+- Fast charge (PD charger replugged after boot; PPS online=2): at uptime
+  149 s, pack current 9.061 A at 4.527 V (41.0 W), SOC 72 %, pack
+  temperature 40.4 °C, `faults=0`, `cp=111`, TCPM 9 V PPS, request
+  10.564 V / 5.4 A; both pumps delivered (master/slave input ~2.9 A /
+  2.35 A in steady samples). 7.3.8-7 reached 9.679 A at 4.302 V
+  (~41.6 W) with faults 0. The reset/recovery regressions were run on
+  7.3.8-7 and `sc8551_cp_manager.c` is unchanged in 7.3.8-8: a controlled
+  target-fcc dip (10 A -> 4 A -> 10 A) recovered normally; forcing TCPM's
+  live limit to 3 A was corrected to 5.4 A within one regulation tick;
+  forcing an idle pump at 11 V (`VBUS_ERRORHI` state) triggered `pumps
+  idle ... restarting at 8244mV` and switching resumed. At high SOC the
+  log recorded pump-idle
+  restarts at 159 s (`8804 mV`), 274 s (`8846 mV`) and 784 s (`8886 mV`)
+  during CV/low-power transitions; low-power topoff handed off at SOC 74 %
+  (VBAT 4355 mV) and voltage topoff at SOC 77 % (VBAT 4572 mV).
+- Thermal protection (synthetic debugfs thresholds; defaults restored):
+  `max_temp=300 cutoff_temp=450` throttled the target to 2 A (`req_curr=1400`
+  mA, pumps still on, `lock=0`); `cutoff_temp=320` produced `cp=000`, TCPM
+  fixed 9 V / 3 A, `thermal lock=1`, `pm8150b-charger/current_max=1500000`,
+  SMB5 input `current_now` ≈ 1.49 A, pack current ≈ 1.65 A at 4.24 V
+  (≈ 7 W), `faults=0`. Restoring `cutoff_temp=550` then `max_temp=500`
+  cleared the lock with the production defaults back in place, re-entered
+  PPS and resumed pumping.
+- Topoff/re-arm: default 80 % (`topoff_soc=80`); handoffs logged as above;
+  at SOC 76 %, the 120 s dwell cleared after `topoff_soc` was briefly set
+  to 83 (then restored to 80) and logged `SOC 76%: topoff dwell done, fast
+  charge re-armed`, PPS resumed; at SOC 80–81 % with default 80 % the
+  manager remained on the SMB5/topoff path (recorded neutrally).
+- Suspend/resume: before suspend, pumps active (`tcpm=2/8.88 V/2.2 A`,
+  `cp=110`, `pps=1`, `topoff_soc=100` used temporarily to keep pumps on at
+  SOC 80 %); `systemctl suspend`; user pressed the power key; dmesg
+  `PM: suspend entry (s2idle)` at 790.45 s and `PM: suspend exit` at
+  791.94 s; post-resume `tcpm=2/9.0 V/4.15 A`, `cp=111`, `pps=1`,
+  `faults=0`; `topoff_soc` restored to 80 and SMB5/topoff path applied at
+  SOC 81 %.
+- Known platform behavior: with the charger connected across a reboot TCPM
+  can report a non-PD/fixed 5 V source after boot until the cable is
+  unplugged/reinserted; retained as-is and not a defect of this change.
+  Natural discharge below 75 % with the charger plugged was not run; the
+  re-arm path was exercised with the threshold nudge above. Full-flash
+  image acceptance of the 13-patch kernel and Debug/Daily Mode stress on
+  7.3.8-8 remain pending.
+
 ## Still uncovered
 
 - Camera: M2 device checks (2026-12-15) verify both sensors, libcamera
@@ -688,11 +752,12 @@ were 607 modules plus both DTBs and the boot-kernel hook.
   The post-install warm-reboot black-screen hang (B-205) was fixed by patch
   `0012` on 7.3.8-2 and device-verified on 2026-12-18 with two clean warm
   reboots plus Debug and Daily Mode stress (B-208; see the 2026-12-18
-  section). Fresh full-flash image acceptance of the 12-patch ThinLTO kernel
-  and Debug Mode remains pending; the 2026-12-18 check was a `pacman -U`
-  package update. See `docs/camera-bringup.md` sections 7-10.
-- Full acoustic metrics (noise floor, full duplex) and quantified charge
-  power/temperature rise.
+  section). Fresh full-flash image acceptance of the 13-patch ThinLTO kernel
+  and Debug Mode remains pending; the 2026-12-18/19 checks were package
+  updates (`linux-elish 7.3.8-8` on 2026-12-19). See `docs/camera-bringup.md` sections 7-10.
+- Full acoustic metrics (noise floor, full duplex). Charge power/temperature
+  rise is now measured for 7.3.8-8 (see the 2026-12-19 7.3.8-8 section);
+  natural plugged discharge below 75 % topoff re-arm remains unmeasured.
 - Dolby Vision output (mainline has no DV display path).
 - Multi-unit uniqueness: the derivation guarantees it, but no multi-device
   comparison has been done.
