@@ -13,7 +13,7 @@ works — see [device-verification.md](device-verification.md).
 | User | `elish`, extra groups wheel/audio/video/input/render, passwordless sudo | `scripts/build-rootfs.sh` (`apply_users`) |
 | Applications | shell/session, control centre, Nautilus, portals, extension host | `configs/rootfs/packages.list` |
 | Audio/sensors | PipeWire, WirePlumber, iio-sensor-proxy | same |
-| Charging control | App **Charging Control** + `elish-charge-control.service`: enable switch, pause, 50/80/90 % limit, top-right Apply | `configs/rootfs/usr/local/bin/elish-charge-control{,-app}`, `configs/rootfs/etc/systemd/system/elish-charge-control.service` (details: [power-charging.md](power-charging.md)) |
+| Charging control | App **Charging Control** / **充电控制** + `elish-charge-control.service`: enable switch, pause (simulated bypass), 50/80/90 % limit, top-right Apply, Chinese/English UI | `configs/rootfs/usr/local/bin/elish-charge-control{,-app}`, `configs/rootfs/etc/systemd/system/elish-charge-control.service` (details: [power-charging.md](power-charging.md)) |
 
 Package versions: [research/versions.md](research/versions.md). When overriding
 `ELISH_USER`, also check the static `AutomaticLogin=elish`; it does not follow
@@ -94,7 +94,7 @@ label and the lock/unlock latency are still unmeasured.
 
 ## Charging control
 
-**Charging Control** appears in the GNOME app grid
+**Charging Control** / **充电控制** appears in the GNOME app grid
 (`org.elish.ChargingControl.desktop`, icon `battery-good-charging-symbolic`).
 It has an **Enable charging control** switch, a **Pause charging** switch, a
 **Charge limit** selector limited to 50 %, 80 % and 90 %, and a top-right
@@ -104,7 +104,15 @@ system bus (`org.elish.ChargeControl`, interface
 `org.elish.ChargeControl1`). The service persists
 `/etc/elish-charge-control.conf` and writes the SC8551 manager debugfs
 controls; the app never writes sysfs/debugfs itself. Status rows show the
-battery percentage and whether the kernel is holding at the pause or limit.
+battery percentage and whether the kernel is holding at the pause or limit,
+with a `Bypass` suffix while simulated bypass is active.
+
+The interface follows the session locale: Chinese for `zh_CN`/`zh` and
+English otherwise (`ELISH_CHARGE_CONTROL_LANG=zh|en` is a testing override).
+The desktop entry carries `Name[zh_CN]=充电控制`; all labels, toasts, status
+rows and error prefixes are translated. Pause and charge-limit holds keep
+SMB5 online as simulated bypass so the charger powers the tablet while pack
+current stays near zero (details in [power-charging.md](power-charging.md)).
 
 ```sh
 systemctl status elish-charge-control --no-pager
@@ -118,7 +126,13 @@ The kernel controls, limit hysteresis (2 points), topoff interaction and
 suspend behavior are documented in [power-charging.md](power-charging.md).
 The service is enabled by `scripts/build-rootfs.sh` and clean stop restores
 normal charging; validation and D-Bus behavior are host-tested by
-`tests/test-charge-control.sh`. The real window and touch Apply were exercised
-on the device under its active Denial Wayland session on 2026-12-19; a
-GNOME-session app-grid/window check remains pending because that device's
-current GDM session is Denial.
+`tests/test-charge-control.sh` (69 checks, including both locale
+selections). The real window and touch Apply were exercised on the device
+under Denial Wayland on 2026-12-19; on the same date the following GNOME
+51.2 session check passed: the window opened in GNOME and accessibility
+reported frame titles `Charging Control` (English) and `充电控制` (Chinese),
+while `GetStatus` reported `Held=true`, `HoldReason=limit`, `Bypass=true`
+and `BypassIcl=300000`. GNOME does not allow `org.gnome.Shell.Screenshot`
+from a non-shell caller, so the Chinese UI verification is via accessibility
+labels and the Denial screenshots in `.build/tmp/charge-app*.png` rather
+than a GNOME screenshot; GNOME touch Apply itself was not re-tapped.

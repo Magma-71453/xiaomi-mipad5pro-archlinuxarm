@@ -797,6 +797,76 @@ changed, and the production target remains GNOME 51.2.
   window/app-grid check (current device session is Denial), and full-flash
   acceptance of the 14-patch image/Debug/Daily stress on 7.3.8-9.
 
+## 7.3.8-13 simulated bypass and bilingual UI verification (CSOT, 2026-12-19)
+
+Final package `linux-elish 7.3.8-13` / `linux-elish-headers 7.3.8-13` was
+installed with `pacman -U` (no rootfs reflash; overlay files were synced and
+verified by SHA-256/mode). Kernel `7.3.8 #20`;
+`/usr/lib/modules/7.3.8/vmlinuz` and `/boot/vmlinuz-linux-elish` both equal
+`984e3814b8c7167333e75aeab6e333514b74ff6dcffea26de8974da8881eded8`;
+patchset `87933bd7affd068b77e41f5fb2d516cc208889628cea129ba8658d21bb5926a7`
+(16 patches). The incremental build recompiled the manager, dual fuel gauge
+and bq27xxx and relinked (275 s, warnings 0). Host gates:
+`check-kernel-patches.sh` 16 patches, checkpatch 12 baselined / 0 new,
+`TMPDIR=/tmp bash tests/run.sh` `9 step(s), 0 failed` (including
+`tests/test-charge-control.sh`, 69 checks) and `sha256sum -c SHA256SUMS`
+passed. Intermediate 7.3.8-10/11/12 packages were not accepted: release 10
+did not set `charge_held` in the bypass path (hold reported 0 and release
+never fired), release 11 used filtered AverageCurrent (slow swings that did
+not settle), and release 12 read the wrong gauge register index; release 13
+fixes all three. Synced overlay hashes: backend
+`1227f02f9c1c26dc11a67d18a1d32c16a9221c7b1c38a9a95b2d856bccd83493`, app
+`7e3ed336036794b96d7ea33e4781253ad1769dd53f5dd31e0b3069d2f2edff5e`, desktop
+`25115bcf1deff0598e8eb8177dd1c0fc80c3d04d4291bf2a96b86c7ec19851de`.
+The active GDM session at test time was GNOME 51.2; session configuration
+was not changed.
+
+- Limit 80 simulated bypass: with `enabled=true paused=false limit=80`, the
+  charger connected at SOC 78 and fast-charged to 80. At 21:22:50 the log
+  showed `SOC 80% reached charge limit 80%: charging held` then
+  `simulated bypass enabled (ICL 500 mA)`; `charge_hold=2`,
+  `charge_bypass=1`, `cp=000`, `pps=0`, `smb5=1`, `faults=0`, TCPM fixed
+  9 V / 3 A. Within about 12 s the controller stepped ICL 500 -> 350 -> 300
+  -> 250 mA; `battery/current_now` fell from 2.51 A to 0.08 A -> -0.02 A
+  and settled at +4 mA (the filtered `current_avg` decayed to Discharging).
+  Battery stayed at 80 %, SMB5 input ~240 mA at 9.0 V supplied the tablet,
+  and faults stayed 0.
+- Release and re-apply limit: D-Bus `Apply(true,false,90)` cleared the hold
+  and bypass (`hold=0 bypass=0 bypass_icl=0`), logged
+  `charging resumed (charge control released)` and pack current ramped
+  2.32 -> 4.38 A within 4 s. Disabling with `Apply(false,false,80)` cleared
+  `charge_limit`/`charge_paused` and bypass and resumed 4.37 A. Re-applying
+  `Apply(true,false,80)` at SOC 80 immediately re-entered hold=2/bypass=1,
+  ICL 500 -> 250 mA and `current_now` 4.0 A -> 0.058 A in 9 s; the config
+  file ended `enabled=true paused=false limit=80`.
+- Pause simulated bypass: `Apply(true,true,90)` while charging gave
+  `charge_hold=1`, `charge_bypass=1`, `charge_paused=1`, `charge_limit=90`,
+  `smb5=1`, `cp=000`, `pps=0`, `faults=0`; log `charging paused by user
+  control` + `simulated bypass enabled (ICL 500 mA)`. `current_now` fell
+  2.75 A -> 0.447 A -> 0.082 A -> 0.031 A in 11 s while ICL settled at
+  300 mA. Releasing/disable returned to normal charging.
+- Suspend/resume with limit hold: `systemctl suspend --no-block` at 21:26:00
+  (journal `PM: suspend entry (s2idle)`), user power-key wake at 21:26:13
+  (13 s s2idle). After wake the service was active, `charge_limit=80`,
+  `charge_paused=0`, `charge_hold=2`, `charge_bypass=1`, `bypass_icl=350000`
+  (settled to 300000), `smb5=1`, `cp=0`, `pps=0`, `faults=0`, charger
+  online, SOC 80, `current_now=+24 mA` then -12 mA; dmesg logged the
+  post-resume `simulated bypass enabled (ICL 500 mA)`.
+- Bilingual UI in GNOME 51.2: the GTK app launched in the active GNOME
+  session; AT-SPI accessibility reported frame titles `Charging Control`
+  with `ELISH_CHARGE_CONTROL_LANG=en` and `充电控制` with
+  `LANG=zh_CN.UTF-8`. `org.elish.ChargeControl` GetStatus then reported
+  `Held=true`, `HoldReason=limit`, `Bypass=true`, `BypassIcl=300000`,
+  `Capacity=80`, `BatteryStatus=Discharging`, `Error=''`. The Chinese window
+  remains open on the device; GNOME's screenshot D-Bus interface denies
+  non-shell callers, so there is no GNOME screenshot (earlier Denial
+  screenshots are `.build/tmp/charge-app*.png`); GNOME touch Apply was not
+  re-tapped (touch Apply was verified under Denial on 7.3.8-9).
+- Remaining gaps: natural 2-point limit re-arm by battery drain (verified
+  earlier on 7.3.8-9; final 7.3.8-13 test held at 80 %), full-flash
+  acceptance of the 16-patch image/Debug/Daily stress, and the earlier
+  non-fatal TCPM `tcpm_vdm_discovery_work` warning (not fixed here).
+
 ## Still uncovered
 
 - Camera: M2 device checks (2026-12-15) verify both sensors, libcamera
@@ -813,9 +883,9 @@ changed, and the production target remains GNOME 51.2.
   The post-install warm-reboot black-screen hang (B-205) was fixed by patch
   `0012` on 7.3.8-2 and device-verified on 2026-12-18 with two clean warm
   reboots plus Debug and Daily Mode stress (B-208; see the 2026-12-18
-  section). Fresh full-flash image acceptance of the 14-patch ThinLTO kernel
+  section). Fresh full-flash image acceptance of the 16-patch ThinLTO kernel
   and Debug Mode remains pending; the 2026-12-18/19 checks were package
-  updates (`linux-elish 7.3.8-8` and `7.3.8-9` on 2026-12-19). See
+  updates (`linux-elish 7.3.8-8` through `7.3.8-13` on 2026-12-19). See
   `docs/camera-bringup.md` sections 7-10.
 - Full acoustic metrics (noise floor, full duplex). Charge power/temperature
   rise is now measured for 7.3.8-8 (see the 2026-12-19 7.3.8-8 section);

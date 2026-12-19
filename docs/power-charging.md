@@ -4,7 +4,8 @@ Two fuel gauges, two SC8551 charge pumps (master/slave), the PM8150B SMB5
 direct charger and the suspend policy. Fast charging is driven in the kernel
 by `sc8551-cp-manager` through the TCPM PPS interface (patch `0013`, fragment
 `93-charging-fast.config`). User-facing pause and 50/80/90 % charge limits
-are driven by `elish-charge-control` and kernel patch `0014`. The legacy
+are driven by `elish-charge-control` and kernel patches `0014`–`0016`; the
+GTK app and desktop entry follow the Chinese or English locale. The legacy
 `elish-fastcharge` userspace script and service were removed in B-209; do not
 reintroduce raw register writes.
 
@@ -36,39 +37,55 @@ The safety cutoffs come from the higher of the two pack temperatures via
 or linear input-current limit, not a "pump unlock" interface. Do not write
 registers from a document; the kernel manager owns both pumps.
 
-## Charge pause and charge limit (7.3.8-9)
+## Charge pause, charge limit and simulated bypass (7.3.8-13)
 
 The GNOME app **Charging Control** (`/usr/local/bin/elish-charge-control-app`,
 desktop entry `org.elish.ChargingControl.desktop`) edits three values: the
 master enable switch, a pause-charging switch, and a charge limit restricted
 to 50, 80 or 90 percent. The controls are a draft until the top-right **Apply**
-button is pressed; no control writes sysfs or debugfs directly.
+button is pressed; no control writes sysfs or debugfs directly. The interface
+follows the session locale (`zh_CN`/`zh` Chinese, otherwise English; desktop
+entry localized with `Name[zh_CN]`; `ELISH_CHARGE_CONTROL_LANG=zh|en` is a
+testing override).
 
 The system-level `elish-charge-control.service` owns
 `/etc/elish-charge-control.conf` (root:root 0644, `enabled`, `paused`,
 `limit`) and applies it to the SC8551 manager debugfs files. It exposes
 `org.elish.ChargeControl` (path `/org/elish/ChargeControl`, interface
 `org.elish.ChargeControl1`) on the system bus with `GetStatus`,
-`Apply(enabled, paused, limit)` and `Reload`; the D-Bus policy is
+`Apply(enabled, paused, limit)` and `Reload`; `GetStatus` also returns
+`Held`/`HoldReason` and `Bypass`/`BypassIcl`. The D-Bus policy is
 `/etc/dbus-1/system.d/org.elish.ChargeControl.conf`. `ExecReload` sends
 SIGHUP to re-read the config file; `systemctl stop` restores the default
 (no hold) instead of leaving charging paused. Only 50, 80 and 90 are accepted
 by both the service and the app.
 
-Kernel patch `0014` adds three debugfs controls to `sc8551-cp-manager`:
-writable `charge_limit` (0 disables, 1..100 sets the hold SOC), writable
-`charge_paused`, and read-only `charge_hold` (0 allowed, 1 paused, 2 limit,
-3 suspend hold). When a hold is active the manager stops both pumps, exits
-PPS to the fixed contract and suspends SMB5 input. The limit re-arms 2
-percentage points below the selected limit, complements the existing 80 %
-CV/topoff handoff (reaching topoff while held arms it so resume uses SMB5),
-and keeps the gauge/thermal safety path active. Releasing the hold restores
-SMB5 and lets the normal state machine renegotiate PPS.
+Kernel patch `0014` adds debugfs `charge_limit` (0 disables, 1..100 sets the
+hold SOC), `charge_paused`, read-only `charge_hold` (0 allowed, 1 paused,
+2 limit, 3 suspend hold), and patch `0015` adds read-only `charge_bypass`
+and `bypass_icl`. When a hold is active the manager stops both pumps and
+exits PPS to the fixed contract. With a charger present, patch `0015` then
+keeps SMB5 online as a **simulated bypass** instead of suspending its input:
+SMB5 starts at 500 mA, waits four regulation ticks for the pack current to
+settle, and then adjusts `current_max` each second using pack current and
+measured VBUS. The target window is -150 to +50 mA battery current (slightly
+discharging, no sustained charging), ICL range 50 mA..3 A, 50 mA steps and a
+maximum 250 mA adjustment per ICL write with a two-tick holdoff afterwards.
+Patch `0016` lets this use fast feedback: BQ27Z561 reports Current() (0x0C)
+through `current_now` and AverageCurrent() (0x14) through the standard
+`current_avg` property (other gauges unchanged); `dual_fuel_gauge` sums both.
+If system load exceeds the 3 A input limit, the battery supplements the
+shortfall. A gauge failure, manual
+suspend and driver removal still suspend SMB5 input fail-safe; releasing the
+hold restores the 3 A SMB5 path and lets the state machine renegotiate PPS.
+The limit re-arms 2 percentage points below the selected limit, complements
+the existing 80 % CV/topoff handoff (reaching topoff while held arms it so
+resume uses SMB5), and keeps the gauge/thermal safety path active.
 
 While a charge policy is configured, manual suspend keeps the pumps and SMB5
 off rather than letting SMB5 charge autonomously past a limit in s2idle; the
-first regulation tick after resume restores charging when the config allows
-it. Normal plugged-in idle is not suspended (`sleep-inactive-ac-timeout=0`),
+first regulation tick after resume restores simulated bypass while the hold
+remains, or normal charging when the config allows it. Normal plugged-in idle is not suspended (`sleep-inactive-ac-timeout=0`),
 so screen-off charging still works. `systemctl stop` or disabling the app
 switch clears `charge_limit` and `charge_paused` (`enabled=false` is the
 normal charging path).
@@ -170,10 +187,15 @@ Source audit details:
   diagnostics and writable `max_temp` / `cutoff_temp` / `topoff_soc` /
   `target_fcc` test controls (restore `500` / `550` / `80` / `10000000`).
 - **Patch `0014`** adds the user-facing debugfs controls `charge_limit`,
-   `charge_paused` and read-only `charge_hold`. A hold stops the pumps, exits
-   PPS and disables SMB5; limit hysteresis is 2 percentage points; the driver
-   keeps charging off across suspend while a policy is configured; thermal
-   monitoring and the existing fallback lock state are preserved.
+   `charge_paused` and read-only `charge_hold`; limit hysteresis is 2
+   percentage points and suspend keeps charging off while a policy is set.
+   **Patch `0015`** replaces the hold's SMB5 suspend with simulated bypass
+   when a charger is present: SMB5 stays online and its ICL is regulated
+   from fast pack current (via patch `0016`) in 50 mA steps to hold battery
+   current near zero; gauge failure, suspend and remove still suspend SMB5.
+   **Patch `0016`** reports BQ27Z561 Current() as `current_now` and
+   AverageCurrent() as `current_avg`, aggregated by `dual_fuel_gauge`.
+   Thermal monitoring and the existing fallback lock state are preserved.
 
 ## Wireless stylus charging and magnetic accessories
 
@@ -213,10 +235,12 @@ cat /sys/kernel/debug/sc8551_cp_manager/caps
 cat /sys/kernel/debug/sc8551_cp_manager/thermal
 for f in cp cp_master cp_slave smb5 pps topoff_soc max_temp cutoff_temp target_fcc faults; do
   printf '%s=' "$f"; cat /sys/kernel/debug/sc8551_cp_manager/$f; done
-# user charge controls (patch 0014); charge_hold is read-only:
-# 0 allowed, 1 paused, 2 limit hold, 3 suspend hold
-for f in charge_limit charge_paused charge_hold; do
+# user charge controls (patches 0014/0015); hold/bypass fields are read-only:
+# charge_hold: 0 allowed, 1 paused, 2 limit hold, 3 suspend hold
+for f in charge_limit charge_paused charge_hold charge_bypass bypass_icl; do
   printf '%s=' "$f"; cat /sys/kernel/debug/sc8551_cp_manager/$f; done
+cat /sys/class/power_supply/battery/current_now
+cat /sys/class/power_supply/battery/current_avg
 dmesg | grep -E 'sc8551|smb5|cp-manager|dual_fuel_gauge'
 systemctl is-enabled fstrim.timer     # expect masked
 systemctl status elish-charge-control --no-pager
@@ -251,9 +275,9 @@ charging was not quantified then.
 | Thermal safety | 50 °C throttle / 55 °C cutoff and SMB5 1.5 A fallback | device-verified on 7.3.8-8 with debugfs thresholds (`max_temp=300`, `cutoff_temp=450` then `320`); actual 55 °C not heated; see device-verification.md |
 | Topoff | 80 % SOC default handoff and 120 s dwell re-arm | observed handoff logs at SOC 74 % (low-power) and 77 % (VBAT 4572 mV); re-arm after dwell verified at SOC 76 % with `topoff_soc` briefly nudged to 83 and restored to 80; at SOC 80–81 % with default 80 % the SMB5/topoff path held (recorded neutrally) |
 | Suspend/resume | power key wakes, pumps resume after suspend | device-verified on 7.3.8-8 (s2idle entry/exit, power-key wake, PPS/pumps resumed, faults 0; see device-verification.md) |
-| Charge pause | pause switch stops pumps/PPS/SMB5; resume restores charging | device-verified on 7.3.8-9 (hold=1, cp=000, fixed 9 V/3 A, battery Discharging; resume ramped PPS/pumps; faults 0) |
-| Charge limit | 50/80/90 limit stops charging at threshold and resumes below it | device-verified on 7.3.8-9: limit 50 held at SOC 69 (hold=2, charging stopped, raising to 90 resumed); natural limit 80 held at SOC 80 (capacity 80 %, -0.84 A, hold=2, faults 0) |
-| Charge-control app/service | system systemd service + GTK4/libadwaita app with pause/limit/enable and Apply | device-verified on 7.3.8-9 service/D-Bus/UI Apply; window exercised in the device's active Denial Wayland session, GNOME session check pending |
+| Charge pause | pause switch stops pumps/PPS; SMB5 stays online in simulated bypass so the charger powers the tablet and battery current stays near zero; resume restores charging | device-verified on 7.3.8-13: pause at SOC 80 (hold=1, bypass=1, ICL 500→300 mA, current_now 2.75 A→0.03 A, faults=0); disable releases bypass and ramps back to 4.37 A |
+| Charge limit | 50/80/90 limit stops charging at threshold via simulated bypass and resumes when raised/disabled | device-verified on 7.3.8-13: natural limit 80 hold at SOC 80 (hold=2, bypass=1, ICL 250 mA, current_now +4 mA, `current_avg` settles to Discharging); release to 90 resumes 4.38 A; limit 50 and natural hold verified earlier on 7.3.8-9 |
+| Charge-control app/service | system systemd service + GTK4/libadwaita app with pause/limit/enable, top-right Apply, Chinese/English UI and bypass status | device-verified on 7.3.8-13: D-Bus GetStatus shows Bypass/BypassIcl; GNOME 51.2 session windows titled `Charging Control` (en) and `充电控制` (zh) verified via accessibility; Denial-wayland touch Apply verified on 7.3.8-9 |
 | Timer | `fstrim.timer` masked | device pass |
 
 Prepare an on-site recovery path before suspending, and never inject `KEY_POWER`
