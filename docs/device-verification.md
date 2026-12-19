@@ -867,6 +867,34 @@ was not changed.
   acceptance of the 16-patch image/Debug/Daily stress, and the earlier
   non-fatal TCPM `tcpm_vdm_discovery_work` warning (not fixed here).
 
+### Host/CI package publication check (2026-12-19)
+
+This was not a device retest: the tablet was not re-synced, installed or
+rebooted for it. On the pushed standalone-package series (`336829d` through
+`c49dcfa`):
+
+- Local checks: `TMPDIR=/tmp bash tests/run.sh` reported `9 step(s), 0 failed`;
+  `tests/test-charge-control.sh` passed 94 checks; makepkg built
+  `elish-charge-control 1.0.0-2` (aarch64) and the package quality gate with
+  `--require-namcap` passed.
+- `ci` run 50503882363 succeeded.
+- `publish-pacman` run 50503882472 (36m34s) built and signed all seven
+  packages and uploaded `pacman-latest`; `REPO-INFO` reports `signed=yes` and
+  seven package entries including `elish-charge-control-1.0.0-2-aarch64.pkg.tar.zst`
+  and its `.sig`.
+- `build-full-image` run 50503924206 succeeded in both jobs and uploaded
+  `elish-flashable-boot-20261219` and `elish-flashable-rootfs-20261219` plus
+  the internal boot stage.
+
+Problems exposed and fixed during this publication: patch `0013` repeated
+baseline `CHARGING_ENABLE_CMD` hunks and failed pristine-source CI; two
+`dtbs-check-baseline.txt` entries still carried the 480 max-temp encoding;
+`GLibUnix.signal_add` is absent on Ubuntu 24.04 PyGObject, crashing the
+service D-Bus checks; and clean-chroot namcap reported `glib2` missing from
+the `elish-charge-control` `depends`. The fixes and guards are recorded in
+[AGENTS.md](../AGENTS.md), [pacman-repo.md](pacman-repo.md) and
+[rebuild.md](rebuild.md).
+
 ## Still uncovered
 
 - Camera: M2 device checks (2026-12-15) verify both sensors, libcamera

@@ -77,7 +77,7 @@ restore them.
 | `configs/rootfs/packages.list` | explicit package list; dependencies go to the resolver |
 | `configs/rootfs/{etc,usr,home}/` | rootfs overlay source of truth |
 | `configs/rootfs/etc/mkinitcpio.d/linux-elish.preset`, `usr/lib/initcpio/{install,hooks}/` | initramfs generation |
-| `packages/local/` | locally patched packages, the `linux-elish` PKGBUILD and the self-hosted `elish-charge-control` package |
+| `packages/local/` | locally patched packages: default `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, the `linux-elish` PKGBUILD and opt-in `mesa-turnip-git` |
 | `parted-arm64` | sole whitelisted tracked binary: static aarch64 GNU Parted 3.8 for manual Recovery partitioning (SHA-256 `01f78cae475222fd96cf556eaf38b8c4fc7016138cabd2bbd6cf1cf6fca54609`); enforced by `scripts/audit-hygiene.sh` ELF and status gates |
 | `perf/schedplace/` | thread-placement daemon |
 | `scripts/`, `scripts/lib/` | build, resolve, verify, flash tooling |
@@ -111,7 +111,7 @@ rolls, so that hash cannot be pinned forever).
 | kernel packages | `build-kernel-pkg.sh` → `linux-elish` and `linux-elish-headers`; stages the boot-kernel hook and asserts both files are in the package; metadata + namcap checked by `check-package-quality.sh` |
 | boot kernel copy | `80-elish-boot-kernel.hook` + `usr/lib/elish/elish-sync-boot-kernel` (shipped in `linux-elish`) copy `/usr/lib/modules/<krel>/vmlinuz` to `/boot/vmlinuz-linux-elish` before `90-mkinitcpio-install` regenerates the initramfs — the bootloader starts the ESP copy, so nothing else may own that write (B-195) |
 | U-Boot | `build-uboot.sh` → `u-boot.img` (pinned `v2026.10`, no-padding DTB, D-018) |
-| local packages | `build-local-pkgs.sh` (`libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`; opt-in `mesa-turnip-git` carries `.opt-in` and is skipped by default) inside `.build/aarch64-chroot` with `configs/makepkg/90-elish.conf` |
+| local packages | `build-local-pkgs.sh` (`libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`; opt-in `mesa-turnip-git` carries `.opt-in` and is skipped by default) inside `.build/aarch64-chroot` with `configs/makepkg/90-elish.conf`; copies every non-`.opt-in` package file into the chroot and records its digest in `.build/local-pkgs/.source-<name>` |
 | pacman repo | GPG-signed 7-package `[elish]` repository (`linux-elish`, `linux-elish-headers`, `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, opt-in `mesa-turnip-git`) via `publish-pacman.yml` + `publish-pacman-repo.sh` (`--sign-key`, `--require-signed`, ephemeral GNUPGHOME); flat `ELISH_PKG_REPO_SERVER` entry before `[core]`, incremental `push`/`workflow_dispatch` with fail-closed verified reuse ([docs/pacman-repo.md](docs/pacman-repo.md)) |
 | rootfs | `build-rootfs.sh --kernel-pkg <dir> --firmware <dir> --overlay <dir> --tar-only`: bootstrap, closure, overlay, users, systemd, dconf, keyring, kernel package, firmware, hexagonfs; then `mkinitcpio -p linux-elish` and `make-esp-image.sh` |
 | root image | `make-f2fs-image-root.sh`: root/loop/`tar` rebuild, default 8 GiB, host-side fsck gate |
@@ -241,7 +241,9 @@ the fail-closed boot payload verifier (`scripts/verify-boot-payload.sh`: ESP
 contents vs the release tree and the `boot_b` MANIFEST mapping; both run inside
 step (d)), setuid/setgid and archive gates, the Auto Rotate switch and
 `elish-autorotate`, and the f2fs first-boot gate, plus a drzee resolver step and the
-charge-control service/D-Bus/UI-wiring checks (`tests/test-charge-control.sh`).
+charge-control service/D-Bus/UI-wiring checks (`tests/test-charge-control.sh`,
+94 checks) and local-package source-digest invalidation
+(`tests/test-local-pkgs-cache.sh`, 41 checks).
 `--resolve-only`
 touches the rolling package source and builds no image. Always say whether an
 output is from this run or historical.
@@ -311,6 +313,48 @@ device photo exists, say so instead of substituting a config diff.
 - The default `elish` account has passwordless sudo and a public default
   password: change it on first boot. Do not carry old polkit/session failures
   over as conclusions about the new desktop.
+
+### Packaging, kernel-baseline and CI traps (2026-12-19)
+
+- `elish-charge-control` is a standalone default local package in the `[elish]`
+  repository, not a copy from `configs/rootfs`. Its six payload files keep the
+  old paths (`/usr/local/bin`, `/etc/systemd/system`, `/etc/dbus-1/system.d`,
+  `/usr/share/applications`, `/etc/elish-charge-control.conf` with `backup=`);
+  `configs/rootfs` must not duplicate them. Use `arch=('aarch64')` so workflow
+  asset names (`-aarch64.pkg.tar.zst`) and publication checks match.
+- Local packages copy and checksum every file under `packages/local/<name>`
+  except `.opt-in` (PKGBUILD, patches and payload), so editing the service,
+  app, unit, config or desktop entry invalidates `.build/local-pkgs`. Keep the
+  default list/count in lockstep across `build-local-pkgs.sh`, the
+  `build-rootfs.sh` inventory, `.github/workflows/publish-pacman.yml` (7
+  packages, path maps, reuse and verification), `build-full-image.yml`, tests
+  and docs.
+- Clean-chroot namcap needs explicit `glib2` in `elish-charge-control`
+  `depends` for `gi.repository.GLib`/`Gio`; a local host with `python-gobject`
+  can report it implicitly satisfied and hide the `E:`. Keep
+  `depends=('python' 'python-gobject' 'glib2' 'gtk4' 'libadwaita')`;
+  `tests/test-charge-control.sh` asserts the dependency.
+- PyGObject portability: use `GLib.unix_signal_add`, not
+  `GLibUnix.signal_add`. Ubuntu 24.04 lacks the latter on `GLibUnix`, so the
+  service raised `AttributeError` and the D-Bus checks failed there; the
+  charge-control backend and tests use the portable API. The separate
+  `configs/rootfs/usr/local/bin/elish-powerprofiles` still contains
+  `GLibUnix.signal_add` and is not exercised by the Ubuntu D-Bus tests; migrate
+  it when touching that script.
+- Kernel patches must be verified on a freshly extracted pinned
+  `elish-7.3.8` tarball, not only `.build/kbuild/src`: patch `0013` duplicated
+  the baseline `CHARGING_ENABLE_CMD` ordering hunks, so 2/6 hunks failed on
+  pristine CI source. `0013` now leaves baseline ordering untouched and
+  `tests/run.sh` rejects `CHARGING_ENABLE_CMD` in it; the 16-patch series
+  applies with `--fuzz=0` (patchset
+  `269768cff644b3c21c91ca96097ae8adb34460cd5cc172d2f6b19020dbd3aab6`).
+- `configs/kernel/dtbs-check-baseline.txt` stores exact DTS byte warnings.
+  Patch `0013` changed `max-temp-decidegrees` 480 -> 500
+  (`b'\x00\x00\x01\xe0'` -> `b'\x00\x00\x01\xf4'`) in both panel DTBs;
+  the local host lacks `python-dtschema`, so `tests/run.sh` skipped
+  `--dtbs-check` and CI failed with 2 new / 2 stale entries until both lines
+  were updated. Refresh the baseline with any DTS numeric change and rely on
+  CI `--dtbs-check` (or a host with dtschema).
 
 ## 9. Documentation, verification discipline and commits
 

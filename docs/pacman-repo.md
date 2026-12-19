@@ -18,12 +18,37 @@ The repository publishes seven packages:
 | `libssc` | `packages/local/libssc` | Qualcomm sensor library with error-propagation fix |
 | `iio-sensor-proxy` | `packages/local/iio-sensor-proxy` | sensor daemon with claim-race fix |
 | `libgtop` | `packages/local/libgtop` | arm64 CPU model name fix for the GNOME About page |
-| `elish-charge-control` | `packages/local/elish-charge-control` | charging pause/limit service and GTK4 app, config, systemd unit, D-Bus policy and desktop entry |
+| `elish-charge-control` | `packages/local/elish-charge-control` | `1.0.0-2` charging pause/limit service and GTK4 app, config, systemd unit, D-Bus policy and desktop entry; keeps the original runtime paths and depends explicitly on `glib2` |
 | `mesa-turnip-git` | `packages/local/mesa-turnip-git` | opt-in Turnip snapshot; `provides=('vulkan-freedreno')`, `conflicts=('vulkan-freedreno')` ([gpu-turnip.md](gpu-turnip.md)) |
 
 `mesa-turnip-git` carries `.opt-in`: the default image still ships the
 repository `vulkan-freedreno` package, while the published repository contains
 `mesa-turnip-git` for devices that explicitly switch to Turnip.
+
+### Local-package packaging rules
+
+- `scripts/build-local-pkgs.sh` copies every file under a package directory
+  except `.opt-in` into the aarch64 chroot, not only `PKGBUILD` and patches.
+  `scripts/lib/local-pkg-digest.sh` hashes the same non-`.opt-in` set into
+  `.build/local-pkgs/.source-<name>`, so editing a service, app, config, unit
+  or desktop entry invalidates the cached package.
+- A package in `[elish]` must use `arch=('aarch64')` so its asset name
+  (`-aarch64.pkg.tar.zst`) matches workflow globs and publication checks. Keep
+  the default local list (`libssc`, `iio-sensor-proxy`, `libgtop`,
+  `elish-charge-control`), the rootfs inventory in `scripts/build-rootfs.sh`,
+  `.github/workflows/publish-pacman.yml` (`LOCAL_PKGS`/`ALL_PKGS`, path maps,
+  reuse lists and the seven-package database check),
+  `.github/workflows/build-full-image.yml`, tests and docs in sync when adding
+  or removing a package.
+- `elish-charge-control` deliberately keeps its former overlay paths
+  (`/usr/local/bin`, `/etc/systemd/system`, `/etc/dbus-1/system.d`,
+  `/usr/share/applications`, `/etc/elish-charge-control.conf`), so namcap
+  reports non-standard-path warnings; warnings are allowed, `E:` lines are
+  not. Keep `depends=('python' 'python-gobject' 'glib2' 'gtk4' 'libadwaita')`:
+  in a clean CI chroot `namcap -i` reports the GLib/Gio imports as an `E:`
+  without explicit `glib2`, even when `python-gobject` is listed and a local
+  host has it installed. The backend uses `GLib.unix_signal_add`, not
+  `GLibUnix.signal_add`, which Ubuntu 24.04's PyGObject lacks.
 
 ## Repository layout
 
@@ -350,8 +375,22 @@ exact package and signature sha256 set of that publish.
 Offline host checks cover `bash -n` on the scripts, signed and tampered
 signature paths in `tests/test-pacman-repo.sh`, the `[elish]` `pacman.conf`
 transformation (placement before `[core]`, selective `IgnorePkg` removal), and
-the workflow/test parity gates. The live GitHub Actions publish with repository
-secrets, the `pacman-latest` Release upload, and an on-device `pacman -Sy` from
-that Release have not been executed in this round; they require the protected
-secrets and an approved device test. ThinLTO kernel device verification is
-pending a fresh full-flash test ([decisions.md](decisions.md), D-023).
+the workflow/test parity gates.
+
+The live GitHub Actions publication was verified on 2026-12-19: `ci` run
+50503882363 passed; `publish-pacman` run 50503882472 (36m34s) passed the
+kernel patch/DTB gates, built and signed the seven packages, verified every
+package and database signature and uploaded the repository to `pacman-latest`
+(`REPO-INFO` `signed=yes`, seven package entries including
+`elish-charge-control-1.0.0-2-aarch64.pkg.tar.zst` sha256
+`c5d6c8b5fd924f9ccb02767efdb69fefeeba41ec87d2f31088c55aa264114475` and its
+`.sig`). `build-full-image` run 50503924206 passed both jobs and uploaded
+`elish-flashable-boot-20261219` and `elish-flashable-rootfs-20261219` (plus
+the internal boot stage). The first clean publish attempt also exposed and
+fixed patch `0013`'s duplicate baseline `CHARGING_ENABLE_CMD` hunk and the
+stale dtbs baseline `max-temp-decidegrees` entries; see
+[rebuild.md](rebuild.md) and [findings/kernel.md](findings/kernel.md).
+
+An on-device `pacman -Sy`/install from that Release has not been executed and
+the tablet was not modified. ThinLTO kernel device verification is pending a
+fresh full-flash test ([decisions.md](decisions.md), D-023).

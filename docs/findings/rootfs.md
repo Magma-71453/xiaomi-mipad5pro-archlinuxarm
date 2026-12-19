@@ -22,6 +22,15 @@ The kernel is installed as a real package (`--kernel-pkg`), so
 what makes later `pacman -U` updates and `mkinitcpio` hooks work on the device;
 copying modules by hand is no longer part of the flow.
 
+Default local packages under `packages/local/` are real pacman packages too:
+`libssc`, `iio-sensor-proxy`, `libgtop` and `elish-charge-control` are built
+in the aarch64 chroot and installed against the default inventory checked by
+`build-rootfs.sh`. `elish-charge-control` keeps its former overlay paths
+(`/usr/local/bin`, `/etc/systemd/system`, `/etc/dbus-1/system.d`,
+`/usr/share/applications`, `/etc/elish-charge-control.conf`) and is no longer
+duplicated under `configs/rootfs`; its package payload files are covered by
+the local source digest, and `backup=` protects the config file on upgrades.
+
 `dosfstools` is in `packages.list` because the image must be able to inspect a FAT
 ESP (`fsck.fat`) and because `systemd`/`bootctl` expect FAT tooling on a system that
 mounts `/boot` as vfat. `mkinitcpio` is in `packages.list` for the same reason: it

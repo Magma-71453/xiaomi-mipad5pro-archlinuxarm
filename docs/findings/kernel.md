@@ -113,6 +113,26 @@ takes the atomic commit passed to `atomic_begin`, reserves the LM-paired DSPP
 blocks unconditionally, and scans the current connector states. Device kprobe
 test on 7.3.8 passes (PCC/GC programmed only on colour-mode transitions).
 
+### Patch-series and DTB baseline traps (2026-12-19)
+
+The pinned `elish-7.3.8` archive already contains the `CHARGING_ENABLE_CMD`
+ordering fix in `qcom_smbx.c`, so a patch that reintroduces the same hunk fails
+on a clean extraction even if an older cached tree applies it. Patch `0013`'s
+trailing two `qcom_smbx.c` hunks were removed; verify any series change on a
+freshly extracted tarball with `patch --fuzz=0` and
+`scripts/check-kernel-patches.sh`, not only `.build/kbuild/src`. The 16-patch
+series now applies cleanly (patchset
+`269768cff644b3c21c91ca96097ae8adb34460cd5cc172d2f6b19020dbd3aab6`), and
+`tests/run.sh` rejects `CHARGING_ENABLE_CMD` in `0013`.
+
+`configs/kernel/dtbs-check-baseline.txt` must follow exact DTS byte values:
+`0013` sets `max-temp-decidegrees = <500>` in both panel DTBs (old 480 encoded
+as `b'\x00\x00\x01\xe0'`, new 500 as `b'\x00\x00\x01\xf4'`). The local
+host lacks `python-dtschema`, so `tests/run.sh` does not run `--dtbs-check`;
+the CI `publish-pacman` and `build-full-image` gates do, and passed with 40
+findings all baselined, 0 new and 0 stale after both `cp-manager` lines were
+updated (an earlier clean run failed with 2 new / 2 stale).
+
 ## Device status (2026-12-17)
 
 On the CSOT unit, the rebuilt 7.3.8 package (`linux-elish` `586b9f48…`, Image

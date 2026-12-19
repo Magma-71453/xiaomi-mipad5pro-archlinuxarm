@@ -56,8 +56,10 @@ Maintainers and lists below come from
   `ov13b10`, `ov8856`, `dw9714`, `v4l2-flash-led-class`, `leds-qcom-flash`,
   and `fastrpc.c` in the 0012 `drivers/misc/fastrpc.o` W=1 compile on
   2026-12-18).
-- `configs/kernel/dtbs-check-baseline.txt`: updated the four `dual-fuelgauge`
-  phandle bytes (`master-fuel-gauge` `0x145 -> 0x146`, `slave-fuel-gauge`
-  `0x146 -> 0x147`, verified via `dtc` on both CSOT and BOE DTBs) after `0010`
-  added the `rear_flash` phandle; full `dt-validate` execution remains pending
-  CI (`python-dtschema` is not installed on the local host).
+- `configs/kernel/dtbs-check-baseline.txt`: the four `dual-fuelgauge` phandle
+  bytes were updated after `0010` (verified via `dtc` on both CSOT and BOE
+  DTBs); on 2026-12-19 the two `cp-manager` `max-temp-decidegrees` entries were
+  refreshed from 480 (`b'\x00\x00\x01\xe0'`) to 500
+  (`b'\x00\x00\x01\xf4'`) after `0013`. Full `--dtbs-check` ran in the CI
+  `publish-pacman`/`build-full-image` jobs and passed with 40 findings all
+  baselined, 0 new and 0 stale (the local host still lacks `python-dtschema`).

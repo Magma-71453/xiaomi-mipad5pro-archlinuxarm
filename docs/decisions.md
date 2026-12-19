@@ -266,9 +266,10 @@ with the fixed `linux-elish` package (no rootfs reflash).
 
 ## D-023: SM8250 compile profile and the signed `[elish]` pacman repository
 
-**Status:** active (local compile/config gates verified; ThinLTO kernel device
-verification is pending a fresh full-flash test; live signed Release publication
-requires the repository GPG secrets).
+**Status:** active (local compile/config gates verified; the signed seven-package
+Release publication was verified on 2026-12-19 in `publish-pacman` run
+50503882472 and `build-full-image` run 50503924206; ThinLTO kernel device
+verification is still pending a fresh full-flash test).
 
 **Context.** The tablet's SM8250 SoC combines four Cortex-A77 and four
 Cortex-A55 cores (ARMv8.2-A). Generic aarch64 packages and a generic kernel
@@ -319,6 +320,22 @@ changes safely.
   cleans the ephemeral GNUPGHOME in an `if: always()` step. Unchanged groups
   reuse packages from `pacman-latest` only after `gpg --batch --verify`; any
   missing asset or bad signature flips that group back to a rebuild.
+- **Packaging and CI gates (2026-12-19).** `elish-charge-control` is a
+  default standalone local package built from every non-`.opt-in` file in its
+  package directory and installed by `build-rootfs.sh`; its six payload files
+  keep the old `/usr/local/bin` and `/etc` paths and
+  `backup=('etc/elish-charge-control.conf')`. The local-package source digest
+  covers all non-`.opt-in` files, the rootfs inventory and publish/full-image
+  workflow lists carry seven packages, and `publish-pacman.yml` verifies every
+  database entry and signature. Clean-chroot namcap requires explicit `glib2`
+  in the charge-control `depends`; the D-Bus service uses portable
+  `GLib.unix_signal_add` (Ubuntu 24.04 runner lacks
+  `GLibUnix.signal_add`). Kernel CI gates also require patch `0013` to leave
+  the pinned baseline `CHARGING_ENABLE_CMD` ordering untouched and
+  `dtbs-check-baseline.txt` to use the current 500 (0.1 °C unit)
+  `max-temp-decidegrees` byte encoding (`\xf4`). These fixes produced the
+  first verified seven-package signed publish; on-device repository install
+  remains untested.
 
 **Consequences.** Kernel and local-package artifacts are tuned for SM8250 and
 checked for consistent flags across host/CI. The repository is signed end to end
@@ -327,4 +344,5 @@ remains a moving tag with a 90-day Actions rollback artifact and pruning of
 stale assets. A failed preflight, verification or quality gate stops before
 upload. Because ThinLTO changes the kernel image globally, it must be validated
 with a fresh full-flash boot, audio/display/suspend checks before the profile is
-considered device-verified.
+considered device-verified. On-device `pacman -Sy`/install from `pacman-latest`
+was not performed in the 2026-12-19 verification.

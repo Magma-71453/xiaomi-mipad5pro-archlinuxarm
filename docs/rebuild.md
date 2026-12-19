@@ -128,6 +128,22 @@ its PKGBUILD. When the file exists, `scripts/lib/local-pkg-digest.sh` includes i
 in the local-package source digest, so changing the profile invalidates cached
 local packages instead of silently reusing old-flag builds.
 
+`build-local-pkgs.sh` copies every file in each package directory except
+`.opt-in` into the chroot, so a package can ship scripts, units, config and
+desktop payload beside `PKGBUILD` (`elish-charge-control` has six payload
+files). `scripts/lib/local-pkg-digest.sh` hashes the same non-`.opt-in` file
+set into `.build/local-pkgs/.source-<name>`; editing any payload invalidates
+the cached package and `check-local-pkgs-cache.sh` rejects a stale cache. The
+default local list is `libssc`, `iio-sensor-proxy`, `libgtop`,
+`elish-charge-control`; `build-rootfs.sh` verifies that inventory and no longer
+reads charge-control files from the overlay. An `[elish]` package must use
+`arch=('aarch64')` (not `any`) to match workflow asset names.
+`elish-charge-control` keeps its former `/usr/local` and `/etc` paths (namcap
+warnings are allowed) and lists `glib2` explicitly because a clean CI
+`namcap -i` reports the GLib/Gio imports as an `E:` without it; its service
+uses portable `GLib.unix_signal_add`, not `GLibUnix.signal_add` (Ubuntu 24.04
+PyGObject lacks the latter).
+
 `--resolve-only` verifies the bootstrap signature and the signing key above,
 then resolves the package list; it does **not** produce a rootfs. The helper
 unpacks that bootstrap and installs build dependencies in a private mount
@@ -218,6 +234,25 @@ KERNEL_W=1 HEADERS_SYSROOT="$B/aarch64-chroot" OUT_DIR="$O/kernel" MANIFEST="$O/
 bash scripts/check-kernel-quality.sh --w1-log "$B/kbuild/build.log"
 bash scripts/check-kernel-quality.sh --dtbs-check --tree "$B/kbuild/src/linux-elish-7.3.8" --obj "$B/kbuild/obj"
 ```
+
+Two baseline failures from the first clean seven-package CI publication
+(2026-12-19) show what to check when changing patches or DTS:
+
+- Verify the patch series against a freshly extracted pinned
+  `.build/dl/linux-elish-7.3.8.tar.gz`, not only `.build/kbuild/src`.
+  Patch `0013` originally repeated the baseline `CHARGING_ENABLE_CMD`
+  ordering hunks in `qcom_smbx.c`, so 2 of 6 hunks failed on pristine CI
+  source. The duplicate hunks were removed, `tests/run.sh` now rejects
+  `CHARGING_ENABLE_CMD` in `0013`, and the 16-patch series applies with
+  `patch --fuzz=0` (patchset
+  `269768cff644b3c21c91ca96097ae8adb34460cd5cc172d2f6b19020dbd3aab6`).
+- `configs/kernel/dtbs-check-baseline.txt` stores exact DTS byte strings.
+  Patch `0013` changed `max-temp-decidegrees` from 480 to 500
+  (`b'\x00\x00\x01\xe0'` to `b'\x00\x00\x01\xf4'`) in both panel DTBs;
+  both `cp-manager` baseline entries had to change in the same commit. The
+  local host lacks `python-dtschema`, so `tests/run.sh` does not run
+  `--dtbs-check`; CI `publish-pacman`/`build-full-image` do, and passed with
+  40 findings all baselined, 0 new, 0 stale after the update.
 
 ### Build device binaries and fetch firmware
 
@@ -513,7 +548,7 @@ disable signature checking.
 | `scripts/check-kernel-patches.sh` | proves the kernel tree carries the whole `configs/kernel/patches` series (static numbering, reverse-apply at fuzz 0) and records/compares its digest | a kernel tree, or a built artifact carrying `elish-patchset` |
 | `scripts/check-kernel-quality.sh` | kernel patch and DTB gates (`--checkpatch`, `--w1-log`, `--dt-binding-check`, `--dtbs-check`) with baselines under `configs/kernel/` | kernel source tree; `dtschema` (PyPI on Ubuntu) + `yamllint` for DTB schema checks |
 | `scripts/check-package-quality.sh` | asserts `.PKGINFO` metadata (`pkgdesc`, `url`, `license`) and runs `namcap` with `scripts/lib/namcap-allowlist.txt` | `bsdtar`; `namcap` on host `PATH` or native aarch64 chroot |
-| `scripts/check-local-pkgs-cache.sh` | proves `.build/local-pkgs` was built from today's `packages/local` sources (skips `.opt-in` packages) | `packages/local`, the package cache |
+| `scripts/check-local-pkgs-cache.sh` | proves `.build/local-pkgs` was built from today's `packages/local` sources (every non-`.opt-in` file: PKGBUILD, patches, payload) | `packages/local`, the package cache |
 | `scripts/publish-pacman-repo.sh` | builds the static `aarch64/` `[elish]` pacman repository database tree + `REPO-INFO` ([pacman-repo.md](pacman-repo.md)) | `repo-add`, `bsdtar`, `sha256sum` |
 | `scripts/fetch-hexagonfs.sh` / `scripts/fetch-gpu-firmware.sh` | device firmware trees (pinned commits). `fetch-gpu-firmware.sh --rootfs-out DIR` also writes the complete hexagonfs, so `--firmware DIR` supplies it and `fetch-hexagonfs.sh` is only the fallback | `git`, `rsync`, `curl` |
 

@@ -242,6 +242,27 @@ next reflash.
     updated in place with the fixed `linux-elish` package (`pacman -U` +
     reboot) rather than a rootfs reflash.
 
+### Patch-series and DTB baseline follow-up (2026-12-19)
+
+The current gate set is 16 patches (`0001`-`0016`). A pristine extraction of
+`.build/dl/linux-elish-7.3.8.tar.gz` with `patch --fuzz=0` initially failed
+`0013` on 2 of 6 hunks: its final two `qcom_smbx.c` hunks repeated the
+`CHARGING_ENABLE_CMD` ordering fix already present in the baseline (see
+above). Removing those hunks made all 16 patches apply cleanly and
+`scripts/check-kernel-patches.sh` reports pristine + 16 patches (patchset
+`269768cff644b3c21c91ca96097ae8adb34460cd5cc172d2f6b19020dbd3aab6`).
+`tests/run.sh` now rejects `CHARGING_ENABLE_CMD` in `0013` so the duplicate
+cannot return.
+
+Patch `0013` also changed `max-temp-decidegrees` from 480 to 500 in
+`sm8250-xiaomi-elish-common.dtsi`; both `sm8250-xiaomi-elish-{boe,csot}.dtb`
+entries in `configs/kernel/dtbs-check-baseline.txt` moved from
+`b'\x00\x00\x01\xe0'` to `b'\x00\x00\x01\xf4'`. The first clean CI
+check failed with 2 new / 2 stale entries before that update; the successful
+`publish-pacman` and `build-full-image` runs on 2026-12-19 reported 40
+findings all baselined, 0 new and 0 stale. The local host still lacks
+`python-dtschema`, so this check runs in CI.
+
 ## 5. Open items / to verify on device
 
 - Device smoke after the reflash: boot, display (including the HDR tone map

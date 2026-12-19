@@ -51,6 +51,25 @@ follows the session locale (`zh_CN`/`zh` Chinese, otherwise English; desktop
 entry localized with `Name[zh_CN]`; `ELISH_CHARGE_CONTROL_LANG=zh|en` is a
 testing override).
 
+The package lives at `packages/local/elish-charge-control` (package version
+`1.0.0-2`, `arch=('aarch64')`) and was published signed in `pacman-latest` on
+2026-12-19.
+Its six payload files keep the original runtime paths
+(`/usr/local/bin/elish-charge-control{,-app}`,
+`/etc/systemd/system/elish-charge-control.service`,
+`/etc/dbus-1/system.d/org.elish.ChargeControl.conf`,
+`/usr/share/applications/org.elish.ChargingControl.desktop`,
+`/etc/elish-charge-control.conf`, the last protected by `backup=`), so
+`configs/rootfs` no longer duplicates them. Its `depends` explicitly include
+`python`, `python-gobject`, `glib2`, `gtk4` and `libadwaita`: clean-chroot
+namcap reports the GLib/Gio Python imports as missing without `glib2`, even
+though `python-gobject` is present. The service backend uses
+`GLib.unix_signal_add` instead of `GLibUnix.signal_add`, which is absent on
+Ubuntu 24.04 PyGObject and crashed the CI D-Bus service checks;
+`tests/test-charge-control.sh` (94 checks) asserts the portable API, the
+dependency list and the UI/D-Bus behaviour. The tablet was not re-synced or
+installed with the published package during this verification.
+
 The system-level `elish-charge-control.service` owns
 `/etc/elish-charge-control.conf` (root:root 0644, `enabled`, `paused`,
 `limit`) and applies it to the SC8551 manager debugfs files. It exposes

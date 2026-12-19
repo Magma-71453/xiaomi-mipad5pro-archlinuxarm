@@ -114,6 +114,14 @@ rows and error prefixes are translated. Pause and charge-limit holds keep
 SMB5 online as simulated bypass so the charger powers the tablet while pack
 current stays near zero (details in [power-charging.md](power-charging.md)).
 
+The standalone `elish-charge-control` package (`packages/local/elish-charge-control`,
+`1.0.0-2`) was published signed in `pacman-latest` on 2026-12-19. Its backend
+uses portable `GLib.unix_signal_add` instead of `GLibUnix.signal_add` and
+declares `glib2` explicitly, because the Ubuntu runner lacks the former method
+and its clean chroot namcap requires the latter dependency. The published
+package and full-image workflows passed CI; the tablet was not re-synced or
+installed with the new package.
+
 ```sh
 systemctl status elish-charge-control --no-pager
 elish-charge-control --status                 # JSON: config, hold state, battery
