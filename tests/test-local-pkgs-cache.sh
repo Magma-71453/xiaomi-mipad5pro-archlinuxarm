@@ -4,9 +4,10 @@
 # build-rootfs.sh installs whatever package file sits in .build/local-pkgs, and
 # that cache outlives PKGBUILD and patch edits. The fixtures prove the cache check
 # demands three things per package: a recorded source digest that matches today's
-# PKGBUILD + patches, the recorded package filename, and the recorded SHA256 of
-# the bytes actually in the cache. A patch the PKGBUILD never applies is rejected
-# too, because that builds a package that silently lacks the fix.
+# package sources (PKGBUILD, patches and payload files), the recorded package
+# filename, and the recorded SHA256 of the bytes actually in the cache. A patch
+# the PKGBUILD never applies is rejected too, because that builds a package that
+# silently lacks the fix.
 #
 # Run from tests/run.sh or directly: bash tests/test-local-pkgs-cache.sh
 set -uo pipefail
@@ -114,6 +115,18 @@ publish_fake_pkg "$PKGNAME" "package bytes v1"
 sed -i 's/^+int demo = 1;$/+int demo = 3;/' "$PKG/demo/fix.patch"
 expect_stale "edited patch is stale" "different sources"
 write_patch
+
+# ------------------------------------------------------------- payload edits --
+emit "an edited local payload file invalidates the record"
+write_pkgbuild 'patch -Np1 -i "$srcdir/fix.patch"'
+write_patch
+printf 'payload v1\n' >"$PKG/demo/payload.conf"
+publish_fake_pkg "$PKGNAME" "package bytes v1"
+expect_pass "cache with recorded local payload passes"
+printf 'payload v2\n' >"$PKG/demo/payload.conf"
+expect_stale "local payload edit is stale" "different sources"
+rm -f "$PKG/demo/payload.conf"
+publish_fake_pkg "$PKGNAME" "package bytes v1"
 
 # ------------------------------------------------------------ bytes vs record --
 emit "the bytes must match the record, not just the filename"

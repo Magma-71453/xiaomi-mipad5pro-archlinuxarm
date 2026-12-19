@@ -13,7 +13,7 @@ works — see [device-verification.md](device-verification.md).
 | User | `elish`, extra groups wheel/audio/video/input/render, passwordless sudo | `scripts/build-rootfs.sh` (`apply_users`) |
 | Applications | shell/session, control centre, Nautilus, portals, extension host | `configs/rootfs/packages.list` |
 | Audio/sensors | PipeWire, WirePlumber, iio-sensor-proxy | same |
-| Charging control | App **Charging Control** / **充电控制** + `elish-charge-control.service`: enable switch, pause (simulated bypass), 50/80/90 % limit, top-right Apply, Chinese/English UI | `configs/rootfs/usr/local/bin/elish-charge-control{,-app}`, `configs/rootfs/etc/systemd/system/elish-charge-control.service` (details: [power-charging.md](power-charging.md)) |
+| Charging control | App **Charging Control** / **充电控制** + `elish-charge-control.service`: enable switch, pause (simulated bypass), 50/80/90 % limit, top-right Apply, Chinese/English UI | standalone `elish-charge-control` package in `packages/local/elish-charge-control` (published in `[elish]`; details: [power-charging.md](power-charging.md)) |
 
 Package versions: [research/versions.md](research/versions.md). When overriding
 `ELISH_USER`, also check the static `AutomaticLogin=elish`; it does not follow
@@ -126,7 +126,7 @@ The kernel controls, limit hysteresis (2 points), topoff interaction and
 suspend behavior are documented in [power-charging.md](power-charging.md).
 The service is enabled by `scripts/build-rootfs.sh` and clean stop restores
 normal charging; validation and D-Bus behavior are host-tested by
-`tests/test-charge-control.sh` (69 checks, including both locale
+`tests/test-charge-control.sh` (91 checks, including both locale
 selections). The real window and touch Apply were exercised on the device
 under Denial Wayland on 2026-12-19; on the same date the following GNOME
 51.2 session check passed: the window opened in GNOME and accessibility

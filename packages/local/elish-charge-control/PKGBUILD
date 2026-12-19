@@ -1,0 +1,36 @@
+# Charging control service and GTK app for elish, packaged as its own
+# package in the self-hosted [elish] pacman repository.
+#
+# The payload files in this directory are installed at the unchanged elish
+# paths they used in the rootfs overlay, so the package replaces the overlay
+# files without moving the service or the desktop entry.
+pkgname=elish-charge-control
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Charging pause and 50/80/90 % limit service and GTK app for elish"
+arch=('aarch64')
+url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
+license=('GPL-2.0-only')
+depends=('python' 'python-gobject' 'gtk4' 'libadwaita')
+backup=('etc/elish-charge-control.conf')
+source=('elish-charge-control'
+        'elish-charge-control-app'
+        'elish-charge-control.service'
+        'org.elish.ChargeControl.conf'
+        'org.elish.ChargingControl.desktop'
+        'elish-charge-control.conf')
+sha256sums=('1227f02f9c1c26dc11a67d18a1d32c16a9221c7b1c38a9a95b2d856bccd83493'
+            '7e3ed336036794b96d7ea33e4781253ad1769dd53f5dd31e0b3069d2f2edff5e'
+            '379f27e9a41c7344626b465922925ebaff7a2b86dc00a182544136eb21f54d7f'
+            '9be4fb2e66d75b5693cb4c82d1452a65ed8c15ba4adbf833971e3e319a7362ec'
+            '25115bcf1deff0598e8eb8177dd1c0fc80c3d04d4291bf2a96b86c7ec19851de'
+            'ca57075cf309f371993e8145037f99e540d6161254bb72e48fd2d9cdc4603f81')
+
+package() {
+  install -Dm755 "$srcdir/elish-charge-control" "$pkgdir/usr/local/bin/elish-charge-control"
+  install -Dm755 "$srcdir/elish-charge-control-app" "$pkgdir/usr/local/bin/elish-charge-control-app"
+  install -Dm644 "$srcdir/elish-charge-control.service" "$pkgdir/etc/systemd/system/elish-charge-control.service"
+  install -Dm644 "$srcdir/org.elish.ChargeControl.conf" "$pkgdir/etc/dbus-1/system.d/org.elish.ChargeControl.conf"
+  install -Dm644 "$srcdir/org.elish.ChargingControl.desktop" "$pkgdir/usr/share/applications/org.elish.ChargingControl.desktop"
+  install -Dm644 "$srcdir/elish-charge-control.conf" "$pkgdir/etc/elish-charge-control.conf"
+}

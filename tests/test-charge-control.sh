@@ -10,12 +10,14 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
 . "$HERE/lib.sh"
 
-BACKEND="$REPO/configs/rootfs/usr/local/bin/elish-charge-control"
-APP="$REPO/configs/rootfs/usr/local/bin/elish-charge-control-app"
-UNIT="$REPO/configs/rootfs/etc/systemd/system/elish-charge-control.service"
-POLICY="$REPO/configs/rootfs/etc/dbus-1/system.d/org.elish.ChargeControl.conf"
-DESKTOP="$REPO/configs/rootfs/usr/share/applications/org.elish.ChargingControl.desktop"
-CONFIG="$REPO/configs/rootfs/etc/elish-charge-control.conf"
+PKG_DIR="$REPO/packages/local/elish-charge-control"
+PKGBUILD="$PKG_DIR/PKGBUILD"
+BACKEND="$PKG_DIR/elish-charge-control"
+APP="$PKG_DIR/elish-charge-control-app"
+UNIT="$PKG_DIR/elish-charge-control.service"
+POLICY="$PKG_DIR/org.elish.ChargeControl.conf"
+DESKTOP="$PKG_DIR/org.elish.ChargingControl.desktop"
+CONFIG="$PKG_DIR/elish-charge-control.conf"
 WORK=$(mktemp -d)
 BUS_PID=""
 SERVICE_PID=""
@@ -36,6 +38,46 @@ assert_eq "service unit is 0644" "644" "$(stat -c %a "$UNIT")"
 assert_eq "D-Bus policy is 0644" "644" "$(stat -c %a "$POLICY")"
 assert_eq "desktop entry is 0644" "644" "$(stat -c %a "$DESKTOP")"
 assert_eq "shipped config is 0644" "644" "$(stat -c %a "$CONFIG")"
+
+emit "test-charge-control: standalone [elish] package and build wiring"
+assert_contains "package name is elish-charge-control" "pkgname=elish-charge-control" "$PKGBUILD"
+assert_contains "package targets aarch64" "arch=('aarch64')" "$PKGBUILD"
+assert_contains "package depends on python" "'python'" "$PKGBUILD"
+assert_contains "package depends on python-gobject" "'python-gobject'" "$PKGBUILD"
+assert_contains "package depends on GTK4" "'gtk4'" "$PKGBUILD"
+assert_contains "package depends on libadwaita" "'libadwaita'" "$PKGBUILD"
+assert_contains "package keeps the config as a backup file" "backup=('etc/elish-charge-control.conf')" "$PKGBUILD"
+if (cd "$PKG_DIR" && bash -c 'set -e; . ./PKGBUILD; [ "${#source[@]}" -eq "${#sha256sums[@]}" ]; for i in "${!source[@]}"; do printf "%s  %s\n" "${sha256sums[$i]}" "${source[$i]}" | sha256sum -c --status -; done'); then
+    pass "PKGBUILD source list matches the checked-in payload checksums"
+else
+    bad "PKGBUILD source/sha256sums do not match the checked-in payload"
+fi
+for install_line in \
+    'install -Dm755 "$srcdir/elish-charge-control" "$pkgdir/usr/local/bin/elish-charge-control"' \
+    'install -Dm755 "$srcdir/elish-charge-control-app" "$pkgdir/usr/local/bin/elish-charge-control-app"' \
+    'install -Dm644 "$srcdir/elish-charge-control.service" "$pkgdir/etc/systemd/system/elish-charge-control.service"' \
+    'install -Dm644 "$srcdir/org.elish.ChargeControl.conf" "$pkgdir/etc/dbus-1/system.d/org.elish.ChargeControl.conf"' \
+    'install -Dm644 "$srcdir/org.elish.ChargingControl.desktop" "$pkgdir/usr/share/applications/org.elish.ChargingControl.desktop"' \
+    'install -Dm644 "$srcdir/elish-charge-control.conf" "$pkgdir/etc/elish-charge-control.conf"'; do
+    assert_contains "package installs $install_line" "$install_line" "$PKGBUILD"
+done
+[ ! -e "$PKG_DIR/.opt-in" ] && pass "package is built by default (no .opt-in)" \
+    || bad "elish-charge-control carries .opt-in but must be in the default repository"
+[ ! -e "$REPO/configs/rootfs/usr/local/bin/elish-charge-control" ] \
+    && pass "charge-control is no longer a rootfs overlay script" \
+    || bad "charge-control is still duplicated in the rootfs overlay"
+assert_contains "default local package build includes elish-charge-control" \
+    "pkgs=(libssc iio-sensor-proxy libgtop elish-charge-control)" "$REPO/scripts/build-local-pkgs.sh"
+assert_contains "rootfs verifies the elish-charge-control package inventory" \
+    "for pkg in libssc iio-sensor-proxy libgtop elish-charge-control; do" "$REPO/scripts/build-rootfs.sh"
+assert_contains "publish workflow builds elish-charge-control" \
+    "bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control" "$REPO/.github/workflows/publish-pacman.yml"
+assert_contains "publish workflow reuses elish-charge-control" \
+    "verify_and_reuse local-pkgs libssc iio-sensor-proxy libgtop elish-charge-control" "$REPO/.github/workflows/publish-pacman.yml"
+assert_contains "publish workflow expects seven repository packages" \
+    '${#repo_pkgs[@]}" -eq 7' "$REPO/.github/workflows/publish-pacman.yml"
+assert_contains "full-image workflow builds elish-charge-control" \
+    "bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control" "$REPO/.github/workflows/build-full-image.yml"
 
 assert_contains "service is a D-Bus system service" "Type=dbus" "$UNIT"
 assert_contains "service owns the charge-control bus name" "BusName=org.elish.ChargeControl" "$UNIT"

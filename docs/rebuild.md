@@ -223,7 +223,7 @@ bash scripts/check-kernel-quality.sh --dtbs-check --tree "$B/kbuild/src/linux-el
 
 ```bash
 sudo env CHROOT="$CHROOT" OUT="$B/local-pkgs" \
-  bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop
+  bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control
 git clone https://github.com/linux-msm/hexagonrpc.git "$B/hexagonrpc"
 sudo env HEXAGONRPC_SRC="$B/hexagonrpc" ARM_CHROOT="$CHROOT" \
   bash scripts/build-hexagonrpcd.sh
@@ -504,7 +504,7 @@ disable signature checking.
 | `scripts/build-kernel-pkg.sh` | `linux-elish` + `linux-elish-headers` packages | `makepkg` on the host, or the aarch64 chroot (the script re-executes itself under `sudo` and runs makepkg as an unprivileged `builder` account — `PKG_BACKEND=host|chroot` forces one) |
 | `scripts/build-uboot.sh` | mainline U-Boot `v2026.10` → `u-boot.img` | `gcc` + `binutils` (GNU `ld.bfd`; cross builds also need `binutils-aarch64-linux-gnu`, which the script fetches on x86_64 — `ld.lld` is refused), `bison`, `flex`, `swig`, `python`, `openssl`, `gnutls`, `uuid` |
 | `scripts/make-esp-image.sh` | 384 MiB 4K FAT32 ESP images with `systemd-boot` (`timeout 3`, D-021 amendment 2026-12-18; six entries normal/debug/fallback per panel; cmdline from `scripts/lib/boot-cmdline`, D-020) | `dosfstools`, `mtools` |
-| `scripts/build-local-pkgs.sh` | `libssc` / `iio-sensor-proxy` / `libgtop` (default); opt-in `mesa-turnip-git` when named explicitly ([gpu-turnip.md](gpu-turnip.md)) | `.build/aarch64-chroot` |
+| `scripts/build-local-pkgs.sh` | `libssc` / `iio-sensor-proxy` / `libgtop` / `elish-charge-control` (default); opt-in `mesa-turnip-git` when named explicitly ([gpu-turnip.md](gpu-turnip.md)) | `.build/aarch64-chroot` |
 | `scripts/build-hexagonrpcd.sh` | sensor DSP FastRPC daemon (pinned commit) | aarch64 chroot, qemu binfmt on x86_64 |
 | `scripts/build-schedplace.sh` | thread-placement daemon | aarch64 chroot |
 | `scripts/build-qbootctl.sh` | A/B slot switch helper (pinned commit + sha256, `/usr/local/bin/qbootctl`) | aarch64 chroot with `meson`+`ninja` |
@@ -523,9 +523,9 @@ stops after kernel packages, U-Boot and the kernel/package quality gates (a boot
 artifact has no ESP or rootfs). [ci.yml](../.github/workflows/ci.yml) runs `tests/run.sh`,
 the host-only `checkpatch` gate and drzee resolution; `publish-pacman.yml`
 (push on main path-filtered plus `workflow_dispatch` with `scope=auto|all|kernel|local-pkgs|mesa-turnip-git`)
-builds the six-package `[elish]` repository (`linux-elish`,
-`linux-elish-headers`, `libssc`, `iio-sensor-proxy`, `libgtop`, opt-in
-`mesa-turnip-git`) with the same `KERNEL_W=1` build and
+builds the seven-package `[elish]` repository (`linux-elish`,
+`linux-elish-headers`, `libssc`, `iio-sensor-proxy`, `libgtop`,
+`elish-charge-control`, opt-in `mesa-turnip-git`) with the same `KERNEL_W=1` build and
 `check-kernel-quality.sh` gates as `build-boot.yml`, verifies reused signed
 packages fail-closed, signs and verifies every package/database with the GPG
 preflight secrets, and publishes to the moving `pacman-latest` Release with a
@@ -544,7 +544,7 @@ there, so both are recorded and checked rather than assumed:
 | Artefact | Record | Check |
 |---|---|---|
 | kernel source tree and `kernel/` artifacts | `kernel/elish-patchset`: series digest, one SHA256 per patch. Listed in `kernel/SHA256SUMS`, as a `MANIFEST.kernel` row and in the aggregate `MANIFEST`/`SHA256SUMS` (target `-`), so `collect-manifest.sh` both lists it and cross-checks its digest | `check-kernel-patches.sh --tree <src>` while building; `--expect kernel/elish-patchset` when an artifact is reused (`build-release.sh --skip-kernel`, CI `reuse_boot_run_id`) |
-| `.build/local-pkgs` | `.source-<name>`: `source` digest of the PKGBUILD + patches, `file` basename, `package` SHA256 of the bytes | `check-local-pkgs-cache.sh`; `build-rootfs.sh` rebuilds only the stale names and fails if the cache stays incomplete |
+| `.build/local-pkgs` | `.source-<name>`: `source` digest of all package files (PKGBUILD, patches, payload), `file` basename, `package` SHA256 of the bytes | `check-local-pkgs-cache.sh`; `build-rootfs.sh` rebuilds only the stale names and fails if the cache stays incomplete |
 
 An artifact built before these records existed is refused once and has to be
 rebuilt; that is the intended behaviour, not a regression.

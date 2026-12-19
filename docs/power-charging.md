@@ -4,8 +4,9 @@ Two fuel gauges, two SC8551 charge pumps (master/slave), the PM8150B SMB5
 direct charger and the suspend policy. Fast charging is driven in the kernel
 by `sc8551-cp-manager` through the TCPM PPS interface (patch `0013`, fragment
 `93-charging-fast.config`). User-facing pause and 50/80/90 % charge limits
-are driven by `elish-charge-control` and kernel patches `0014`–`0016`; the
-GTK app and desktop entry follow the Chinese or English locale. The legacy
+are driven by the standalone `elish-charge-control` package (backend, service
+and GTK app) and kernel patches `0014`–`0016`; the GTK app and desktop entry
+follow the Chinese or English locale. The legacy
 `elish-fastcharge` userspace script and service were removed in B-209; do not
 reintroduce raw register writes.
 
@@ -39,10 +40,12 @@ registers from a document; the kernel manager owns both pumps.
 
 ## Charge pause, charge limit and simulated bypass (7.3.8-13)
 
-The GNOME app **Charging Control** (`/usr/local/bin/elish-charge-control-app`,
-desktop entry `org.elish.ChargingControl.desktop`) edits three values: the
-master enable switch, a pause-charging switch, and a charge limit restricted
-to 50, 80 or 90 percent. The controls are a draft until the top-right **Apply**
+The standalone `elish-charge-control` package (published by the self-hosted
+`[elish]` repository) ships the GNOME app **Charging Control**
+(`/usr/local/bin/elish-charge-control-app`, desktop entry
+`org.elish.ChargingControl.desktop`) and the service. The app edits three
+values: the master enable switch, a pause-charging switch, and a charge limit
+restricted to 50, 80 or 90 percent. The controls are a draft until the top-right **Apply**
 button is pressed; no control writes sysfs or debugfs directly. The interface
 follows the session locale (`zh_CN`/`zh` Chinese, otherwise English; desktop
 entry localized with `Name[zh_CN]`; `ELISH_CHARGE_CONTROL_LANG=zh|en` is a

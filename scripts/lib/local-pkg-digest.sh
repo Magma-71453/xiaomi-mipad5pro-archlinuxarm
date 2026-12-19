@@ -4,19 +4,19 @@
 # scripts/check-local-pkgs-cache.sh (compares it). One formula, two callers: a
 # second implementation would let a cache look fresh while the sources changed.
 #
-# The digest covers the PKGBUILD and every *.patch next to it, in filename order.
-# pkgver/pkgrel live in the PKGBUILD, so a bump invalidates the cache too.
+# The digest covers every file in the package directory except .opt-in (PKGBUILD,
+# patches and local payload files), in filename order, plus the shared makepkg
+# profile. A pkgver/pkgrel bump or a payload edit invalidates the cache too.
 
 local_pkg_source_digest() { # $1=packages/local/<name>  -> prints the sha256
-    local dir=$1 p cfg="$1/../../../configs/makepkg/90-elish.conf"
+    local dir=$1 f base cfg="$1/../../../configs/makepkg/90-elish.conf"
     {
-        printf 'PKGBUILD\n'
-        cat "$dir/PKGBUILD"
-        for p in "$dir"/*.patch; do
-            [ -f "$p" ] || continue
-            printf 'patch %s\n' "$(basename "$p")"
-            cat "$p"
-        done
+        while IFS= read -r -d '' f; do
+            base=${f##*/}
+            [ "$base" = ".opt-in" ] && continue
+            printf 'file %s\n' "$base"
+            cat "$f"
+        done < <(find "$dir" -maxdepth 1 -type f -print0 | LC_ALL=C sort -z)
         if [ -f "$cfg" ]; then
             printf 'makepkg.conf.d 90-elish.conf\n'
             cat "$cfg"

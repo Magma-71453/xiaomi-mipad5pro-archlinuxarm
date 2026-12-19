@@ -24,7 +24,7 @@ install -m0644 "$REPO_ROOT/configs/makepkg/90-elish.conf" \
     "$CHROOT/etc/makepkg.conf.d/90-elish.conf"
 
 pkgs=("$@")
-[ ${#pkgs[@]} -gt 0 ] || pkgs=(libssc iio-sensor-proxy libgtop)
+[ ${#pkgs[@]} -gt 0 ] || pkgs=(libssc iio-sensor-proxy libgtop elish-charge-control)
 
 fetch_source() {
     local name=$1 pkgver=$2 work=$3 tarball url
@@ -60,8 +60,13 @@ for name in "${pkgs[@]}"; do
     work=$CHROOT/tmp/localpkg-$name
     rm -rf "$work"
     mkdir -p "$work"
-    cp "$src/PKGBUILD" "$work/"
-    cp "$src"/*.patch "$work/" 2>/dev/null || true
+    # Copy every file next to the PKGBUILD so the chroot sees both patches and
+    # local payload sources listed in source=().
+    for f in "$src"/*; do
+        [ -f "$f" ] || continue
+        [ "${f##*/}" = ".opt-in" ] && continue
+        cp "$f" "$work/"
+    done
     pkgver=$(sed -n "s/^pkgver=//p" "$src/PKGBUILD" | head -1)
     commit=$(sed -n "s/^_commit=//p" "$src/PKGBUILD" | head -1)
     fetch_source "$name" "$pkgver" "$work" "$commit"
@@ -88,7 +93,7 @@ exec /usr/bin/su -s /bin/bash builder -c "cd /tmp/localpkg-$name && makepkg -f -
     echo "built: $(basename "$built")"
     # Provenance for the cache, binding the bytes to the sources: build-rootfs.sh
     # only installs a package whose file and SHA256 are recorded next to the
-    # digest of the PKGBUILD + patches it was built from
+    # digest of the package sources it was built from
     # (scripts/check-local-pkgs-cache.sh).
     digest=$(local_pkg_source_digest "$src")
     pkg_sha=$(sha256sum <"$built" | cut -d' ' -f1)

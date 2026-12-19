@@ -9,7 +9,7 @@ publication, and consumed by the image through a local key at
 
 ## Published packages
 
-The repository publishes six packages:
+The repository publishes seven packages:
 
 | Package | Source | Notes |
 |---|---|---|
@@ -18,6 +18,7 @@ The repository publishes six packages:
 | `libssc` | `packages/local/libssc` | Qualcomm sensor library with error-propagation fix |
 | `iio-sensor-proxy` | `packages/local/iio-sensor-proxy` | sensor daemon with claim-race fix |
 | `libgtop` | `packages/local/libgtop` | arm64 CPU model name fix for the GNOME About page |
+| `elish-charge-control` | `packages/local/elish-charge-control` | charging pause/limit service and GTK4 app, config, systemd unit, D-Bus policy and desktop entry |
 | `mesa-turnip-git` | `packages/local/mesa-turnip-git` | opt-in Turnip snapshot; `provides=('vulkan-freedreno')`, `conflicts=('vulkan-freedreno')` ([gpu-turnip.md](gpu-turnip.md)) |
 
 `mesa-turnip-git` carries `.opt-in`: the default image still ships the
@@ -34,7 +35,7 @@ repository `vulkan-freedreno` package, while the published repository contains
 | `elish.db.tar.gz` | package database (real file) |
 | `elish.files.tar.gz` | file-list database (real file) |
 | `elish.db`, `elish.files` | symlinks to the real databases, created by `repo-add` |
-| `*.pkg.tar.zst` | the six published packages |
+| `*.pkg.tar.zst` | the seven published packages |
 | `*.pkg.tar.zst.sig` | detached package signatures (signed or verified during publish) |
 | `elish.db.tar.gz.sig`, `elish.files.tar.gz.sig` | database signatures from `repo-add -s` |
 | `elish.db.sig`, `elish.files.sig` | symlinks to the real database signatures when signed |
@@ -75,12 +76,14 @@ package=<sha256> linux-elish-headers-7.3.8-1-aarch64.pkg.tar.zst
 package=<sha256> libssc-0.4.4-3-aarch64.pkg.tar.zst
 package=<sha256> iio-sensor-proxy-3.9-3-aarch64.pkg.tar.zst
 package=<sha256> libgtop-2.41.4-2-aarch64.pkg.tar.zst
+package=<sha256> elish-charge-control-1.0.0-1-aarch64.pkg.tar.zst
 package=<sha256> mesa-turnip-git-27.0.0devel.42859b98-1-aarch64.pkg.tar.zst
 package_sig=<sha256> linux-elish-7.3.8-1-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> linux-elish-headers-7.3.8-1-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> libssc-0.4.4-3-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> iio-sensor-proxy-3.9-3-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> libgtop-2.41.4-2-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> elish-charge-control-1.0.0-1-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> mesa-turnip-git-27.0.0devel.42859b98-1-aarch64.pkg.tar.zst.sig
 ```
 
@@ -223,8 +226,8 @@ sudo cp elish-repo.key /etc/pacman.d/elish-repo.key
 sudo pacman-key --add /etc/pacman.d/elish-repo.key
 sudo pacman-key --lsign-key <fingerprint>
 sudo pacman -Sy
-pacman -Si linux-elish libssc iio-sensor-proxy libgtop
-sudo pacman -S linux-elish linux-elish-headers libssc iio-sensor-proxy libgtop
+pacman -Si linux-elish libssc iio-sensor-proxy libgtop elish-charge-control
+sudo pacman -S linux-elish linux-elish-headers libssc iio-sensor-proxy libgtop elish-charge-control
 # opt-in Turnip snapshot (replaces the repository vulkan-freedreno package):
 sudo pacman -S mesa-turnip-git
 ```
@@ -266,7 +269,7 @@ computes three build groups:
 | Group | Packages |
 |---|---|
 | `BUILD_KERNEL` | `linux-elish`, `linux-elish-headers` |
-| `BUILD_LOCAL_PKGS` | `libssc`, `iio-sensor-proxy`, `libgtop` |
+| `BUILD_LOCAL_PKGS` | `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control` |
 | `BUILD_TURNIP` | `mesa-turnip-git` |
 
 All three groups rebuild when `scope=all`, when `pacman-latest` does not exist
@@ -302,7 +305,7 @@ plus `scripts/make-aarch64-chroot.sh`, `scripts/build-kernel-pkg.sh`,
 `scripts/build-local-pkgs.sh` and `scripts/check-package-quality.sh`
 (`--require-namcap`). The workflow then runs `publish-pacman-repo.sh` with
 `--sign-key`, `--require-signed` and (when the passphrase secret is set)
-`--gpg-passphrase-file`, verifies all six package entries in `elish.db.tar.gz`
+`--gpg-passphrase-file`, verifies all seven package entries in `elish.db.tar.gz`
 and verifies every package and database/files signature with `gpg --batch
 --status-fd 1 --verify`, requiring a `VALIDSIG` fingerprint matching
 `ELISH_GPG_KEY_FPR`. It uploads a 90-day rollback artifact

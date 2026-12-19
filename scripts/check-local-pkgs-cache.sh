@@ -18,7 +18,7 @@
 # Exit 0 when every package is fresh; 1 when at least one is missing or stale.
 # Reasons go to stderr, so a caller can log them separately from the names.
 # The provenance file written by build-local-pkgs.sh is
-#   source <sha256 of PKGBUILD + patches>
+#   source <sha256 of every package source file>
 #   file <package basename>
 #   package <sha256 of the package file>
 # so the *bytes* are bound to the sources, not just a copied filename.

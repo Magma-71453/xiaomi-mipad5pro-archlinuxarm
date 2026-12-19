@@ -1887,7 +1887,7 @@ PYEOF
 verify_rootfs_payload() {
   local inventory=$TREE/etc/elish-packages.txt pkg file stale
   if [ "$SKIP_LOCAL_PKGS" -eq 0 ]; then
-    for pkg in libssc iio-sensor-proxy libgtop; do
+    for pkg in libssc iio-sensor-proxy libgtop elish-charge-control; do
       grep -Eq "^$pkg [^ ]+ local$" "$inventory" || die "missing local package: $pkg"
     done
   fi
@@ -1919,7 +1919,8 @@ verify_rootfs_payload() {
   [ -L "$TREE/etc/systemd/system/multi-user.target.wants/elish-debug.service" ] \
     || die "elish-debug.service is not enabled in multi-user.target.wants"
   # User-facing charging control: the config, unit, D-Bus policy, desktop entry
-  # and both executables ship in the rootfs overlay and the service is enabled.
+  # and both executables come from the local elish-charge-control package and
+  # the service is enabled.
   for file in etc/elish-charge-control.conf \
               etc/systemd/system/elish-charge-control.service \
               etc/dbus-1/system.d/org.elish.ChargeControl.conf \

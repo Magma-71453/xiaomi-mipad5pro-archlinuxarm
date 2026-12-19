@@ -35,7 +35,7 @@ Output: `.build/local-pkgs/mesa-turnip-git-27.0.0devel.42859b98-1-aarch64.pkg.ta
 `61a7690284c09d089f1d59ddcf27b64e999035c7cb71f3a9dfde82925d88bddb`)
 plus `.source-mesa-turnip-git` provenance (source sha256
 `5d202ed44a95859ea19092cf946c0c68f0f2407e9ab50ecdf043f3520a563475`).
-The default package list (`libssc iio-sensor-proxy libgtop`) is unchanged.
+The opt-in Turnip build does not change the default package list (`libssc iio-sensor-proxy libgtop elish-charge-control`).
 The aarch64 chroot needs the PKGBUILD's `makedepends`: `meson ninja
 python-mako python-yaml python-packaging libdrm libdisplay-info wayland
 wayland-protocols vulkan-headers glslang spirv-tools` (plus `expat`, `zlib`

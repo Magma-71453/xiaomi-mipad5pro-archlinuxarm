@@ -15,7 +15,7 @@ current pipeline are kept here.
 | D-020 | Diagnostic boot cmdline: `loglevel=7`, no `quiet`, read from one shared `scripts/lib/boot-cmdline` | `scripts/lib/boot-cmdline`, the three boot generators |
 | D-021 | Boot critical path: BT address/autoconnect units are timer-triggered, systemd-boot menu timeout is 3 s for manual Debug Mode selection (amended 2026-12-18; originally 1 s), U-Boot `BOOTDELAY=0`, and `alsa-restore`/`archlinux-keyring-wkd-sync` are masked | `elish-bt-*.timer`, `scripts/make-esp-image.sh`, `configs/uboot/elish.config`, `scripts/build-rootfs.sh` |
 | D-022 | Kernel basis moves to `elish-7.3.8` (mainline v7.3.8 + fork sm8250-7.3.0 delta); HDR helper uses the atomic commit passed to `atomic_begin` | `scripts/build-kernel.sh`, `packages/local/linux-elish/PKGBUILD`, `configs/kernel/patches/0006` |
-| D-023 | SM8250 compile profile (`configs/makepkg/90-elish.conf`, ThinLTO fragment, `KCFLAGS=-mtune=cortex-a77`) and the GPG-signed six-package `[elish]` pacman repository on `pacman-latest` | `configs/makepkg/90-elish.conf`, `configs/kernel/fragments/95-elish-thinlto.config`, `scripts/build-kernel.sh`, `.github/workflows/publish-pacman.yml`, `scripts/publish-pacman-repo.sh` |
+| D-023 | SM8250 compile profile (`configs/makepkg/90-elish.conf`, ThinLTO fragment, `KCFLAGS=-mtune=cortex-a77`) and the GPG-signed seven-package `[elish]` pacman repository on `pacman-latest` | `configs/makepkg/90-elish.conf`, `configs/kernel/fragments/95-elish-thinlto.config`, `scripts/build-kernel.sh`, `.github/workflows/publish-pacman.yml`, `scripts/publish-pacman-repo.sh` |
 
 ## D-009: a single gated `erase dtbo_b`, and a strict flash whitelist
 
@@ -298,9 +298,9 @@ changes safely.
   `packages/local/linux-elish/PKGBUILD` pass
   `KCFLAGS="${ELISH_KCFLAGS:--mtune=cortex-a77}"` to the kernel build.
   **ThinLTO kernel device verification is pending a fresh full-flash test.**
-- **Signed six-package repository.** The `[elish]` repository publishes
+- **Signed seven-package repository.** The `[elish]` repository publishes
   `linux-elish`, `linux-elish-headers`, `libssc`, `iio-sensor-proxy`,
-  `libgtop` and opt-in `mesa-turnip-git` to the moving GitHub Release tag
+  `libgtop`, `elish-charge-control` and opt-in `mesa-turnip-git` to the moving GitHub Release tag
   `pacman-latest`. `scripts/publish-pacman-repo.sh` requires `--sign-key` with
   `--require-signed`, signs or re-verifies every package, signs the databases
   with `repo-add -s`, verifies every `.sig` fail-closed, records `signed=yes`
