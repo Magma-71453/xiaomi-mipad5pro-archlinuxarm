@@ -46,6 +46,8 @@ assert_contains "package depends on python" "'python'" "$PKGBUILD"
 assert_contains "package depends on python-gobject" "'python-gobject'" "$PKGBUILD"
 assert_contains "package depends on GTK4" "'gtk4'" "$PKGBUILD"
 assert_contains "package depends on libadwaita" "'libadwaita'" "$PKGBUILD"
+assert_contains "backend uses portable GLib signal sources" "GLib.unix_signal_add(" "$BACKEND"
+assert_not_contains "backend avoids version-specific GLibUnix signals" "GLibUnix" "$BACKEND"
 assert_contains "package keeps the config as a backup file" "backup=('etc/elish-charge-control.conf')" "$PKGBUILD"
 if (cd "$PKG_DIR" && bash -c 'set -e; . ./PKGBUILD; [ "${#source[@]}" -eq "${#sha256sums[@]}" ]; for i in "${!source[@]}"; do printf "%s  %s\n" "${sha256sums[$i]}" "${source[$i]}" | sha256sum -c --status -; done'); then
     pass "PKGBUILD source list matches the checked-in payload checksums"

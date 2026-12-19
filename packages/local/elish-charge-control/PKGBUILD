@@ -6,7 +6,7 @@
 # files without moving the service or the desktop entry.
 pkgname=elish-charge-control
 pkgver=1.0.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Charging pause and 50/80/90 % limit service and GTK app for elish"
 arch=('aarch64')
 url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
@@ -19,7 +19,7 @@ source=('elish-charge-control'
         'org.elish.ChargeControl.conf'
         'org.elish.ChargingControl.desktop'
         'elish-charge-control.conf')
-sha256sums=('1227f02f9c1c26dc11a67d18a1d32c16a9221c7b1c38a9a95b2d856bccd83493'
+sha256sums=('9a0f858d4e761f5a5e67cd4617ac84dab08d4d9ce735fc53f1d97c5ff6785d50'
             '7e3ed336036794b96d7ea33e4781253ad1769dd53f5dd31e0b3069d2f2edff5e'
             '379f27e9a41c7344626b465922925ebaff7a2b86dc00a182544136eb21f54d7f'
             '9be4fb2e66d75b5693cb4c82d1452a65ed8c15ba4adbf833971e3e319a7362ec'

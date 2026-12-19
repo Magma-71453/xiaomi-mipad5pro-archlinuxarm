@@ -126,7 +126,7 @@ The kernel controls, limit hysteresis (2 points), topoff interaction and
 suspend behavior are documented in [power-charging.md](power-charging.md).
 The service is enabled by `scripts/build-rootfs.sh` and clean stop restores
 normal charging; validation and D-Bus behavior are host-tested by
-`tests/test-charge-control.sh` (91 checks, including both locale
+`tests/test-charge-control.sh` (93 checks, including both locale
 selections). The real window and touch Apply were exercised on the device
 under Denial Wayland on 2026-12-19; on the same date the following GNOME
 51.2 session check passed: the window opened in GNOME and accessibility

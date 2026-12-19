@@ -76,14 +76,14 @@ package=<sha256> linux-elish-headers-7.3.8-1-aarch64.pkg.tar.zst
 package=<sha256> libssc-0.4.4-3-aarch64.pkg.tar.zst
 package=<sha256> iio-sensor-proxy-3.9-3-aarch64.pkg.tar.zst
 package=<sha256> libgtop-2.41.4-2-aarch64.pkg.tar.zst
-package=<sha256> elish-charge-control-1.0.0-1-aarch64.pkg.tar.zst
+package=<sha256> elish-charge-control-1.0.0-2-aarch64.pkg.tar.zst
 package=<sha256> mesa-turnip-git-27.0.0devel.42859b98-1-aarch64.pkg.tar.zst
 package_sig=<sha256> linux-elish-7.3.8-1-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> linux-elish-headers-7.3.8-1-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> libssc-0.4.4-3-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> iio-sensor-proxy-3.9-3-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> libgtop-2.41.4-2-aarch64.pkg.tar.zst.sig
-package_sig=<sha256> elish-charge-control-1.0.0-1-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> elish-charge-control-1.0.0-2-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> mesa-turnip-git-27.0.0devel.42859b98-1-aarch64.pkg.tar.zst.sig
 ```
 

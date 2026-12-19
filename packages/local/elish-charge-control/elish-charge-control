@@ -367,7 +367,7 @@ def status_variant(controller: ChargeController):
 
 def serve(controller: ChargeController) -> int:
     try:
-        from gi.repository import Gio, GLib, GLibUnix
+        from gi.repository import Gio, GLib
     except ImportError as error:
         log(f"error: PyGObject is unavailable: {error}")
         return 1
@@ -443,11 +443,11 @@ def serve(controller: ChargeController) -> int:
         loop.quit()
 
     source_ids = []
-    source_ids.append(GLibUnix.signal_add(
+    source_ids.append(GLib.unix_signal_add(
         GLib.PRIORITY_DEFAULT, signal.SIGHUP, reload_signal))
-    source_ids.append(GLibUnix.signal_add(
+    source_ids.append(GLib.unix_signal_add(
         GLib.PRIORITY_DEFAULT, signal.SIGTERM, stop))
-    source_ids.append(GLibUnix.signal_add(
+    source_ids.append(GLib.unix_signal_add(
         GLib.PRIORITY_DEFAULT, signal.SIGINT, stop))
     owner_id = Gio.bus_own_name(
         Gio.BusType.SYSTEM, BUS_NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
