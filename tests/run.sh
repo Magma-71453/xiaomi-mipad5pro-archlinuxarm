@@ -203,6 +203,16 @@ static_checks() {
         rc=1
     fi
 
+    # elish-7.3.8 already carries the CHARGING_ENABLE_CMD ordering fix; 0013 must
+    # not re-apply it or the patch fails on a pristine tarball in CI.
+    local charge_patch="$REPO/configs/kernel/patches/0013-elish-fast-charge-safety.patch"
+    if [ -f "$charge_patch" ] && ! grep -q 'CHARGING_ENABLE_CMD' "$charge_patch"; then
+        printf '  ok  kernel 0013 does not duplicate the baseline CHARGING_ENABLE_CMD ordering\n'
+    else
+        printf '  FAIL kernel 0013 re-applies CHARGING_ENABLE_CMD ordering already in elish-7.3.8\n'
+        rc=1
+    fi
+
     # Keep standalone linux-elish PKGBUILD prepare() config assertions in sync
     # with configs/kernel/config-requirements and ensure each check fails closed
     # (makepkg's error() prints to stderr and returns 0, so `|| error` does not
