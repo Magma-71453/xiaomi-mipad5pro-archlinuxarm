@@ -12,3 +12,5 @@
 0012-misc-fastrpc-allocate-reusable-reserved-memory-before-scm-assign.patch
 0013-elish-fast-charge-safety.patch
 0014-elish-charge-control.patch
+0015-elish-charge-bypass.patch
+0016-elish-fuel-gauge-instant-current.patch
