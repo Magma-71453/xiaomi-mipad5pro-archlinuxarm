@@ -60,6 +60,8 @@ class Backend:
                 "kernel_available": bool(raw.get("KernelAvailable", False)),
                 "held": bool(raw.get("Held", False)),
                 "hold_reason": str(raw.get("HoldReason", "")),
+                "bypass": bool(raw.get("Bypass", False)),
+                "bypass_icl": int(raw.get("BypassIcl", 0)),
                 "capacity": int(raw.get("Capacity", -1)),
                 "battery_status": str(raw.get("BatteryStatus", "Unknown")),
                 "error": str(raw.get("Error", "")),
@@ -226,14 +228,18 @@ class ChargeWindow(Adw.ApplicationWindow):
             return "Off (normal charging)"
         reason = status.get("hold_reason", "")
         if reason == "paused":
-            return "Paused"
-        if reason == "limit":
-            return "Charge limit reached"
-        if reason == "suspended":
-            return "Held while suspended"
-        if status.get("paused"):
-            return "Pause requested"
-        return f"Active, limit {status.get('limit', 80)}%"
+            text = "Paused"
+        elif reason == "limit":
+            text = "Charge limit reached"
+        elif reason == "suspended":
+            text = "Held while suspended"
+        elif status.get("paused"):
+            text = "Pause requested"
+        else:
+            text = f"Active, limit {status.get('limit', 80)}%"
+        if status.get("bypass"):
+            text = f"{text} · Bypass"
+        return text
 
     def apply_status(self, status: dict) -> None:
         self.status = status

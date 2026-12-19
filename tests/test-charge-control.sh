@@ -60,10 +60,12 @@ assert_contains "UI calls the system service Apply method" 'GLib.Variant("(bbu)"
 assert_contains "UI reads status through the system service" '"GetStatus"' "$APP"
 assert_contains "UI maps the D-Bus KernelAvailable key" '"KernelAvailable"' "$APP"
 assert_contains "UI maps the D-Bus BatteryStatus key" '"BatteryStatus"' "$APP"
+assert_contains "UI maps the D-Bus bypass keys" '"BypassIcl"' "$APP"
 assert_contains "backend accepts only 50/80/90 limits" "ALLOWED_LIMITS = (50, 80, 90)" "$BACKEND"
 assert_contains "backend drives the kernel limit control" '"charge_limit"' "$BACKEND"
 assert_contains "backend drives the kernel pause control" '"charge_paused"' "$BACKEND"
 assert_contains "backend reports the kernel hold state" '"charge_hold"' "$BACKEND"
+assert_contains "backend reports the simulated bypass state" '"charge_bypass"' "$BACKEND"
 
 emit "test-charge-control: CLI applies limits and pause to a fake debugfs"
 DBG="$WORK/debugfs"
@@ -72,6 +74,8 @@ mkdir -p "$DBG" "$PS/battery"
 printf '0\n' > "$DBG/charge_limit"
 printf '0\n' > "$DBG/charge_paused"
 printf '2\n' > "$DBG/charge_hold"
+printf '1\n' > "$DBG/charge_bypass"
+printf '900000\n' > "$DBG/bypass_icl"
 printf '67\n' > "$PS/battery/capacity"
 printf 'Charging\n' > "$PS/battery/status"
 CFG="$WORK/charge.conf"
@@ -99,6 +103,8 @@ assert status["limit"] == 80, status
 assert status["kernel_available"] is True, status
 assert status["held"] is True, status
 assert status["hold_reason"] == "limit", status
+assert status["bypass"] is True, status
+assert status["bypass_icl"] == 900000, status
 assert status["capacity"] == 67, status
 assert status["battery_status"] == "Charging", status
 PY
@@ -180,7 +186,9 @@ if command -v dbus-daemon >/dev/null 2>&1 && command -v gdbus >/dev/null 2>&1; t
         --method org.elish.ChargeControl1.GetStatus 2>&1)
     if printf '%s' "$STATUS_OUT" | grep -q "'Enabled': <true>" \
         && printf '%s' "$STATUS_OUT" | grep -q "'Paused': <true>" \
-        && printf '%s' "$STATUS_OUT" | grep -q "'Limit': <uint32 50>"; then
+        && printf '%s' "$STATUS_OUT" | grep -q "'Limit': <uint32 50>" \
+        && printf '%s' "$STATUS_OUT" | grep -q "'Bypass': <true>" \
+        && printf '%s' "$STATUS_OUT" | grep -q "'BypassIcl': <uint32 900000>"; then
         pass "GetStatus reports the reloaded config"
     else
         bad "GetStatus did not report the reloaded config: $STATUS_OUT"
@@ -198,6 +206,8 @@ assert error is None, error
 assert status["kernel_available"] is True, status
 assert status["held"] is True, status
 assert status["hold_reason"] == "limit", status
+assert status["bypass"] is True, status
+assert status["bypass_icl"] == 900000, status
 assert status["enabled"] is True, status
 assert status["paused"] is True, status
 assert status["limit"] == 50, status

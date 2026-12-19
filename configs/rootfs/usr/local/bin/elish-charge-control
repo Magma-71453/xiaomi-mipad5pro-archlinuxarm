@@ -229,6 +229,12 @@ class KernelControl:
             raise KernelError(f"unknown charge_hold value {value}")
         return value
 
+    def optional(self, name: str) -> int | None:
+        try:
+            return int((self.debugfs / name).read_text().strip())
+        except (OSError, ValueError):
+            return None
+
     def battery(self) -> tuple[int, str]:
         capacity = -1
         status = "Unknown"
@@ -320,6 +326,8 @@ class ChargeController:
             kernel_error = (
                 "kernel charge control interface unavailable "
                 f"(missing {self.kernel.missing()} under {self.kernel.debugfs})")
+        bypass_state = self.kernel.optional("charge_bypass")
+        bypass_icl = self.kernel.optional("bypass_icl")
         capacity, battery_status = self.kernel.battery()
         errors = [error for error in
                   (self.config_error, self.kernel_error or kernel_error) if error]
@@ -330,6 +338,8 @@ class ChargeController:
             "kernel_available": hold is not None,
             "held": bool(hold),
             "hold_reason": HOLD_TEXT.get(hold, ""),
+            "bypass": bypass_state == 1,
+            "bypass_icl": bypass_icl if bypass_icl and bypass_icl > 0 else 0,
             "capacity": capacity,
             "battery_status": battery_status,
             "error": "; ".join(errors),
@@ -347,6 +357,8 @@ def status_variant(controller: ChargeController):
         "KernelAvailable": GLib.Variant("b", status["kernel_available"]),
         "Held": GLib.Variant("b", status["held"]),
         "HoldReason": GLib.Variant("s", status["hold_reason"]),
+        "Bypass": GLib.Variant("b", status["bypass"]),
+        "BypassIcl": GLib.Variant("u", status["bypass_icl"]),
         "Capacity": GLib.Variant("i", status["capacity"]),
         "BatteryStatus": GLib.Variant("s", status["battery_status"]),
         "Error": GLib.Variant("s", status["error"]),
