@@ -47,15 +47,20 @@ assert_contains "D-Bus policy lets root own the name" '<allow own="org.elish.Cha
 assert_contains "D-Bus policy lets local clients call the service" '<allow send_destination="org.elish.ChargeControl"/>' "$POLICY"
 assert_contains "desktop entry launches the app" "Exec=/usr/local/bin/elish-charge-control-app" "$DESKTOP"
 assert_contains "desktop entry names the app" "Name=Charging Control" "$DESKTOP"
+assert_contains "desktop entry has a Chinese name" "Name[zh_CN]=充电控制" "$DESKTOP"
+assert_contains "desktop entry has a Chinese comment" "Comment[zh_CN]=" "$DESKTOP"
 assert_contains "desktop entry has an icon" "Icon=battery-good-charging-symbolic" "$DESKTOP"
 
 emit "test-charge-control: UI feature wiring"
 assert_contains "UI offers exactly 50/80/90 limits" "LIMITS = (50, 80, 90)" "$APP"
-assert_contains "UI has an Apply button" 'Gtk.Button(label="Apply")' "$APP"
+assert_contains "UI has a localized Apply button" 'Gtk.Button(label=tr("Apply"))' "$APP"
 assert_contains "Apply button sits top-right in the header" "pack_end(self.apply_button)" "$APP"
 assert_contains "UI has the enable switch" "Enable charging control" "$APP"
 assert_contains "UI has the pause switch" "Pause charging" "$APP"
 assert_contains "UI has the charge limit row" "Charge limit" "$APP"
+assert_contains "UI has Chinese translations" '"Apply": "应用"' "$APP"
+assert_contains "UI follows the Chinese locale" 'startswith("zh")' "$APP"
+assert_contains "UI accepts an explicit language override" 'ELISH_CHARGE_CONTROL_LANG' "$APP"
 assert_contains "UI calls the system service Apply method" 'GLib.Variant("(bbu)"' "$APP"
 assert_contains "UI reads status through the system service" '"GetStatus"' "$APP"
 assert_contains "UI maps the D-Bus KernelAvailable key" '"KernelAvailable"' "$APP"
@@ -219,6 +224,35 @@ PY
         else
             bad "app Backend did not map the D-Bus status"
         fi
+        for lang in en zh; do
+            if env -u ELISH_CHARGE_CONTROL_LANG -u LC_ALL -u LC_MESSAGES -u LANGUAGE \
+                LANG="$([ "$lang" = zh ] && printf zh_CN.UTF-8 || printf en_US.UTF-8)" \
+                PYTHONDONTWRITEBYTECODE=1 python3 - "$APP" "$lang" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("charge_app", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+module = importlib.util.module_from_spec(spec)
+loader.exec_module(module)
+lang = sys.argv[2]
+if lang == "zh":
+    assert module.LANGUAGE == "zh", module.LANGUAGE
+    assert module.tr("Apply") == "应用", module.tr("Apply")
+    assert module.tr("Pause charging") == "暂停充电", module.tr("Pause charging")
+    assert module.tr("Charge limit reached") == "已达充电上限"
+    assert module.tr("Bypass") == "旁路供电"
+else:
+    assert module.LANGUAGE == "en", module.LANGUAGE
+    assert module.tr("Apply") == "Apply", module.tr("Apply")
+    assert module.tr("Pause charging") == "Pause charging"
+    assert module.tr("Charge limit reached") == "Charge limit reached"
+    assert module.tr("Bypass") == "Bypass"
+PY
+            then
+                pass "app UI translations follow LANG=$lang"
+            else
+                bad "app UI translation check failed for $lang"
+            fi
+        done
     else
         pass "GTK/Adw GI unavailable; app Backend live check skipped"
     fi
