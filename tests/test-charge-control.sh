@@ -44,6 +44,7 @@ assert_contains "package name is elish-charge-control" "pkgname=elish-charge-con
 assert_contains "package targets aarch64" "arch=('aarch64')" "$PKGBUILD"
 assert_contains "package depends on python" "'python'" "$PKGBUILD"
 assert_contains "package depends on python-gobject" "'python-gobject'" "$PKGBUILD"
+assert_contains "package depends on glib2" "'glib2'" "$PKGBUILD"
 assert_contains "package depends on GTK4" "'gtk4'" "$PKGBUILD"
 assert_contains "package depends on libadwaita" "'libadwaita'" "$PKGBUILD"
 assert_contains "backend uses portable GLib signal sources" "GLib.unix_signal_add(" "$BACKEND"
