@@ -4,7 +4,7 @@
 
 Build an Arch Linux aarch64 + GNOME tablet system for the Xiaomi Mi Pad 5 Pro
 (`xiaomi-elish`, SM8250 / Snapdragon 870). The kernel contract (`configs/kernel`:
-baseline config, `0001`–`0013`, fragments) is carried over and extended from `main`;
+baseline config, `0001`–`0014`, fragments) is carried over and extended from `main`;
 the user space is rewritten as **drzee core/extra/forge → GNOME → GDM on Wayland
 with auto-login as `elish`**.
 
@@ -71,7 +71,7 @@ restore them.
 
 | Path | Purpose |
 |---|---|
-| `configs/kernel/` | baseline config, `patches/0001`–`0013` (`0012` fixes fastrpc reusable-CMA SCM assignment and warm reboot, B-208/B-205; `0013` enables the SC8551 fast-charge path with thermal/OCP/suspend safety and SMB5 static ICL control, B-209), `fragments/` (including `91-camera-support.config`, whose camera M3 symbols with `0010`–`0011` passed device tests T1–T3/T5–T7 on CSOT 2026-12-17 with T4 VCM probe inconclusive; `92-debug-observability.config` for cmdline-gated Debug Mode; `95-elish-thinlto.config` device-verified via package update in Debug + Daily Mode and two warm reboots on 2026-12-18, fresh full-flash verification pending), `config-requirements`, quality baselines |
+| `configs/kernel/` | baseline config, `patches/0001`–`0014` (`0012` fixes fastrpc reusable-CMA SCM assignment and warm reboot, B-208/B-205; `0013` enables the SC8551 fast-charge path with thermal/OCP/suspend safety and SMB5 static ICL control, B-209; `0014` adds charge pause and 50/80/90 % limit controls, charge_hold and suspend hold), `fragments/` (including `91-camera-support.config`, whose camera M3 symbols with `0010`–`0011` passed device tests T1–T3/T5–T7 on CSOT 2026-12-17 with T4 VCM probe inconclusive; `92-debug-observability.config` for cmdline-gated Debug Mode; `95-elish-thinlto.config` device-verified via package update in Debug + Daily Mode and two warm reboots on 2026-12-18, fresh full-flash verification pending), `config-requirements`, quality baselines |
 | `configs/makepkg/90-elish.conf` | SM8250 makepkg compile profile (`-march=armv8.2-a+fp16+rcpc+dotprod+crypto -mtune=cortex-a77`, LTO), synced into the aarch64 chroot as `/etc/makepkg.conf.d/90-elish.conf` by `make-aarch64-chroot.sh` and `build-local-pkgs.sh` |
 | `configs/uboot/elish.config` | U-Boot delta merged on top of `qcom_defconfig` + `board/qualcomm/qcom-phone.config` (linked with GNU `ld.bfd`, never `ld.lld`) |
 | `configs/rootfs/packages.list` | explicit package list; dependencies go to the resolver |
@@ -191,13 +191,13 @@ legacy IPC or an external keyboard.
 | Area | Files and constraints |
 |---|---|
 | UCM2 | `usr/share/alsa/ucm2/Xiaomi/elish/HiFi.conf`: 8 amps `Digital=865` / `Analog=20`, DSP + DRE; B-036 protection must not be raised or removed (B-174 explains the +6 dB choice) |
-| Kernel patches | thirteen patches `0001`–`0013` (`0001`–`0002` audio, `0003`/`0004`/`0008`–`0011` camera — `0010`–`0011` and `91-camera-support.config` device-tested on CSOT 2026-12-17: T1–T3/T5–T7 pass, T4 VCM probe inconclusive; `0005`–`0007` display/HDR; `0012` fastrpc CMA/XPU + reboot fix — 7.3.8-2 passed Debug Mode, two warm reboots (B-205 fixed) and Standard Daily Mode stress on CSOT 2026-12-18, B-208; `0013` SC8551 fast charge + thermal/OCP/suspend safety + SMB5 ICL override, B-209, device-verified on 7.3.8-8); the merged `0001` sets the TDM channel map **and** the CS35L41 component sysclk in a single `for_each_rtd_codec_dais` loop inside `TERTIARY_TDM_RX_0`, with `right_slot=2` and `TDM_BCLK_RATE` 12.288 MHz (B-176) |
+| Kernel patches | fourteen patches `0001`–`0014` (`0001`–`0002` audio, `0003`/`0004`/`0008`–`0011` camera — `0010`–`0011` and `91-camera-support.config` device-tested on CSOT 2026-12-17: T1–T3/T5–T7 pass, T4 VCM probe inconclusive; `0005`–`0007` display/HDR; `0012` fastrpc CMA/XPU + reboot fix — 7.3.8-2 passed Debug Mode, two warm reboots (B-205 fixed) and Standard Daily Mode stress on CSOT 2026-12-18, B-208; `0013` SC8551 fast charge + thermal/OCP/suspend safety + SMB5 ICL override, B-209, device-verified on 7.3.8-8; `0014` charge pause/limit controls with 2-point limit hysteresis and suspend hold); the merged `0001` sets the TDM channel map **and** the CS35L41 component sysclk in a single `for_each_rtd_codec_dais` loop inside `TERTIARY_TDM_RX_0`, with `right_slot=2` and `TDM_BCLK_RATE` 12.288 MHz (B-176) |
 | Microphone | ADC1/ADC4 switches, separate MultiMedia2 FE (B-131/B-132); `61-elish-mic-format.conf` forces S16LE for the mic source only |
 | TDM | `0001` and UCM are one contract; preserve B-034/B-059 right-channel behaviour; `0002` adds WCD938x capture |
 | Wi-Fi | `etc/NetworkManager/conf.d/10-mac-random.conf`: `cloned-mac-address=permanent` (the interface's own serial-derived address) + scan randomisation; `stable-ssid` is retired because it depended on a per-install `secret_key` and never covered connections created in GNOME |
 | BT | `elish-bt-mac.timer` / `elish-bt-autoconnect.timer` (`OnBootSec=2s`, D-021 / B-199), `elish-bt-mac`, `elish-bt-autoconnect`, `usr/local/bin/elish-mac-address`; addresses derive from device identity, never hardcoded |
 | Logging | `etc/log2ram.conf`, `log2ram.service`, `journald.conf.d/10-log2ram.conf`; check `/var/hdd.log` before lowering `SIZE` |
-| Fast charge | kernel drivers from `93-charging-fast.config` + patch `0013` (device-verified on 7.3.8-8, CSOT 2026-12-19): `dual_fuel_gauge` exposes `/sys/class/power_supply/battery`; `sc8551-cp-manager` drives both pumps over TCPM PPS with 50 °C throttle, 55 °C hard cutoff (SMB5 static 1.5 A fallback locked until <50 °C), 80 % topoff/re-arm, PPS current re-assertion, idle-pump restart and suspend/remove pump-off; `qcom_smbx` disables AICL and latches software ICL for SMB5; legacy `elish-fastcharge` script/service removed (B-209). Booting with the charger already connected can leave TCPM non-PD/fixed 5 V until replug — retained platform behavior, not a defect |
+| Fast charge | kernel drivers from `93-charging-fast.config` + patch `0013` (device-verified on 7.3.8-8, CSOT 2026-12-19): `dual_fuel_gauge` exposes `/sys/class/power_supply/battery`; `sc8551-cp-manager` drives both pumps over TCPM PPS with 50 °C throttle, 55 °C hard cutoff (SMB5 static 1.5 A fallback locked until <50 °C), 80 % topoff/re-arm, PPS current re-assertion, idle-pump restart and suspend/remove pump-off; `qcom_smbx` disables AICL and latches software ICL for SMB5; legacy `elish-fastcharge` script/service removed (B-209). Booting with the charger already connected can leave TCPM non-PD/fixed 5 V until replug — retained platform behavior, not a defect. User pause/50/80/90 % limit: patch `0014` + system service `elish-charge-control.service` (`org.elish.ChargeControl`, config `/etc/elish-charge-control.conf`, debugfs `charge_limit`/`charge_paused`/`charge_hold`) + GTK app `elish-charge-control-app` (top-right Apply; manual suspend holds charging off while a policy is set). Charge control device-verified on 7.3.8-9 (service, D-Bus, pause/limit 50 and natural 80, suspend, UI Apply under the device's active Denial Wayland session; GNOME session check pending) |
 | Rotation/DSP | iio-sensor-proxy + `81-libssc-xiaomi-elish.rules`; `hexagonrpcd-sdsp.service` is configuration only — the daemon is built by `build-hexagonrpcd.sh` and injected through the device overlay |
 
 `elish-wifi-setup` reads the SSID interactively and uses `nmcli --ask` for the
@@ -240,7 +240,8 @@ build/verify, flash safety, hygiene, static checks, ESP + initcpio behaviour and
 the fail-closed boot payload verifier (`scripts/verify-boot-payload.sh`: ESP
 contents vs the release tree and the `boot_b` MANIFEST mapping; both run inside
 step (d)), setuid/setgid and archive gates, the Auto Rotate switch and
-`elish-autorotate`, and the f2fs first-boot gate, plus a drzee resolver step.
+`elish-autorotate`, and the f2fs first-boot gate, plus a drzee resolver step and the
+charge-control service/D-Bus/UI-wiring checks (`tests/test-charge-control.sh`).
 `--resolve-only`
 touches the rolling package source and builds no image. Always say whether an
 output is from this run or historical.
@@ -258,6 +259,8 @@ findmnt /var/log
 findmnt /boot
 bootctl status
 systemctl status log2ram elish-bt-mac.timer elish-bt-mac --no-pager
+systemctl status elish-charge-control --no-pager
+elish-charge-control --status
 nmcli device status
 ip link show wlp1s0
 bluetoothctl list

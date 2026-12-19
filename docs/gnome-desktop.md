@@ -13,6 +13,7 @@ works — see [device-verification.md](device-verification.md).
 | User | `elish`, extra groups wheel/audio/video/input/render, passwordless sudo | `scripts/build-rootfs.sh` (`apply_users`) |
 | Applications | shell/session, control centre, Nautilus, portals, extension host | `configs/rootfs/packages.list` |
 | Audio/sensors | PipeWire, WirePlumber, iio-sensor-proxy | same |
+| Charging control | App **Charging Control** + `elish-charge-control.service`: enable switch, pause, 50/80/90 % limit, top-right Apply | `configs/rootfs/usr/local/bin/elish-charge-control{,-app}`, `configs/rootfs/etc/systemd/system/elish-charge-control.service` (details: [power-charging.md](power-charging.md)) |
 
 Package versions: [research/versions.md](research/versions.md). When overriding
 `ELISH_USER`, also check the static `AutomaticLogin=elish`; it does not follow
@@ -90,3 +91,34 @@ Verification boundary: extension loading and switch semantics are host-verified 
 `extension.js`, plus a fake sensor stream driving `elish-autorotate`); the real
 quick-settings switch was confirmed on the device on 2026-12-11. The translated
 label and the lock/unlock latency are still unmeasured.
+
+## Charging control
+
+**Charging Control** appears in the GNOME app grid
+(`org.elish.ChargingControl.desktop`, icon `battery-good-charging-symbolic`).
+It has an **Enable charging control** switch, a **Pause charging** switch, a
+**Charge limit** selector limited to 50 %, 80 % and 90 %, and a top-right
+**Apply** button. The window edits only a draft; pressing Apply sends the
+three values to the system-level `elish-charge-control.service` over the
+system bus (`org.elish.ChargeControl`, interface
+`org.elish.ChargeControl1`). The service persists
+`/etc/elish-charge-control.conf` and writes the SC8551 manager debugfs
+controls; the app never writes sysfs/debugfs itself. Status rows show the
+battery percentage and whether the kernel is holding at the pause or limit.
+
+```sh
+systemctl status elish-charge-control --no-pager
+elish-charge-control --status                 # JSON: config, hold state, battery
+systemctl reload elish-charge-control        # SIGHUP re-reads /etc/elish-charge-control.conf
+busctl call org.elish.ChargeControl /org/elish/ChargeControl \
+    org.elish.ChargeControl1 GetStatus
+```
+
+The kernel controls, limit hysteresis (2 points), topoff interaction and
+suspend behavior are documented in [power-charging.md](power-charging.md).
+The service is enabled by `scripts/build-rootfs.sh` and clean stop restores
+normal charging; validation and D-Bus behavior are host-tested by
+`tests/test-charge-control.sh`. The real window and touch Apply were exercised
+on the device under its active Denial Wayland session on 2026-12-19; a
+GNOME-session app-grid/window check remains pending because that device's
+current GDM session is Denial.

@@ -733,8 +733,69 @@ artifacts passed. The package build was incremental (compiled only
   unplugged/reinserted; retained as-is and not a defect of this change.
   Natural discharge below 75 % with the charger plugged was not run; the
   re-arm path was exercised with the threshold nudge above. Full-flash
-  image acceptance of the 13-patch kernel and Debug/Daily Mode stress on
+  image acceptance of the 14-patch kernel and Debug/Daily Mode stress on
   7.3.8-8 remain pending.
+
+## 7.3.8-9 charge pause/limit and UI verification (CSOT, 2026-12-19)
+
+Package `linux-elish 7.3.8-9` / `linux-elish-headers 7.3.8-9` was installed
+with `pacman -U` on the running device (no rootfs reflash; overlay files were
+copied and verified by SHA-256 and mode). Kernel `7.3.8 #16`;
+`/usr/lib/modules/7.3.8/vmlinuz` and `/boot/vmlinuz-linux-elish` both equal
+`ae6560711cea4df749d9658ce1385792c7580565d2a51292ab9de60c9a01a8c4`;
+patchset `931470c70eb0e52de91ec70639d84db9d6f7aa32adf6f400276f8825246c9439`
+(14 patches). Host gates: `check-kernel-patches.sh` 14 patches, checkpatch 12
+baselined / 0 new, `TMPDIR=/tmp bash tests/run.sh` `9 step(s), 0 failed`
+(including `tests/test-charge-control.sh`, 60 checks), and `sha256sum -c` on
+the kernel artifacts. The built-in `sc8551_cp_manager.o` was recompiled and
+the image relinked (247 s reported, warnings 0). The device's active GDM
+session at test time was Denial (the maintainer's own setup); it was not
+changed, and the production target remains GNOME 51.2.
+
+- Service/UI bring-up: `elish-charge-control.service` (Type=dbus) was active
+  and owned `org.elish.ChargeControl`; `elish-charge-control --status`
+  reported `kernel_available=true` with the disabled defaults. The
+  GTK4/libadwaita app launched in the active Wayland session: screenshot at
+  19:51 showed battery 69 % (Discharging), `Off (normal charging)`, the
+  enable/pause switches, the 50/80/90 limit buttons and top-right **Apply**.
+  A D-Bus Apply of `(true, true, 80)` while unplugged updated the app to
+  `Paused` after the poll. On the user's touch operation (enable on, pause
+  off, 80 % selected) and Apply at 20:00: config `enabled=true paused=false
+  limit=80`, debugfs `charge_limit=80 charge_paused=0 charge_hold=0`,
+  status `Active, limit 80%`, battery 73 % Charging 3.98 A (screenshot 20:01).
+- Pause with charger connected: Apply `(true, true, 90)` while actively
+  charging produced `charging paused by user control`, `charge_hold=1`,
+  `charge_limit=90`, `charge_paused=1`, `cp=000`, `pps=0`, TCPM fixed
+  9 V / 3 A, SMB5 `online=0 status=Discharging current_now=0`; pack current
+  went +3.80 A to -0.90 A (the tablet runs from the battery while charging is
+  held). Disabling the master switch `(false, true, 90)` cleared
+  `charge_limit=0 charge_paused=0 charge_hold=0` and resumed charging.
+- Limit with charger connected: Apply `(true, false, 50)` at SOC 69 % logged
+  `SOC 69% reached charge limit 50%: charging held` with `charge_hold=2`,
+  `charge_limit=50`, `charge_paused=0`, `cp=000`, `pps=0`, TCPM fixed
+  9 V / 3 A, SMB5 suspended, battery Discharging -0.87 A, `faults=0`. Raising
+  the limit to 90 released the hold (`charge_hold=0`), PPS and both pumps
+  returned, and pack current ramped 1.6 A to 3.8 A in 12 s with faults 0. With
+  limit 80 active, charging continued at SOC 74-76 % and then logged
+  `SOC 80% reached charge limit 80%: charging held` at 20:07:55 (capacity
+  80 %, Discharging -0.84 A, `charge_hold=2`, `cp=000`, `pps=0`, `faults=0`).
+- Stop/start/reload: `systemctl stop` while held wrote 0/0 and charging
+  resumed; `systemctl start` re-read the saved limit 50 and re-entered hold=2;
+  editing the config file to disabled/80 and running `systemctl reload` logged
+  `reloaded enabled=False paused=False limit=80%` and resumed charging.
+- Suspend/resume: (1) limit 50 hold active: `systemctl suspend` at 19:57:12,
+  user pressed the power key to wake at 19:57:48 (36 s s2idle); after wake
+  `charge_hold=2`, `charge_limit=50`, `charge_paused=0`, `cp=000`,
+  `pps=0`, SOC 70 % unchanged, faults 0. (2) policy disabled and charging
+  active: suspend at 19:58:44, power-key wake at 19:58:58 (14 s); after wake
+  battery status Charging, current 6.25 A, `cp=1`, `pps=1`, faults 0.
+- Repeated non-fatal `WARNING ... tcpm.c:1999 tcpm_vdm_discovery_work`
+  messages appeared during PPS renegotiation; charging continued with
+  `faults=0`. TCPM source is unchanged by patches 0013/0014; this warning is
+  reported separately, not fixed here.
+- Remaining gaps: natural 2-point re-arm by battery drain, the GNOME-session
+  window/app-grid check (current device session is Denial), and full-flash
+  acceptance of the 14-patch image/Debug/Daily stress on 7.3.8-9.
 
 ## Still uncovered
 
@@ -752,9 +813,10 @@ artifacts passed. The package build was incremental (compiled only
   The post-install warm-reboot black-screen hang (B-205) was fixed by patch
   `0012` on 7.3.8-2 and device-verified on 2026-12-18 with two clean warm
   reboots plus Debug and Daily Mode stress (B-208; see the 2026-12-18
-  section). Fresh full-flash image acceptance of the 13-patch ThinLTO kernel
+  section). Fresh full-flash image acceptance of the 14-patch ThinLTO kernel
   and Debug Mode remains pending; the 2026-12-18/19 checks were package
-  updates (`linux-elish 7.3.8-8` on 2026-12-19). See `docs/camera-bringup.md` sections 7-10.
+  updates (`linux-elish 7.3.8-8` and `7.3.8-9` on 2026-12-19). See
+  `docs/camera-bringup.md` sections 7-10.
 - Full acoustic metrics (noise floor, full duplex). Charge power/temperature
   rise is now measured for 7.3.8-8 (see the 2026-12-19 7.3.8-8 section);
   natural plugged discharge below 75 % topoff re-arm remains unmeasured.
