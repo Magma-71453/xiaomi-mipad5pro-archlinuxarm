@@ -11,3 +11,4 @@
 0011-ov13b10-ov8856-get-selection.patch
 0012-misc-fastrpc-allocate-reusable-reserved-memory-before-scm-assign.patch
 0013-elish-fast-charge-safety.patch
+0014-elish-charge-control.patch
