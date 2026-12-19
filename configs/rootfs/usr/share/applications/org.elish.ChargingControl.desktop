@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Charging Control
+Comment=Pause charging or hold it at 50, 80 or 90 percent
+Exec=/usr/local/bin/elish-charge-control-app
+Icon=battery-good-charging-symbolic
+Terminal=false
+Categories=System;Settings;
+Keywords=charging;battery;limit;pause;
+StartupNotify=true
+StartupWMClass=org.elish.ChargingControl

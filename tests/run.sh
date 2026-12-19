@@ -57,7 +57,10 @@ static_checks() {
         printf '  FAIL bash -n configs/makepkg/90-elish.conf\n'
         rc=1
     fi
-    local pys=("$REPO"/scripts/*.py "$REPO"/scripts/lib/*.py "$REPO"/configs/rootfs/usr/local/bin/elish-rotate)
+    local pys=("$REPO"/scripts/*.py "$REPO"/scripts/lib/*.py \
+               "$REPO"/configs/rootfs/usr/local/bin/elish-rotate \
+               "$REPO"/configs/rootfs/usr/local/bin/elish-charge-control \
+               "$REPO"/configs/rootfs/usr/local/bin/elish-charge-control-app)
     for file in "${pys[@]}"; do
         [ -f "$file" ] || continue
         if PYTHONPYCACHEPREFIX="$BUILD_ROOT/pycache" python3 -m py_compile "$file"; then
@@ -466,7 +469,7 @@ PY
     for provenance in test-kernel-patch-gate.sh test-local-pkgs-cache.sh \
                       test-kernel-headers.sh test-external-module.sh test-build-parity.sh \
                       test-manifest-provenance.sh test-release-preflight.sh \
-                      test-pacman-repo.sh; do
+                      test-pacman-repo.sh test-charge-control.sh; do
         if bash "$REPO/tests/$provenance"; then
             printf '  ok  %s\n' "$provenance"
         else

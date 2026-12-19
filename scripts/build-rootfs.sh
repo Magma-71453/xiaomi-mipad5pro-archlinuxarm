@@ -1068,7 +1068,8 @@ apply_systemd() {
            elish-bt-mac.timer elish-bt-autoconnect.timer \
            log2ram.service elish-pacman-keyring.service elish-pacman-keyring.timer \
            elish-powerprofiles.service upower.service \
-           elish-abl-mark-success.service elish-debug.service; do
+           elish-abl-mark-success.service elish-debug.service \
+           elish-charge-control.service; do
     systemd_enable "$u"
   done
   if [ -x "$TREE/usr/bin/hexagonrpcd" ]; then
@@ -1917,6 +1918,24 @@ verify_rootfs_payload() {
     || die "/usr/local/bin/elish-debug-mode must be 0755 root:root"
   [ -L "$TREE/etc/systemd/system/multi-user.target.wants/elish-debug.service" ] \
     || die "elish-debug.service is not enabled in multi-user.target.wants"
+  # User-facing charging control: the config, unit, D-Bus policy, desktop entry
+  # and both executables ship in the rootfs overlay and the service is enabled.
+  for file in etc/elish-charge-control.conf \
+              etc/systemd/system/elish-charge-control.service \
+              etc/dbus-1/system.d/org.elish.ChargeControl.conf \
+              usr/share/applications/org.elish.ChargingControl.desktop; do
+    [ -s "$TREE/$file" ] || die "missing /$file"
+    [ "$(stat -c '%u:%g %a' -- "$TREE/$file")" = "0:0 644" ] \
+      || die "/$file must be 0644 root:root (got $(stat -c '%u:%g %a' -- "$TREE/$file"))"
+  done
+  for file in usr/local/bin/elish-charge-control \
+              usr/local/bin/elish-charge-control-app; do
+    [ -x "$TREE/$file" ] || die "missing executable /$file"
+    [ "$(stat -c '%u:%g %a' -- "$TREE/$file")" = "0:0 755" ] \
+      || die "/$file must be 0755 root:root"
+  done
+  [ -L "$TREE/etc/systemd/system/multi-user.target.wants/elish-charge-control.service" ] \
+    || die "elish-charge-control.service is not enabled in multi-user.target.wants"
   [ "$(readlink "$TREE/etc/systemd/system/schedplace.service" 2>/dev/null)" = /dev/null ] \
     || die "schedplace.service is not masked to /dev/null"
   stale=$(find "$TREE/etc/systemd/system" "$TREE/usr/lib/systemd/system" \
