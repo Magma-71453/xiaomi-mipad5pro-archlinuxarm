@@ -213,6 +213,33 @@ static_checks() {
         rc=1
     fi
 
+    # B-212: FPC finger press is a rising edge but lift is a falling edge on
+    # GPIO23.  The DT IRQ must catch both edges, and libfprint must re-check
+    # the TA finger-lost state on bounded slices because a single missed
+    # sysfs notify otherwise blocks enrollment forever at "lift finger".
+    local fpc_patch="$REPO/configs/kernel/patches/0025-elish-fpc-qsee-hw.patch"
+    local fpc_wait_patch="$REPO/packages/local/libfprint/0005-fpcqsee-wait-hardening.patch"
+    if [ -f "$fpc_patch" ] \
+        && grep -q 'interrupts = <23 IRQ_TYPE_EDGE_BOTH>;' "$fpc_patch" \
+        && ! grep -q 'interrupts = <23 IRQ_TYPE_EDGE_RISING>;' "$fpc_patch" \
+        && [ -f "$fpc_wait_patch" ] \
+        && grep -q 'fpc_qsee_sysfs_read_irq_count(sysfs_node, &latest)' "$fpc_wait_patch" \
+        && grep -q 'ret == -ETIMEDOUT' "$fpc_wait_patch" \
+        && grep -q 'sensor_probe_finger_state' "$fpc_wait_patch" \
+        && grep -q 'cmd1=%d overruled' "$fpc_wait_patch" \
+        && grep -q '0005-fpcqsee-wait-hardening.patch' "$REPO/packages/local/libfprint/PKGBUILD" \
+        && [ -f "$REPO/packages/local/libfprint/0006-fpcqsee-always-on.patch" ] \
+        && grep -q 'temp_hot_seconds = -1' "$REPO/packages/local/libfprint/0006-fpcqsee-always-on.patch" \
+        && grep -q '0006-fpcqsee-always-on.patch' "$REPO/packages/local/libfprint/PKGBUILD" \
+        && grep -q 'systemctl restart qsee-app-loader@fpcenu.service' "$REPO/packages/local/libfprint/fpcqsee-fprintd" \
+        && grep -q 'attempt' "$REPO/packages/local/libfprint/fpcqsee-fprintd" \
+        && grep -q 'FPC DTS must use IRQ_TYPE_EDGE_BOTH' "$REPO/scripts/build-kernel.sh"; then
+        printf '  ok  FPC IRQ dual-edge, libfprint wait probe, always-on model and loader retry wired (B-212/B-213/B-214)\n'
+    else
+        printf '  FAIL FPC fixes missing: IRQ dual-edge, 0005 capture-probe lift, 0006 always-on or loader retry\n'
+        rc=1
+    fi
+
     # Keep standalone linux-elish PKGBUILD prepare() config assertions in sync
     # with configs/kernel/config-requirements and ensure each check fails closed
     # (makepkg's error() prints to stderr and returns 0, so `|| error` does not
@@ -261,6 +288,7 @@ PY
 
     local pconf="$REPO/configs/rootfs/etc/pacman.conf"
     if grep -Eq '^IgnorePkg\s*=.*\blinux\b.*\blinux-headers\b' "$pconf" \
+        && grep -Eq '^IgnorePkg\s*=.*\bpipewire-pulse\b.*\bwireplumber\b.*\blibpulse\b' "$pconf" \
         && grep -Eq '^NoExtract\s*=.*usr/share/alsa/ucm2/Xiaomi/elish/\*' "$pconf" \
         && grep -Eq '^NoExtract\s*=.*usr/lib/firmware/qcom/sm8250/xiaomi/elish/\*' "$pconf" \
         && grep -Eq '^NoExtract\s*=.*usr/share/libcamera/ipa/simple/ov13b10\.yaml' "$pconf" \
@@ -271,6 +299,10 @@ PY
         elif command -v pacman-conf >/dev/null 2>&1; then
             if pacman-conf --config "$pconf" IgnorePkg | grep -qx 'linux' \
                 && pacman-conf --config "$pconf" IgnorePkg | grep -qx 'libssc' \
+                && pacman-conf --config "$pconf" IgnorePkg | grep -qx 'libfprint' \
+                && pacman-conf --config "$pconf" IgnorePkg | grep -qx 'pipewire-pulse' \
+                && pacman-conf --config "$pconf" IgnorePkg | grep -qx 'wireplumber' \
+                && pacman-conf --config "$pconf" IgnorePkg | grep -qx 'libpulse' \
                 && pacman-conf --config "$pconf" NoExtract | grep -qxF 'usr/share/alsa/ucm2/Xiaomi/elish/*' \
                 && pacman-conf --config "$pconf" NoExtract | grep -qxF 'usr/share/libcamera/ipa/simple/ov13b10.yaml' \
                 && pacman-conf --config "$pconf" NoExtract | grep -qxF 'usr/share/libcamera/ipa/simple/ov8856.yaml'; then
@@ -424,26 +456,25 @@ PY
         rc=1
     fi
 
-    # B-174: the eight CS35L41 digital volumes sit at 865, i.e. +6 dB = 48 steps
-    # of 0.125 dB above 817, the 0.0 dB neutral point (ALSA control values; the
-    # chip register 0x6000 AMP_VOL_PCM carries field 0x30 << 3 = 0x180, read back
-    # 0x8184, so 0x361 here would be the ALSA integer, not a register value).
-    # 913 is that control's +12 dB maximum, and with the desktop slider on
-    # software volume it pushes peaks past full scale at the DAC input; 817 is
-    # the neutral value the maintainer found too quiet on real material.
+    # UCM fixed speaker gain for the arch4elish speaker stack: the eight CS35L41
+    # digital volumes sit at 800 (-2.125 dB) with Analog PCM Volume 20; DSP1
+    # preload, DRE and the K81 calibration firmware stay on (B-036).  The old
+    # B-174 value 865 (+6 dB) is deliberately not kept: the new kernel bitwidth
+    # and compressor path uses the reference-validated 800/20 gain contract.
     local ucm="$REPO/configs/rootfs/usr/share/alsa/ucm2/Xiaomi/elish/HiFi.conf"
     local dig ana pre dre src
-    dig=$(grep -c "Digital PCM Volume' 865\"" "$ucm")
+    dig=$(grep -c "Digital PCM Volume' 800\"" "$ucm")
     ana=$(grep -c "Analog PCM Volume' 20\"" "$ucm")
     pre=$(grep -c "DSP1 Preload Switch' 1\"" "$ucm")
     dre=$(grep -c "DRE Switch' 1\"" "$ucm")
     src=$(grep -c "PCM Source' DSP\"" "$ucm")
     if [ "$dig" = 8 ] && [ "$ana" = 8 ] && [ "$pre" = 8 ] && [ "$dre" = 8 ] \
-        && [ "$src" = 8 ] && ! grep -q "Digital PCM Volume' 913" "$ucm" \
+        && [ "$src" = 8 ] && ! grep -q "Digital PCM Volume' 865" "$ucm" \
+        && ! grep -q "Digital PCM Volume' 913" "$ucm" \
         && ! grep -q "Digital PCM Volume' 817" "$ucm"; then
-        printf '  ok  elish UCM speaker gain (8x digital 865 +6dB, 8x analog 20, protection on)\n'
+        printf '  ok  elish UCM speaker gain (8x digital 800, 8x analog 20, protection on)\n'
     else
-        printf '  FAIL elish UCM speaker gain: digital=%s analog=%s preload=%s dre=%s source=%s (want 8/8/8/8/8, no 913/817; see B-174)\n' \
+        printf '  FAIL elish UCM speaker gain: digital=%s analog=%s preload=%s dre=%s source=%s (want 8/8/8/8/8, no 865/913/817; see docs/audio.md)\n' \
             "$dig" "$ana" "$pre" "$dre" "$src"
         rc=1
     fi

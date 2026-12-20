@@ -131,7 +131,7 @@ docs/device-verification.md).
 `configs/rootfs/etc/pacman.conf` contains:
 
 ```ini
-IgnorePkg = libssc iio-sensor-proxy libgtop
+IgnorePkg = libssc iio-sensor-proxy libgtop libfprint pipewire-pulse wireplumber libpulse
 IgnorePkg = linux linux-headers linux-dtbs linux-docs
 IgnorePkg = linux-mainline linux-mainline-headers linux-mainline-dtbs linux-mainline-docs
 ```
@@ -153,8 +153,11 @@ patterns are allowed." In practice:
 - `linux-elish` and `linux-elish-headers` are not in the configured
   core/extra/forge repositories, so `-Syu` never selects them; they change only
   through an explicit `pacman -U` of the local package files.
-- `libssc`, `iio-sensor-proxy` and `libgtop` stay on the locally patched builds
-  from `packages/local/`.
+- `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`,
+  `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`,
+  `wireplumber` and `libpulse` stay on the locally patched builds from
+  `packages/local/` (the local `libfprint` replaces the drzee package of the
+  same name).
 
 Status: semantics quoted from `pacman.conf(5)` in
 `.build/aarch64-chroot/usr/share/man/man5/pacman.conf.5.gz`; the directives

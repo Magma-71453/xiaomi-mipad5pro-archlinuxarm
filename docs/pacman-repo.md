@@ -9,7 +9,7 @@ publication, and consumed by the image through a local key at
 
 ## Published packages
 
-The repository publishes seven packages:
+The repository publishes thirteen packages:
 
 | Package | Source | Notes |
 |---|---|---|
@@ -19,6 +19,12 @@ The repository publishes seven packages:
 | `iio-sensor-proxy` | `packages/local/iio-sensor-proxy` | sensor daemon with claim-race fix |
 | `libgtop` | `packages/local/libgtop` | arm64 CPU model name fix for the GNOME About page |
 | `elish-charge-control` | `packages/local/elish-charge-control` | `1.0.0-2` charging pause/limit service and GTK4 app, config, systemd unit, D-Bus policy and desktop entry; keeps the original runtime paths and depends explicitly on `glib2` |
+| `qsee-supplicant` | `packages/local/qsee-supplicant` | `0.1.1-1` QSEE trusted-application loader and listener supplicant with RPMB/Gatekeeper support for the FPC TA |
+| `libfprint` | `packages/local/libfprint` | `1.94.100-18` local rebuild replacing the drzee `libfprint`; Goodix GF3626 and elish FPC QSEE backends, local `0005` wait/capture and `0006` always-on thermal fixes plus retrying fprintd wrapper (B-212–B-214), provides `libfprint-2.so=2-64`, fprintd wrapper and device-policy drop-ins |
+| `elish-speaker-compressor` | `packages/local/elish-speaker-compressor` | `0.1.0-1` LADSPA compressor/limiter and WirePlumber speaker-sink filter rule |
+| `pipewire-pulse` | `packages/local/pipewire-pulse` | `1:1.6.12-4` pulse protocol/tunnel modules with the piecewise quadratic volume mapping |
+| `wireplumber` | `packages/local/wireplumber` | `0.5.21-3` mixer-api module with the piecewise quadratic volume mapping |
+| `libpulse` | `packages/local/libpulse` | `17.0+r134+g77d25a1e6-5` client library with the piecewise quadratic volume mapping |
 | `mesa-turnip-git` | `packages/local/mesa-turnip-git` | opt-in Turnip snapshot; `provides=('vulkan-freedreno')`, `conflicts=('vulkan-freedreno')` ([gpu-turnip.md](gpu-turnip.md)) |
 
 `mesa-turnip-git` carries `.opt-in`: the default image still ships the
@@ -35,9 +41,11 @@ repository `vulkan-freedreno` package, while the published repository contains
 - A package in `[elish]` must use `arch=('aarch64')` so its asset name
   (`-aarch64.pkg.tar.zst`) matches workflow globs and publication checks. Keep
   the default local list (`libssc`, `iio-sensor-proxy`, `libgtop`,
-  `elish-charge-control`), the rootfs inventory in `scripts/build-rootfs.sh`,
+  `elish-charge-control`, `qsee-supplicant`, `libfprint`,
+  `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`),
+  the rootfs inventory in `scripts/build-rootfs.sh`,
   `.github/workflows/publish-pacman.yml` (`LOCAL_PKGS`/`ALL_PKGS`, path maps,
-  reuse lists and the seven-package database check),
+  reuse lists and the thirteen-package database check),
   `.github/workflows/build-full-image.yml`, tests and docs in sync when adding
   or removing a package.
 - `elish-charge-control` deliberately keeps its former overlay paths
@@ -60,7 +68,7 @@ repository `vulkan-freedreno` package, while the published repository contains
 | `elish.db.tar.gz` | package database (real file) |
 | `elish.files.tar.gz` | file-list database (real file) |
 | `elish.db`, `elish.files` | symlinks to the real databases, created by `repo-add` |
-| `*.pkg.tar.zst` | the seven published packages |
+| `*.pkg.tar.zst` | the thirteen published packages |
 | `*.pkg.tar.zst.sig` | detached package signatures (signed or verified during publish) |
 | `elish.db.tar.gz.sig`, `elish.files.tar.gz.sig` | database signatures from `repo-add -s` |
 | `elish.db.sig`, `elish.files.sig` | symlinks to the real database signatures when signed |
@@ -93,22 +101,34 @@ test tree with `signed=no` in `REPO-INFO` and a warning.
 
 ```text
 repo=elish
-generated_utc=20261215
+generated_utc=20261220
 signed=yes
 sign_key=<40-hex-fingerprint>
-package=<sha256> linux-elish-7.3.8-1-aarch64.pkg.tar.zst
-package=<sha256> linux-elish-headers-7.3.8-1-aarch64.pkg.tar.zst
+package=<sha256> linux-elish-7.3.8-15-aarch64.pkg.tar.zst
+package=<sha256> linux-elish-headers-7.3.8-15-aarch64.pkg.tar.zst
 package=<sha256> libssc-0.4.4-3-aarch64.pkg.tar.zst
 package=<sha256> iio-sensor-proxy-3.9-3-aarch64.pkg.tar.zst
 package=<sha256> libgtop-2.41.4-2-aarch64.pkg.tar.zst
 package=<sha256> elish-charge-control-1.0.0-2-aarch64.pkg.tar.zst
+package=<sha256> qsee-supplicant-0.1.1-1-aarch64.pkg.tar.zst
+package=<sha256> libfprint-1.94.100-18-aarch64.pkg.tar.zst
+package=<sha256> elish-speaker-compressor-0.1.0-1-aarch64.pkg.tar.zst
+package=<sha256> pipewire-pulse-1:1.6.12-4-aarch64.pkg.tar.zst
+package=<sha256> wireplumber-0.5.21-3-aarch64.pkg.tar.zst
+package=<sha256> libpulse-17.0+r134+g77d25a1e6-5-aarch64.pkg.tar.zst
 package=<sha256> mesa-turnip-git-27.0.0devel.42859b98-1-aarch64.pkg.tar.zst
-package_sig=<sha256> linux-elish-7.3.8-1-aarch64.pkg.tar.zst.sig
-package_sig=<sha256> linux-elish-headers-7.3.8-1-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> linux-elish-7.3.8-15-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> linux-elish-headers-7.3.8-15-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> libssc-0.4.4-3-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> iio-sensor-proxy-3.9-3-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> libgtop-2.41.4-2-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> elish-charge-control-1.0.0-2-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> qsee-supplicant-0.1.1-1-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> libfprint-1.94.100-18-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> elish-speaker-compressor-0.1.0-1-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> pipewire-pulse-1:1.6.12-4-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> wireplumber-0.5.21-3-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> libpulse-17.0+r134+g77d25a1e6-5-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> mesa-turnip-git-27.0.0devel.42859b98-1-aarch64.pkg.tar.zst.sig
 ```
 
@@ -150,7 +170,7 @@ names directly to the Release download URL.
   tree. Builds without the public key or an explicit URL stay drzee-only and
   cannot fail on an unreachable or untrusted repository.
 - When `[elish]` is enabled, the builder removes only the local-package line
-  `IgnorePkg = libssc iio-sensor-proxy libgtop` from the built image's
+  `IgnorePkg = libssc iio-sensor-proxy libgtop libfprint pipewire-pulse wireplumber libpulse` from the built image's
   `pacman.conf`, so updates can come from `[elish]`. The static
   `configs/rootfs/etc/pacman.conf` is untouched, and the kernel guards
   (`IgnorePkg = linux ...`, `IgnorePkg = linux-mainline ...`) and all `NoExtract`
@@ -251,8 +271,11 @@ sudo cp elish-repo.key /etc/pacman.d/elish-repo.key
 sudo pacman-key --add /etc/pacman.d/elish-repo.key
 sudo pacman-key --lsign-key <fingerprint>
 sudo pacman -Sy
-pacman -Si linux-elish libssc iio-sensor-proxy libgtop elish-charge-control
-sudo pacman -S linux-elish linux-elish-headers libssc iio-sensor-proxy libgtop elish-charge-control
+pacman -Si linux-elish libssc iio-sensor-proxy libgtop elish-charge-control \
+  qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse wireplumber libpulse
+sudo pacman -S linux-elish linux-elish-headers libssc iio-sensor-proxy libgtop \
+  elish-charge-control qsee-supplicant libfprint elish-speaker-compressor \
+  pipewire-pulse wireplumber libpulse
 # opt-in Turnip snapshot (replaces the repository vulkan-freedreno package):
 sudo pacman -S mesa-turnip-git
 ```
@@ -294,7 +317,7 @@ computes three build groups:
 | Group | Packages |
 |---|---|
 | `BUILD_KERNEL` | `linux-elish`, `linux-elish-headers` |
-| `BUILD_LOCAL_PKGS` | `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control` |
+| `BUILD_LOCAL_PKGS` | `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse` |
 | `BUILD_TURNIP` | `mesa-turnip-git` |
 
 All three groups rebuild when `scope=all`, when `pacman-latest` does not exist
@@ -330,7 +353,7 @@ plus `scripts/make-aarch64-chroot.sh`, `scripts/build-kernel-pkg.sh`,
 `scripts/build-local-pkgs.sh` and `scripts/check-package-quality.sh`
 (`--require-namcap`). The workflow then runs `publish-pacman-repo.sh` with
 `--sign-key`, `--require-signed` and (when the passphrase secret is set)
-`--gpg-passphrase-file`, verifies all seven package entries in `elish.db.tar.gz`
+`--gpg-passphrase-file`, verifies all package entries in `elish.db.tar.gz` (seven in the original publication; thirteen in the current set)
 and verifies every package and database/files signature with `gpg --batch
 --status-fd 1 --verify`, requiring a `VALIDSIG` fingerprint matching
 `ELISH_GPG_KEY_FPR`. It uploads a 90-day rollback artifact
@@ -377,9 +400,10 @@ signature paths in `tests/test-pacman-repo.sh`, the `[elish]` `pacman.conf`
 transformation (placement before `[core]`, selective `IgnorePkg` removal), and
 the workflow/test parity gates.
 
-The live GitHub Actions publication was verified on 2026-12-19: `ci` run
-50503882363 passed; `publish-pacman` run 50503882472 (36m34s) passed the
-kernel patch/DTB gates, built and signed the seven packages, verified every
+The live GitHub Actions publication was verified on 2026-12-19 for that
+seven-package set: `ci` run 50503882363 passed; `publish-pacman` run
+50503882472 (36m34s) passed the kernel patch/DTB gates, built and signed the
+then-seven packages, verified every
 package and database signature and uploaded the repository to `pacman-latest`
 (`REPO-INFO` `signed=yes`, seven package entries including
 `elish-charge-control-1.0.0-2-aarch64.pkg.tar.zst` sha256
@@ -394,3 +418,10 @@ stale dtbs baseline `max-temp-decidegrees` entries; see
 An on-device `pacman -Sy`/install from that Release has not been executed and
 the tablet was not modified. ThinLTO kernel device verification is pending a
 fresh full-flash test ([decisions.md](decisions.md), D-023).
+
+On 2026-12-20 the local pipeline was extended to the thirteen-package set
+(kernel 7.3.8-15 with four DTBs, plus the fingerprint and audio volume-curve
+local packages) and the host checks, local package builds and package-quality
+checks were run locally; the kernel and FPC packages were then installed on the
+device (FPC enrollment + verify verified 2026-12-20), while a new signed
+publication remains pending.

@@ -108,7 +108,7 @@ df -h . /var/tmp
 
 bash scripts/build-rootfs.sh --resolve-only
 sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages \
-  'base-devel namcap meson ninja glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib libgudev polkit systemd intltool gobject-introspection libxml2 gettext perl-xml-parser'
+  'base-devel namcap meson ninja patchelf glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib libgudev libgusb openssl pixman python-gobject dbus avahi libpulse libpipewire lua libsndfile libx11 libxcb libasyncns systemd-libs polkit systemd intltool gobject-introspection libxml2 gettext perl-xml-parser'
 sudo chroot "$CHROOT" /usr/bin/bash -c 'test -x /usr/bin/makepkg'
 ```
 
@@ -135,8 +135,10 @@ files). `scripts/lib/local-pkg-digest.sh` hashes the same non-`.opt-in` file
 set into `.build/local-pkgs/.source-<name>`; editing any payload invalidates
 the cached package and `check-local-pkgs-cache.sh` rejects a stale cache. The
 default local list is `libssc`, `iio-sensor-proxy`, `libgtop`,
-`elish-charge-control`; `build-rootfs.sh` verifies that inventory and no longer
-reads charge-control files from the overlay. An `[elish]` package must use
+`elish-charge-control`, `qsee-supplicant`, `libfprint`,
+`elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`;
+`build-rootfs.sh` verifies that inventory and no longer reads charge-control
+files from the overlay. An `[elish]` package must use
 `arch=('aarch64')` (not `any`) to match workflow asset names.
 `elish-charge-control` keeps its former `/usr/local` and `/etc` paths (namcap
 warnings are allowed) and lists `glib2` explicitly because a clean CI
@@ -243,22 +245,29 @@ Two baseline failures from the first clean seven-package CI publication
   Patch `0013` originally repeated the baseline `CHARGING_ENABLE_CMD`
   ordering hunks in `qcom_smbx.c`, so 2 of 6 hunks failed on pristine CI
   source. The duplicate hunks were removed, `tests/run.sh` now rejects
-  `CHARGING_ENABLE_CMD` in `0013`, and the 16-patch series applies with
-  `patch --fuzz=0` (patchset
-  `269768cff644b3c21c91ca96097ae8adb34460cd5cc172d2f6b19020dbd3aab6`).
+  `CHARGING_ENABLE_CMD` in `0013`, and the series applies with
+  `patch --fuzz=0`. The current 25-patch series (speaker `0017`–`0021`,
+  fingerprint `0022`–`0025`) was re-verified on a fresh 7.3.8 extraction
+  with patchset
+  `c4b7c91ab085921dd9a4999100e9aa0bd483a47670e807b0d94386211ec7cd7f`.
 - `configs/kernel/dtbs-check-baseline.txt` stores exact DTS byte strings.
   Patch `0013` changed `max-temp-decidegrees` from 480 to 500
-  (`b'\x00\x00\x01\xe0'` to `b'\x00\x00\x01\xf4'`) in both panel DTBs;
+  (`b'\x00\x00\x01\xe0'` to `b'\x00\x00\x01\xf4'`) in the panel DTBs;
   both `cp-manager` baseline entries had to change in the same commit. The
-  local host lacks `python-dtschema`, so `tests/run.sh` does not run
-  `--dtbs-check`; CI `publish-pacman`/`build-full-image` do, and passed with
-  40 findings all baselined, 0 new, 0 stale after the update.
+  four-DTB build is checked with `--dt-binding-check` (the script passes the
+  touched YAML files through `DT_SCHEMA_FILES`) and `--dtbs-check`; on
+  2026-12-20 with a local `dtschema` install both passed (binding check rc 0;
+  80 findings all baselined, 0 new, 0 stale, 20 per DTB including the two FPC
+  variants). `tests/run.sh` does not run the schema checks, so CI
+  `publish-pacman`/`build-full-image` remain the mandatory gate when
+  `python-dtschema` is absent from the host.
 
 ### Build device binaries and fetch firmware
 
 ```bash
 sudo env CHROOT="$CHROOT" OUT="$B/local-pkgs" \
-  bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control
+  bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control \
+  qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse wireplumber libpulse
 git clone https://github.com/linux-msm/hexagonrpc.git "$B/hexagonrpc"
 sudo env HEXAGONRPC_SRC="$B/hexagonrpc" ARM_CHROOT="$CHROOT" \
   bash scripts/build-hexagonrpcd.sh
@@ -525,7 +534,7 @@ untouched, `1` forces the entry, and `auto` enables it when explicit server
 variables are set or `/etc/pacman.d/elish-repo.key` is staged (with no explicit
 URL, the default flat Release server is used). When enabled,
 `[elish]` is inserted immediately before `[core]` and only the
-`IgnorePkg = libssc iio-sensor-proxy libgtop` line is removed from the built
+`IgnorePkg = libssc iio-sensor-proxy libgtop libfprint pipewire-pulse wireplumber libpulse` line is removed from the built
 image, keeping the kernel `IgnorePkg` and `NoExtract` guards. A successful
 oneshot may be inactive, so judge by the journal plus the marker, not by
 `active` alone. On failure, fix the clock or the import root cause; never
@@ -538,8 +547,8 @@ disable signature checking.
 | `scripts/build-kernel.sh` | patched kernel, DTBs, modules, headers, `Image` | LLVM toolchain |
 | `scripts/build-kernel-pkg.sh` | `linux-elish` + `linux-elish-headers` packages | `makepkg` on the host, or the aarch64 chroot (the script re-executes itself under `sudo` and runs makepkg as an unprivileged `builder` account — `PKG_BACKEND=host|chroot` forces one) |
 | `scripts/build-uboot.sh` | mainline U-Boot `v2026.10` → `u-boot.img` | `gcc` + `binutils` (GNU `ld.bfd`; cross builds also need `binutils-aarch64-linux-gnu`, which the script fetches on x86_64 — `ld.lld` is refused), `bison`, `flex`, `swig`, `python`, `openssl`, `gnutls`, `uuid` |
-| `scripts/make-esp-image.sh` | 384 MiB 4K FAT32 ESP images with `systemd-boot` (`timeout 3`, D-021 amendment 2026-12-18; six entries normal/debug/fallback per panel; cmdline from `scripts/lib/boot-cmdline`, D-020) | `dosfstools`, `mtools` |
-| `scripts/build-local-pkgs.sh` | `libssc` / `iio-sensor-proxy` / `libgtop` / `elish-charge-control` (default); opt-in `mesa-turnip-git` when named explicitly ([gpu-turnip.md](gpu-turnip.md)) | `.build/aarch64-chroot` |
+| `scripts/make-esp-image.sh` | 384 MiB 4K FAT32 ESP images with `systemd-boot` (`timeout 3`, D-021 amendment; 12 entries: normal/debug/fallback × CSOT/BOE × Goodix/FPC, default `--fp-variant fpc`; cmdline from `scripts/lib/boot-cmdline`, D-020) | `dosfstools`, `mtools` |
+| `scripts/build-local-pkgs.sh` | `libssc` / `iio-sensor-proxy` / `libgtop` / `elish-charge-control` / `qsee-supplicant` / `libfprint` / `elish-speaker-compressor` / `pipewire-pulse` / `wireplumber` / `libpulse` (default); opt-in `mesa-turnip-git` when named explicitly ([gpu-turnip.md](gpu-turnip.md)) | `.build/aarch64-chroot` with the build dependencies listed above |
 | `scripts/build-hexagonrpcd.sh` | sensor DSP FastRPC daemon (pinned commit) | aarch64 chroot, qemu binfmt on x86_64 |
 | `scripts/build-schedplace.sh` | thread-placement daemon | aarch64 chroot |
 | `scripts/build-qbootctl.sh` | A/B slot switch helper (pinned commit + sha256, `/usr/local/bin/qbootctl`) | aarch64 chroot with `meson`+`ninja` |
@@ -558,9 +567,11 @@ stops after kernel packages, U-Boot and the kernel/package quality gates (a boot
 artifact has no ESP or rootfs). [ci.yml](../.github/workflows/ci.yml) runs `tests/run.sh`,
 the host-only `checkpatch` gate and drzee resolution; `publish-pacman.yml`
 (push on main path-filtered plus `workflow_dispatch` with `scope=auto|all|kernel|local-pkgs|mesa-turnip-git`)
-builds the seven-package `[elish]` repository (`linux-elish`,
+builds the thirteen-package `[elish]` repository (`linux-elish`,
 `linux-elish-headers`, `libssc`, `iio-sensor-proxy`, `libgtop`,
-`elish-charge-control`, opt-in `mesa-turnip-git`) with the same `KERNEL_W=1` build and
+`elish-charge-control`, `qsee-supplicant`, `libfprint`,
+`elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`,
+opt-in `mesa-turnip-git`) with the same `KERNEL_W=1` build and
 `check-kernel-quality.sh` gates as `build-boot.yml`, verifies reused signed
 packages fail-closed, signs and verifies every package/database with the GPG
 preflight secrets, and publishes to the moving `pacman-latest` Release with a

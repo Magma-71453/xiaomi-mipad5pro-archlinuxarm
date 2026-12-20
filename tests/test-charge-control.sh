@@ -70,15 +70,15 @@ done
     && pass "charge-control is no longer a rootfs overlay script" \
     || bad "charge-control is still duplicated in the rootfs overlay"
 assert_contains "default local package build includes elish-charge-control" \
-    "pkgs=(libssc iio-sensor-proxy libgtop elish-charge-control)" "$REPO/scripts/build-local-pkgs.sh"
+    "pkgs=(libssc iio-sensor-proxy libgtop elish-charge-control" "$REPO/scripts/build-local-pkgs.sh"
 assert_contains "rootfs verifies the elish-charge-control package inventory" \
-    "for pkg in libssc iio-sensor-proxy libgtop elish-charge-control; do" "$REPO/scripts/build-rootfs.sh"
+    "for pkg in libssc iio-sensor-proxy libgtop elish-charge-control" "$REPO/scripts/build-rootfs.sh"
 assert_contains "publish workflow builds elish-charge-control" \
     "bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control" "$REPO/.github/workflows/publish-pacman.yml"
 assert_contains "publish workflow reuses elish-charge-control" \
     "verify_and_reuse local-pkgs libssc iio-sensor-proxy libgtop elish-charge-control" "$REPO/.github/workflows/publish-pacman.yml"
-assert_contains "publish workflow expects seven repository packages" \
-    '${#repo_pkgs[@]}" -eq 7' "$REPO/.github/workflows/publish-pacman.yml"
+assert_contains "publish workflow expects thirteen repository packages" \
+    '${#repo_pkgs[@]}" -eq 13' "$REPO/.github/workflows/publish-pacman.yml"
 assert_contains "full-image workflow builds elish-charge-control" \
     "bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control" "$REPO/.github/workflows/build-full-image.yml"
 

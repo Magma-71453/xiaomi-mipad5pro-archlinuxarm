@@ -1295,7 +1295,7 @@ install_headers() (
 # The kernel is a real pacman package (packages/local/linux-elish, built by
 # scripts/build-kernel-pkg.sh). It owns
 #   /usr/lib/modules/<krel>/{vmlinuz,pkgbase,kernel/**,modules.*}
-#   /boot/dtbs/qcom/sm8250-xiaomi-elish-{csot,boe}.dtb
+#   /boot/dtbs/qcom/sm8250-xiaomi-elish-{csot,boe,csot-fpc,boe-fpc}.dtb
 # and linux-elish-headers owns /usr/lib/modules/<krel>/build. Installing it with
 # mkdbentry.py keeps 'pacman -Q linux-elish' working on the device and makes a
 # later 'pacman -U' replace it instead of colliding with an unowned file.
@@ -1403,11 +1403,11 @@ install_kernel_packages() {
   depmod -b "$TREE" "$krel" 2>&1 | tee -a "$LOG"
   log "modules.dep lines: $(wc -l < "$TREE/lib/modules/$krel/modules.dep" 2>/dev/null)"
   [ -s "$TREE/usr/lib/modules/$krel/vmlinuz" ] || die "the linux-elish package does not ship /usr/lib/modules/$krel/vmlinuz (the EFI-stub Image): /boot/vmlinuz-linux-elish cannot be created"
-  for dtb in csot boe; do
+  for dtb in csot boe csot-fpc boe-fpc; do
     [ -s "$TREE/boot/dtbs/qcom/sm8250-xiaomi-elish-$dtb.dtb" ] || \
       die "linux-elish does not ship /boot/dtbs/qcom/sm8250-xiaomi-elish-$dtb.dtb"
   done
-  log "kernel $krel: vmlinuz + both elish dtbs present"
+  log "kernel $krel: vmlinuz + all four elish dtbs present"
   # A linux-elish-headers tree with build-host Kbuild helpers installs cleanly and
   # only fails on the device's first out-of-tree module build (B-183). The package
   # may come from an older run (build-full-image.yml reuses the boot artifact), so
@@ -1495,10 +1495,10 @@ build_boot_assets() {
     install -m644 "$TREE/boot/$f" "$bootdst/$f"
     log "staged $bootdst/$f ($(stat -c %s "$bootdst/$f") bytes)"
   done
-  for dtb in csot boe; do
+  for dtb in csot boe csot-fpc boe-fpc; do
     install -m644 "$TREE/boot/dtbs/qcom/sm8250-xiaomi-elish-$dtb.dtb" "$bootdst/dtbs/qcom/"
   done
-  log "staged $bootdst/vmlinuz-linux-elish and both dtbs"
+  log "staged $bootdst/vmlinuz-linux-elish and all four dtbs"
   if [ "$SKIP_ESP" -eq 1 ]; then
     log "ESP images skipped (--skip-esp)"
   elif [ -f "$SCRIPT_DIR/make-esp-image.sh" ]; then
@@ -1857,7 +1857,13 @@ with open(conf, "r", encoding="utf-8") as fh:
     lines = fh.readlines()
 
 # Drop ONLY the locally built packages IgnorePkg line; keep the kernel guards.
-ignore_re = re.compile(r"^\s*IgnorePkg\s*=\s*libssc\s+iio-sensor-proxy\s+libgtop\s*$")
+local_pkg_names = (
+    r"(?:libssc|iio-sensor-proxy|libgtop|libfprint|pipewire-pulse|wireplumber|libpulse)"
+)
+ignore_re = re.compile(
+    r"^\s*IgnorePkg\s*=\s*" + local_pkg_names +
+    r"(?:\s+" + local_pkg_names + r")*\s*$"
+)
 lines = [line for line in lines if not ignore_re.match(line.rstrip("\n"))]
 
 if not any(re.match(r"^\s*\[elish\]\s*$", line) for line in lines):
@@ -1887,7 +1893,9 @@ PYEOF
 verify_rootfs_payload() {
   local inventory=$TREE/etc/elish-packages.txt pkg file stale
   if [ "$SKIP_LOCAL_PKGS" -eq 0 ]; then
-    for pkg in libssc iio-sensor-proxy libgtop elish-charge-control; do
+    for pkg in libssc iio-sensor-proxy libgtop elish-charge-control \
+               qsee-supplicant libfprint elish-speaker-compressor \
+               pipewire-pulse wireplumber libpulse; do
       grep -Eq "^$pkg [^ ]+ local$" "$inventory" || die "missing local package: $pkg"
     done
   fi

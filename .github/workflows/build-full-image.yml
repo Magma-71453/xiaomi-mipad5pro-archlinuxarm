@@ -12,7 +12,10 @@
 #     scripts/build-kernel-pkg.sh   linux-elish + linux-elish-headers packages
 #     scripts/build-uboot.sh        boot/u-boot.img
 #     scripts/build-local-pkgs.sh   libssc / iio-sensor-proxy / libgtop /
-#                                   elish-charge-control in a chroot
+#                                   elish-charge-control / qsee-supplicant /
+#                                   libfprint / elish-speaker-compressor /
+#                                   pipewire-pulse / wireplumber / libpulse
+#                                   in a chroot
 #     scripts/build-schedplace.sh   schedplace for the device overlay
 #     scripts/build-rootfs.sh       rootfs tar.zst, mkinitcpio, and (via
 #                                   make-esp-image.sh) esp-csot.img + esp-boe.img
@@ -462,8 +465,8 @@ jobs:
             --rootfs-out "$GITHUB_WORKSPACE/.build/firmware/elish-rootfs"
           df -h /
 
-      - name: Build locally patched packages (libssc, iio-sensor-proxy, libgtop, elish-charge-control)
-        timeout-minutes: 45
+      - name: Build locally patched packages (libssc, iio-sensor-proxy, libgtop, elish-charge-control, qsee-supplicant, libfprint, elish-speaker-compressor, pipewire-pulse, wireplumber, libpulse)
+        timeout-minutes: 120
         run: |
           set -euo pipefail
           bash scripts/build-rootfs.sh --resolve-only
@@ -471,15 +474,15 @@ jobs:
           # One chroot script for the host and CI (audit #7): bootstrap + drzee
           # repositories + packages, with a minimal private /dev (no host bind).
           sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages \
-            "base-devel meson ninja glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib libgudev polkit systemd intltool gobject-introspection libxml2 gettext perl-xml-parser"
+            "base-devel meson ninja patchelf glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib libgudev polkit systemd intltool gobject-introspection libxml2 gettext perl-xml-parser libgusb openssl pixman python-gobject dbus avahi libpulse libpipewire lua libsndfile libx11 libxcb libasyncns systemd-libs"
           sudo rm -rf "$GITHUB_WORKSPACE/.build/local-pkgs"
           sudo CHROOT="$CHROOT" OUT="$GITHUB_WORKSPACE/.build/local-pkgs" \
-            bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control
+            bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse wireplumber libpulse
           # No `ls | grep | head`: a short-lived reader SIGPIPEs the writer and
           # pipefail turns a match into a failure. Also fails loudly when only a
           # -debug- package was produced.
           shopt -s nullglob
-          for pkg in libssc iio-sensor-proxy libgtop elish-charge-control; do
+          for pkg in libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse wireplumber libpulse; do
             found=""
             for f in "$GITHUB_WORKSPACE/.build/local-pkgs/$pkg"-*.pkg.tar.*; do
               case "$f" in *-debug-*) continue ;; esac

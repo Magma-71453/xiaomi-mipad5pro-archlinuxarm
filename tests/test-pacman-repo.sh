@@ -16,6 +16,7 @@ REPO=$(cd "$HERE/.." && pwd)
 PUB="$REPO/scripts/publish-pacman-repo.sh"
 ROOTFS="$REPO/scripts/build-rootfs.sh"
 STATIC_CONF="$REPO/configs/rootfs/etc/pacman.conf"
+LOCAL_IGNORE_LINE="IgnorePkg = libssc iio-sensor-proxy libgtop libfprint pipewire-pulse wireplumber libpulse"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/elish-pacman-repo.XXXXXX")
 export GNUPGHOME="$WORK/gnupg"
 mkdir -p "$GNUPGHOME"
@@ -297,7 +298,14 @@ awk '/^\[elish\]$/{f=1;next} /^\[/{f=0} f' "$CONF_A" > "$WORK/elish-section.txt"
 assert_contains "elish section SigLevel" "SigLevel = Required DatabaseOptional" "$WORK/elish-section.txt"
 assert_contains "elish section flat Server" "Server = $FLAT_SERVER" "$WORK/elish-section.txt"
 assert_not_contains "local IgnorePkg removed" \
-    "IgnorePkg = libssc iio-sensor-proxy libgtop" "$CONF_A"
+    "$LOCAL_IGNORE_LINE" "$CONF_A"
+assert_not_contains "all local IgnorePkg names removed" \
+    "IgnorePkg = libssc" "$CONF_A"
+if grep -q '^IgnorePkg = .*pipewire-pulse' "$CONF_A"; then
+    bad "audio IgnorePkg names were not removed when [elish] is enabled"
+else
+    pass "audio IgnorePkg names removed when [elish] is enabled"
+fi
 assert_contains "kernel IgnorePkg preserved" \
     "IgnorePkg = linux linux-headers linux-dtbs linux-docs" "$CONF_A"
 assert_contains "linux-mainline IgnorePkg preserved" \
@@ -328,7 +336,7 @@ else
     bad "ELISH_ENABLE_REPO=0 modified pacman.conf"
 fi
 assert_contains "ELISH_ENABLE_REPO=0 keeps local IgnorePkg" \
-    "IgnorePkg = libssc iio-sensor-proxy libgtop" "$TB/etc/pacman.conf"
+    "$LOCAL_IGNORE_LINE" "$TB/etc/pacman.conf"
 
 # 5c) auto without server and without key leaves pacman.conf untouched
 TC=$(new_tree tree-c)
@@ -354,7 +362,9 @@ else
     bad "auto with key did not insert [elish] before [core]"
 fi
 assert_not_contains "auto with key removes local IgnorePkg" \
-    "IgnorePkg = libssc iio-sensor-proxy libgtop" "$TD/etc/pacman.conf"
+    "$LOCAL_IGNORE_LINE" "$TD/etc/pacman.conf"
+assert_not_contains "auto with key removes all local IgnorePkg names" \
+    "IgnorePkg = libssc" "$TD/etc/pacman.conf"
 
 # 5e) legacy ELISH_PKG_REPO_URL appends /aarch64
 TE=$(new_tree tree-e)
@@ -363,7 +373,7 @@ run_apply_repo "$TE" ELISH_PKG_REPO_URL="https://example.invalid/elish-pacman" \
 assert_contains "legacy URL resolves /aarch64 Server" \
     "Server = https://example.invalid/elish-pacman/aarch64" "$TE/etc/pacman.conf"
 assert_contains "static pacman.conf keeps local IgnorePkg untouched" \
-    "IgnorePkg = libssc iio-sensor-proxy libgtop" "$STATIC_CONF"
+    "$LOCAL_IGNORE_LINE" "$STATIC_CONF"
 
 # 5f) install_keyring_setup auto-detects elish-repo.key fingerprint even when
 # HOME and GNUPGHOME are unwritable/nonexistent (e.g. sudo env FAKEROOTKEY=1 on CI)
