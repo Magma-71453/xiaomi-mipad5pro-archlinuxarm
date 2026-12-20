@@ -13,3 +13,14 @@
 0005-drm-msm-dsi-publish-hdr-capabilities.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch: the description lives in docs/findings/kernel.md, not in the file header
 0006-drm-msm-dpu-tone-map-pq-for-bt2020.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch: the description lives in docs/findings/kernel.md, not in the file header
 0006-drm-msm-dpu-tone-map-pq-for-bt2020.patch|WARNING|line length of 132 exceeds 100 columns|9-entry BT.2020 matrix row, splitting it hides the row structure
+0017-cs35l41-pup-timeout-diag.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch ported from arch4elish: PUP timeout register diagnostics only, rationale in docs/audio.md
+0018-cs35l41-disable-runtime-hibernate.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch ported from arch4elish: the hibernate workaround rationale lives in docs/audio.md
+0020-sm8250-cs35l41-fix-fe-be-bitwidth.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch ported from arch4elish: the FE/BE bitwidth fix is described in docs/audio.md
+0021-sm8250-q6asm-expose-s32le-for-msb24.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch ported from arch4elish: the S32_LE/S24_LE format fixup is described in docs/audio.md
+0022-qcom-qseecom-tee-driver.patch|WARNING|added, moved or deleted file(s), does MAINTAINERS need updating?|MAINTAINERS gains the QUALCOMM QSEECOM TEE DRIVER section in this same patch; checkpatch emits its reminder on any file addition
+0023-goodix-fp-spi-driver.patch|WARNING|added, moved or deleted file(s), does MAINTAINERS need updating?|ported arch4elish Goodix driver; the board-specific driver has no mainline MAINTAINERS section
+0023-goodix-fp-spi-driver.patch|WARNING|DT binding docs and includes should be a separate patch. See: Documentation/devicetree/bindings/submitting-patches.rst|port keeps the reference driver + binding + elish DT enablement together as one reviewable patch
+0023-goodix-fp-spi-driver.patch|WARNING|Missing or malformed SPDX-License-Identifier tag in line 1|documentation RST file ported from arch4elish has no SPDX header; kept unchanged
+0024-fp-debug.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch ported from arch4elish: the diagnostic module parameter is described in docs/fingerprint.md
+0025-elish-fpc-qsee-hw.patch|WARNING|added, moved or deleted file(s), does MAINTAINERS need updating?|ported arch4elish FPC electrical interface; the board-specific driver has no mainline MAINTAINERS section
+0025-elish-fpc-qsee-hw.patch|WARNING|DT binding docs and includes should be a separate patch. See: Documentation/devicetree/bindings/submitting-patches.rst|port keeps the reference FPC driver + binding + elish DT enablement together as one reviewable patch

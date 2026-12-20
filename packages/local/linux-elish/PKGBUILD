@@ -26,7 +26,7 @@
 pkgbase=linux-elish
 pkgname=('linux-elish' 'linux-elish-headers')
 pkgver=7.3.8
-pkgrel=13
+pkgrel=15
 pkgdesc="Mainline Linux kernel for the Xiaomi Mi Pad 5 Pro (xiaomi-elish, SM8250)"
 
 # elish-7.3.8 = mainline v7.3.8 + the sm8250-7.3.0 fork device delta.
@@ -167,6 +167,26 @@ prepare() {
 		error "CONFIG_CHARGER_QCOM_SMB2=y missing (SMB5/SMB2 charger)"
 		return 1
 	}
+	grep -qx 'CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE=y' .config || {
+		error "CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE=y missing (QSEECOM shared-memory bridge)"
+		return 1
+	}
+	grep -qx 'CONFIG_QCOM_QSEECOM=y' .config || {
+		error "CONFIG_QCOM_QSEECOM=y missing (Qualcomm QSEECOM interface)"
+		return 1
+	}
+	grep -qx 'CONFIG_TEE_QSEECOM=y' .config || {
+		error "CONFIG_TEE_QSEECOM=y missing (QSEECOM TEE driver)"
+		return 1
+	}
+	grep -qx 'CONFIG_INPUT_GOODIX_FP_SPI=y' .config || {
+		error "CONFIG_INPUT_GOODIX_FP_SPI=y missing (Goodix GF3626 fingerprint driver)"
+		return 1
+	}
+	grep -qx 'CONFIG_FPC_QSEE_HW=y' .config || {
+		error "CONFIG_FPC_QSEE_HW=y missing (FPC QSEE power/reset interface)"
+		return 1
+	}
 }
 
 build() {
@@ -203,12 +223,14 @@ package_linux-elish() {
 	fi
 	rm -f "$pkgdir/usr/lib/modules/$_krel/"{build,source}
 
-	# Both panel variants: the tablet ships CSOT and BOE panels under one DT
-	# family and a single image has to boot either.
-	install -Dm644 "$prebuilt"/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb \
-		"$pkgdir/boot/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb"
-	install -Dm644 "$prebuilt"/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb \
-		"$pkgdir/boot/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb"
+	# Both panel variants and both fingerprint variants (Goodix GF3626 and FPC
+	# QSEE): the tablet ships CSOT and BOE panels under one DT family, and the
+	# fingerprint rail differs (L10A 3.0 V vs L4C 1.8 V), so each has its own DT.
+	local dtb
+	for dtb in csot boe csot-fpc boe-fpc; do
+		install -Dm644 "$prebuilt/dtbs/qcom/sm8250-xiaomi-elish-$dtb.dtb" \
+			"$pkgdir/boot/dtbs/qcom/sm8250-xiaomi-elish-$dtb.dtb"
+	done
 
 	# The package owns the module tree, but the bootloader starts
 	# /vmlinuz-linux-elish from the ESP and mkinitcpio reads it as ALL_kver.

@@ -44,7 +44,7 @@ else
     head -c 262144 /dev/urandom > "$WORK/boot/vmlinuz-linux-elish"
     head -c 65536 /dev/urandom | gzip -n -9 > "$WORK/boot/initramfs-linux-elish.img"
     head -c 32768 /dev/urandom | gzip -n -9 > "$WORK/boot/initramfs-linux-elish-fallback.img"
-    for panel in csot boe; do
+    for panel in csot boe csot-fpc boe-fpc; do
         { printf '\xd0\x0d\xfe\xed'; printf '\x00\x00\x00\x40'; head -c 56 /dev/zero; } \
             > "$WORK/boot/dtbs/qcom/sm8250-xiaomi-elish-$panel.dtb"
     done
@@ -106,8 +106,12 @@ else
             MTOOLS_SKIP_CHECK=1 mdir -i "$img" ::/loader/entries > "$WORK/entries-$panel.log" 2>&1
             for entry in arch-elish-csot.conf arch-elish-csot-debug.conf \
                          arch-elish-csot-fallback.conf \
+                         arch-elish-csot-fpc.conf arch-elish-csot-fpc-debug.conf \
+                         arch-elish-csot-fpc-fallback.conf \
                          arch-elish-boe.conf arch-elish-boe-debug.conf \
-                         arch-elish-boe-fallback.conf; do
+                         arch-elish-boe-fallback.conf \
+                         arch-elish-boe-fpc.conf arch-elish-boe-fpc-debug.conf \
+                         arch-elish-boe-fpc-fallback.conf; do
                 if grep -qi -- "$entry" "$WORK/entries-$panel.log"; then
                     pass "esp-$panel carries $entry"
                 else
@@ -115,8 +119,8 @@ else
                 fi
             done
             MTOOLS_SKIP_CHECK=1 mtype -i "$img" ::/loader/loader.conf > "$WORK/loader-$panel.conf" 2>/dev/null
-            assert_contains "esp-$panel loader.conf defaults to the $panel entry" \
-                "default arch-elish-$panel.conf" "$WORK/loader-$panel.conf"
+            assert_contains "esp-$panel loader.conf defaults to the $panel FPC entry" \
+                "default arch-elish-$panel-fpc.conf" "$WORK/loader-$panel.conf"
             assert_contains "esp-$panel loader.conf sets timeout 3" "timeout 3" "$WORK/loader-$panel.conf"
             assert_contains "esp-$panel loader.conf sets console-mode max" "console-mode max" "$WORK/loader-$panel.conf"
             assert_contains "esp-$panel loader.conf disables the editor" "editor no" "$WORK/loader-$panel.conf"

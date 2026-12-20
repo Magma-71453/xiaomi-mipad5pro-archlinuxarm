@@ -14,7 +14,7 @@
 # Usage:
 #   make-esp-image.sh --boot-dir <dir> --efi <file> --out-dir <dir>
 #                     [--size-mib 384] [--panel both|csot|boe]
-#                     [--cmdline <string>] [--help]
+#                     [--fp-variant fpc|goodix] [--cmdline <string>] [--help]
 #
 # --boot-dir  directory holding vmlinuz-linux-elish (or Image),
 #             BOTH initramfs-linux-elish.img and initramfs-linux-elish-fallback.img,
@@ -22,6 +22,8 @@
 #             the loader entries point at those files, so an ESP built without
 #             them cannot boot.
 # --efi       systemd-boot aarch64 binary (BOOTAA64.EFI)
+# --fp-variant  default fingerprint DT/entry: fpc (default) or goodix; both
+#               variants and both panels are always included in the image
 # =============================================================================
 set -euo pipefail
 
@@ -40,6 +42,7 @@ EFI_BIN=""
 OUT_DIR=""
 SIZE_MIB=384
 PANEL="both"
+FP_VARIANT="${FP_VARIANT:-fpc}"
 # Default kernel cmdline: scripts/lib/boot-cmdline (shared with make-bootimg.py
 # and build-uboot.sh so the three generators cannot drift apart).
 # shellcheck source=lib/boot-cmdline
@@ -49,7 +52,7 @@ LABEL="ELISH_ESP"
 usage() { cat <<'EOF'
 usage: make-esp-image.sh --boot-dir <dir> --efi <file> --out-dir <dir>
                          [--size-mib 384] [--panel both|csot|boe]
-                         [--cmdline <string>] [--help]
+                         [--fp-variant fpc|goodix] [--cmdline <string>] [--help]
 
   --boot-dir   vmlinuz-linux-elish (or Image), initramfs-linux-elish{,-fallback}.img,
                dtbs/qcom/*.dtb; both initramfs files are required
@@ -59,6 +62,8 @@ usage: make-esp-image.sh --boot-dir <dir> --efi <file> --out-dir <dir>
                needs >= 320: 256 MiB leaves fewer than 65525 clusters and the
                BPB check rejects it)
   --panel      both (default), csot or boe
+  --fp-variant fpc (default) or goodix: which fingerprint DT the panel's
+               daily/default entry boots; both variants are always shipped
   --cmdline    kernel command line for the loader entries
   --help       this text
 
@@ -77,6 +82,7 @@ while [ $# -gt 0 ]; do
     --out-dir)  OUT_DIR="${2:?}"; shift 2 ;;
     --size-mib) SIZE_MIB="${2:?}"; shift 2 ;;
     --panel)    PANEL="${2:?}"; shift 2 ;;
+    --fp-variant) FP_VARIANT="${2:?}"; shift 2 ;;
     --cmdline)  CMDLINE="${2:?}"; shift 2 ;;
     -h|--help)  usage; exit 0 ;;
     *) echo "[make-esp-image] unknown arg: $1" >&2; usage >&2; exit 2 ;;
@@ -89,6 +95,7 @@ stage() { STAGE="$1"; log "==== stage: $1 ===="; }
 
 [ -n "$BOOT_DIR" ] && [ -n "$EFI_BIN" ] && [ -n "$OUT_DIR" ] || { usage >&2; die "--boot-dir, --efi and --out-dir are required"; }
 case "$PANEL" in both|csot|boe) ;; *) die "--panel must be both, csot or boe (got $PANEL)" ;; esac
+case "$FP_VARIANT" in fpc|goodix) ;; *) die "--fp-variant must be fpc or goodix (got $FP_VARIANT)" ;; esac
 case "$SIZE_MIB" in ''|*[!0-9]*) die "--size-mib must be a number" ;; esac
 # FAT32 needs >= 65525 clusters. With 4096-byte sectors and one sector per
 # cluster, 256 MiB yields only 65408 clusters (mkfs.fat produces a volume the
@@ -109,7 +116,7 @@ done
 [ -n "$KERNEL" ] || die "no kernel in $BOOT_DIR (expected vmlinuz-linux-elish or Image)"
 
 DTBS=()
-for p in csot boe; do
+for p in csot boe csot-fpc boe-fpc; do
   d="$BOOT_DIR/dtbs/qcom/sm8250-xiaomi-elish-$p.dtb"
   [ -f "$d" ] || die "missing dtb: $d"
   DTBS+=("$d")
@@ -295,10 +302,15 @@ PY
   # driver U-Boot and systemd-boot will use.
   local must=(/EFI/BOOT/BOOTAA64.EFI /loader/loader.conf /vmlinuz-linux-elish
               /dtbs/qcom/sm8250-xiaomi-elish-csot.dtb /dtbs/qcom/sm8250-xiaomi-elish-boe.dtb
+              /dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb /dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb
               /loader/entries/arch-elish-csot.conf /loader/entries/arch-elish-csot-debug.conf
               /loader/entries/arch-elish-csot-fallback.conf
+              /loader/entries/arch-elish-csot-fpc.conf /loader/entries/arch-elish-csot-fpc-debug.conf
+              /loader/entries/arch-elish-csot-fpc-fallback.conf
               /loader/entries/arch-elish-boe.conf /loader/entries/arch-elish-boe-debug.conf
-              /loader/entries/arch-elish-boe-fallback.conf)
+              /loader/entries/arch-elish-boe-fallback.conf
+              /loader/entries/arch-elish-boe-fpc.conf /loader/entries/arch-elish-boe-fpc-debug.conf
+              /loader/entries/arch-elish-boe-fpc-fallback.conf)
   local f
   for f in "${must[@]}"; do
     mdir -i "$img" </dev/null "::${f}" >/dev/null 2>&1 ||
@@ -327,9 +339,13 @@ build_one() { # $1=panel
   cp -- "$KERNEL" "$work/vmlinuz-linux-elish"
   [ -n "$INITRD" ] && cp -- "$INITRD" "$work/initramfs-linux-elish.img"
   [ -n "$INITRD_FB" ] && cp -- "$INITRD_FB" "$work/initramfs-linux-elish-fallback.img"
-  cp -- "${DTBS[0]}" "${DTBS[1]}" "$work/dtbs/qcom/"
+  cp -- "${DTBS[@]}" "$work/dtbs/qcom/"
 
-  def="arch-elish-$panel.conf"
+  if [ "$FP_VARIANT" = fpc ]; then
+    def="arch-elish-$panel-fpc.conf"
+  else
+    def="arch-elish-$panel.conf"
+  fi
   write_loader_conf "$work/loader/loader.conf" "$def"
   local daily_opts debug_opts
   daily_opts="$(build_daily_cmdline)"
@@ -341,6 +357,12 @@ build_one() { # $1=panel
       "Arch Linux elish ($p panel, debug mode)" "/initramfs-linux-elish.img" "$p" "$debug_opts"
     write_entry "$work/loader/entries/arch-elish-$p-fallback.conf" \
       "Arch Linux elish ($p panel, fallback initramfs)" "/initramfs-linux-elish-fallback.img" "$p" "$daily_opts"
+    write_entry "$work/loader/entries/arch-elish-$p-fpc.conf" \
+      "Arch Linux elish ($p panel, FPC fingerprint)" "/initramfs-linux-elish.img" "$p-fpc" "$daily_opts"
+    write_entry "$work/loader/entries/arch-elish-$p-fpc-debug.conf" \
+      "Arch Linux elish ($p panel, FPC fingerprint, debug mode)" "/initramfs-linux-elish.img" "$p-fpc" "$debug_opts"
+    write_entry "$work/loader/entries/arch-elish-$p-fpc-fallback.conf" \
+      "Arch Linux elish ($p panel, FPC fingerprint, fallback initramfs)" "/initramfs-linux-elish-fallback.img" "$p-fpc" "$daily_opts"
   done
 
   # mtools ignores the geometry checks a 4K-sector FAT trips over; the actual

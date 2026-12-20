@@ -14,3 +14,12 @@
 0014-elish-charge-control.patch
 0015-elish-charge-bypass.patch
 0016-elish-fuel-gauge-instant-current.patch
+0017-cs35l41-pup-timeout-diag.patch
+0018-cs35l41-disable-runtime-hibernate.patch
+0019-cs35l41-ignore-pdn-done-timeout.patch
+0020-sm8250-cs35l41-fix-fe-be-bitwidth.patch
+0021-sm8250-q6asm-expose-s32le-for-msb24.patch
+0022-qcom-qseecom-tee-driver.patch
+0023-goodix-fp-spi-driver.patch
+0024-fp-debug.patch
+0025-elish-fpc-qsee-hw.patch

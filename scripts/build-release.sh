@@ -49,7 +49,7 @@
 # Kernel artifacts (checked by both paths - built or reused - and one error per
 # class before anything is packaged):
 #   kernel/Image, kernel/Image.gz, kernel/modules.tar.zst,
-#   kernel/dtbs/qcom/sm8250-xiaomi-elish-{csot,boe}.dtb  (each must exist)
+#   kernel/dtbs/qcom/sm8250-xiaomi-elish-{csot,boe,csot-fpc,boe-fpc}.dtb  (each must exist)
 #   kernel/config-<name> (exactly one, .sha256 sidecars excluded),
 #   kernel/linux-headers-<krel>.tar.zst (exactly one, and its <krel> must match)
 #   <MODROOT>/lib/modules/<krel>/modules.dep (exactly one release, modules.dep present)
@@ -195,7 +195,9 @@ discover_kernel_artifacts() {
     local f
     for f in Image Image.gz modules.tar.zst \
              dtbs/qcom/sm8250-xiaomi-elish-csot.dtb \
-             dtbs/qcom/sm8250-xiaomi-elish-boe.dtb; do
+             dtbs/qcom/sm8250-xiaomi-elish-boe.dtb \
+             dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb \
+             dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb; do
         [ -f "$KOUT/$f" ] || missing+=("$KOUT/$f")
     done
     shopt -s nullglob

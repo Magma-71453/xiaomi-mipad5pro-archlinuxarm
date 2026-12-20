@@ -46,6 +46,8 @@ kernel/Image|embedded
 kernel/Image.gz|embedded
 kernel/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb|embedded
 kernel/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb|embedded
+kernel/dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb|embedded
+kernel/dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb|embedded
 kernel/modules.tar.zst|embedded
 gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst|linux
 "

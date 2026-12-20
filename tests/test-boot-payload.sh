@@ -55,7 +55,7 @@ PY
 make_image_fixture "$WORK/boot/vmlinuz-linux-elish" 262144
 head -c 65536 /dev/urandom | gzip -n -9 > "$WORK/boot/initramfs-linux-elish.img"
 head -c 32768 /dev/urandom | gzip -n -9 > "$WORK/boot/initramfs-linux-elish-fallback.img"
-for panel in csot boe; do
+for panel in csot boe csot-fpc boe-fpc; do
     { printf '\xd0\x0d\xfe\xed'; printf '\x00\x00\x00\x40'; head -c 56 /dev/zero; } \
         > "$WORK/boot/dtbs/qcom/sm8250-xiaomi-elish-$panel.dtb"
 done
@@ -171,6 +171,8 @@ for f in boot/u-boot.img boot/esp-csot.img boot/esp-boe.img \
          kernel/Image kernel/Image.gz kernel/modules.tar.zst \
          kernel/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb \
          kernel/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb \
+         kernel/dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb \
+         kernel/dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb \
          gnome-rootfs/ArchLinux-aarch64-elish-gnome-rootfs.tar.zst; do
     printf 'fixture %s\n' "$f" > "$M/$f"
 done

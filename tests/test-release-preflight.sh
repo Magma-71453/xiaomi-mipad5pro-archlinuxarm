@@ -44,6 +44,8 @@ fixture() {
     : > "$k/Image"; : > "$k/Image.gz"; : > "$k/modules.tar.zst"
     : > "$k/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb"
     : > "$k/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb"
+    : > "$k/dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb"
+    : > "$k/dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb"
     : > "$k/config-7.2.0_git20261010"
     : > "$k/config-7.2.0_git20261010.sha256"
     : > "$k/linux-headers-7.2.0.tar.zst"
@@ -131,7 +133,9 @@ want=$(patchset_digest)
 fixture
 printf 'patchset %s\n' "$want" > "$WORK/repo/output/$DATE/kernel/elish-patchset"
 for f in Image Image.gz modules.tar.zst dtbs/qcom/sm8250-xiaomi-elish-csot.dtb \
-         dtbs/qcom/sm8250-xiaomi-elish-boe.dtb; do
+         dtbs/qcom/sm8250-xiaomi-elish-boe.dtb \
+         dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb \
+         dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb; do
     fixture
     printf 'patchset %s\n' "$want" > "$WORK/repo/output/$DATE/kernel/elish-patchset"
     rm -f "$WORK/repo/output/$DATE/kernel/$f"

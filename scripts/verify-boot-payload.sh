@@ -13,9 +13,9 @@
 #   * EFI/BOOT/BOOTAA64.EFI is an AArch64 PE image;
 #   * loader/loader.conf names an existing non-fallback default entry;
 #   * every entry names the kernel, the right initramfs (normal or fallback) and
-#     the right panel device tree, and boots root=PARTLABEL=linux rootfstype=f2fs;
+#     the right panel/fingerprint device tree, and boots root=PARTLABEL=linux rootfstype=f2fs;
 #   * both initramfs files are present and non-empty;
-#   * the kernel, both device trees, the EFI binary and both initramfs images
+#   * the kernel, all four device trees, the EFI binary and both initramfs images
 #     inside the ESP are byte-identical to the release tree, when it is given;
 #   * boot/u-boot.img is a valid Android boot image with an empty ramdisk and is
 #     the ONLY boot_b artifact; the kernel payload is embedded in the ESP.
@@ -195,8 +195,8 @@ field_of() { # $1=file $2=key
   awk -v key="$2" '$1 == key { sub(/^[^ \t]+[ \t]+/, ""); print; exit }' "$1"
 }
 
-check_entry() { # $1=img $2=entry basename $3=panel $4=normal|fallback|debug
-  local img=$1 entry=$2 panel=$3 kind=$4 src="$WORK/$2.txt"
+check_entry() { # $1=img $2=entry basename $3=panel $4=normal|fallback|debug [$5=dtb suffix]
+  local img=$1 entry=$2 panel=$3 kind=$4 suffix=${5:-} src="$WORK/$2.txt"
   local want_initrd="/initramfs-linux-elish.img"
   [ "$kind" = fallback ] && want_initrd="/initramfs-linux-elish-fallback.img"
   mtype -i "$img" "::/loader/entries/$entry" > "$src" 2>/dev/null \
@@ -211,8 +211,8 @@ check_entry() { # $1=img $2=entry basename $3=panel $4=normal|fallback|debug
     || die "$img: $entry names linux '$kernel', expected /vmlinuz-linux-elish"
   [ "$initrd" = "$want_initrd" ] \
     || die "$img: $entry names initrd '$initrd', expected $want_initrd"
-  [ "$dtb" = "/dtbs/qcom/sm8250-xiaomi-elish-$panel.dtb" ] \
-    || die "$img: $entry names devicetree '$dtb', expected the $panel device tree"
+  [ "$dtb" = "/dtbs/qcom/sm8250-xiaomi-elish-$panel$suffix.dtb" ] \
+    || die "$img: $entry names devicetree '$dtb', expected the $panel$suffix device tree"
   case " $options " in
     *" root=PARTLABEL=linux "*) ;;
     *) die "$img: $entry does not boot root=PARTLABEL=linux (options: $options)" ;;
@@ -278,12 +278,20 @@ check_image() { # $1=image [$2=expected size MiB]
            /initramfs-linux-elish.img /initramfs-linux-elish-fallback.img \
            /dtbs/qcom/sm8250-xiaomi-elish-csot.dtb \
            /dtbs/qcom/sm8250-xiaomi-elish-boe.dtb \
+           /dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb \
+           /dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb \
            /loader/entries/arch-elish-csot.conf \
            /loader/entries/arch-elish-csot-debug.conf \
            /loader/entries/arch-elish-csot-fallback.conf \
+           /loader/entries/arch-elish-csot-fpc.conf \
+           /loader/entries/arch-elish-csot-fpc-debug.conf \
+           /loader/entries/arch-elish-csot-fpc-fallback.conf \
            /loader/entries/arch-elish-boe.conf \
            /loader/entries/arch-elish-boe-debug.conf \
-           /loader/entries/arch-elish-boe-fallback.conf; do
+           /loader/entries/arch-elish-boe-fallback.conf \
+           /loader/entries/arch-elish-boe-fpc.conf \
+           /loader/entries/arch-elish-boe-fpc-debug.conf \
+           /loader/entries/arch-elish-boe-fpc-fallback.conf; do
     img_has "$img" "::$f" || die "$img: missing $f"
   done
   # The U-Boot image belongs to boot_b only. If it ever lands in the ESP, the
@@ -316,23 +324,29 @@ PY
   default=$(field_of "$WORK/$base.loader.conf" default)
   [ -n "$default" ] || die "$img: loader/loader.conf has no default entry"
   case "$default" in
-    arch-elish-csot.conf|arch-elish-boe.conf) ;;
-    *) die "$img: loader/loader.conf defaults to '$default', expected a panel entry (never the fallback)" ;;
+    arch-elish-csot.conf|arch-elish-csot-fpc.conf|arch-elish-boe.conf|arch-elish-boe-fpc.conf) ;;
+    *) die "$img: loader/loader.conf defaults to '$default', expected a panel daily entry (never debug/fallback)" ;;
   esac
   img_has "$img" "::/loader/entries/$default" \
     || die "$img: loader/loader.conf default '$default' does not exist"
   if [ "$base" = "esp-csot.img" ]; then
-    [ "$default" = "arch-elish-csot.conf" ] \
-      || die "$img: defaults to '$default', but the CSOT image must default to arch-elish-csot.conf"
+    case "$default" in
+      arch-elish-csot.conf|arch-elish-csot-fpc.conf) ;;
+      *) die "$img: defaults to '$default', but the CSOT image must default to arch-elish-csot.conf or arch-elish-csot-fpc.conf" ;;
+    esac
   elif [ "$base" = "esp-boe.img" ]; then
-    [ "$default" = "arch-elish-boe.conf" ] \
-      || die "$img: defaults to '$default', but the BOE image must default to arch-elish-boe.conf"
+    case "$default" in
+      arch-elish-boe.conf|arch-elish-boe-fpc.conf) ;;
+      *) die "$img: defaults to '$default', but the BOE image must default to arch-elish-boe.conf or arch-elish-boe-fpc.conf" ;;
+    esac
   fi
-  local panel
+  local panel fp
   for panel in csot boe; do
-    check_entry "$img" "arch-elish-$panel.conf" "$panel" normal
-    check_entry "$img" "arch-elish-$panel-debug.conf" "$panel" debug
-    check_entry "$img" "arch-elish-$panel-fallback.conf" "$panel" fallback
+    for fp in "" "-fpc"; do
+      check_entry "$img" "arch-elish-$panel$fp.conf" "$panel" normal "$fp"
+      check_entry "$img" "arch-elish-$panel$fp-debug.conf" "$panel" debug "$fp"
+      check_entry "$img" "arch-elish-$panel$fp-fallback.conf" "$panel" fallback "$fp"
+    done
   done
 
   stage "initramfs $base"
@@ -357,7 +371,7 @@ check_release() {
   local kref_img=$kernel/Image
   [ -f "$kref_img" ] || die "missing $kref_img"
   local panel d
-  for panel in csot boe; do
+  for panel in csot boe csot-fpc boe-fpc; do
     d=$kernel/dtbs/qcom/sm8250-xiaomi-elish-$panel.dtb
     [ -f "$d" ] || die "missing $d"
     check_fdt "$d"
@@ -428,7 +442,7 @@ PY
         || die "$img: $initrd does not match $boot/$initrd"
     done
     # device trees
-    for panel in csot boe; do
+    for panel in csot boe csot-fpc boe-fpc; do
       ref=$kernel/dtbs/qcom/sm8250-xiaomi-elish-$panel.dtb
       img_get "$img" "::/dtbs/qcom/sm8250-xiaomi-elish-$panel.dtb" \
         "$WORK/$(basename "$img").$panel.dtb" \
@@ -442,7 +456,7 @@ PY
         || die "$img: BOOTAA64.EFI does not match $boot/BOOTAA64.EFI"
     fi
   done
-  log "release match: kernel, both initramfs images and both device trees are the released bytes"
+  log "release match: kernel, both initramfs images and all four device trees are the released bytes"
 }
 
 # --------------------------------------------------------- manifest mapping --
@@ -514,7 +528,9 @@ check_manifest() { # $1=manifest file
     local need
     for need in kernel/Image kernel/Image.gz \
                 kernel/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb \
-                kernel/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb; do
+                kernel/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb \
+                kernel/dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb \
+                kernel/dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb; do
       [ -f "$dir/$need" ] || continue
       printf '%s\n' "${rels[@]}" | grep -Fxq "$need" \
         || die "$m: $need exists but has no MANIFEST row"

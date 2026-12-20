@@ -133,6 +133,14 @@ the CI `publish-pacman` and `build-full-image` gates do, and passed with 40
 findings all baselined, 0 new and 0 stale after both `cp-manager` lines were
 updated (an earlier clean run failed with 2 new / 2 stale).
 
+The 2026-12-20 speaker/fingerprint port expands the series to 25 patches
+(`0017`–`0025`) and four DTBs (Goodix + FPC for CSOT/BOE). On a fresh 7.3.8
+extraction all 25 patches apply at `--fuzz=0` (patchset
+`c4b7c91ab085921dd9a4999100e9aa0bd483a47670e807b0d94386211ec7cd7f`);
+`--dt-binding-check` passed for the two touched bindings (scoped via
+`DT_SCHEMA_FILES`), and `--dtbs-check` reported 80 findings, 80 baselined
+(20 per DTB), 0 new, 0 stale.
+
 ## Device status (2026-12-17)
 
 On the CSOT unit, the rebuilt 7.3.8 package (`linux-elish` `586b9f48…`, Image

@@ -103,7 +103,7 @@ stage preflight
 
 IMG="$KERNEL_OUT/Image"
 [ -f "$IMG" ] || die "missing $IMG — rebuild with scripts/build-kernel.sh (it exports Image next to Image.gz)"
-for d in csot boe; do
+for d in csot boe csot-fpc boe-fpc; do
   [ -f "$KERNEL_OUT/dtbs/qcom/sm8250-xiaomi-elish-$d.dtb" ] ||
     die "missing dtb: $KERNEL_OUT/dtbs/qcom/sm8250-xiaomi-elish-$d.dtb"
 done
@@ -156,7 +156,7 @@ mkdir -p "$PREBUILT/dtbs/qcom" "$PREBUILT/modinstall/lib/modules" "$STAGE_DIR"
 
 # Symlinks keep the staging tree cheap: the package() code only reads through.
 ln -sfn "$IMG" "$PREBUILT/Image"
-for d in csot boe; do
+for d in csot boe csot-fpc boe-fpc; do
   ln -sfn "$KERNEL_OUT/dtbs/qcom/sm8250-xiaomi-elish-$d.dtb" \
           "$PREBUILT/dtbs/qcom/sm8250-xiaomi-elish-$d.dtb"
 done
@@ -235,7 +235,7 @@ run_makepkg() {
   # Image and the DTBs are symlinks in the prebuilt tree; inside the chroot the
   # target has to be real bytes.
   install -m0644 "$(realpath "$IMG")" "$work/prebuilt/Image"
-  for d in csot boe; do
+  for d in csot boe csot-fpc boe-fpc; do
     install -m0644 "$(realpath "$KERNEL_OUT/dtbs/qcom/sm8250-xiaomi-elish-$d.dtb")" \
       "$work/prebuilt/dtbs/qcom/sm8250-xiaomi-elish-$d.dtb"
   done

@@ -54,6 +54,7 @@ MANIFEST="${MANIFEST:-$(dirname "$OUT_DIR")/MANIFEST.kernel}"
 LOG_FILE="${LOG_FILE:-$BUILD_DIR/build.log}"
 JOBS="${JOBS:-16}"
 ARCH="${ARCH:-arm64}"
+DTB_VARIANTS=(csot boe csot-fpc boe-fpc)
 # Tune for the Cortex-A77 performance cluster; the ISA baseline comes from the
 # kernel config (in-kernel -mcpu flags), so this stays portable to the A55s.
 ELISH_KCFLAGS="${ELISH_KCFLAGS:--mtune=cortex-a77}"
@@ -356,6 +357,39 @@ apply_patches() {
     ' "$SRC_DIR/drivers/media/i2c/ov8856.c" ||
       die "ov8856.c is missing ov8856_get_selection implementation or pad_ops wiring (patch 0011, bug.md B-202)"
   fi
+  if [ -f "$SRC_DIR/sound/soc/codecs/cs35l41.c" ]; then
+    grep -q 'static bool no_hibernate = true;' "$SRC_DIR/sound/soc/codecs/cs35l41.c" ||
+      die "cs35l41.c is missing the runtime-hibernate bypass (patch 0018, speaker wake fix)"
+    grep -q 'cs35l41_pup_diag' "$SRC_DIR/sound/soc/codecs/cs35l41.c" ||
+      die "cs35l41.c is missing the PUP timeout diagnostics (patch 0017, speaker bring-up)"
+    grep -q 'params_physical_width(params)' "$SRC_DIR/sound/soc/codecs/cs35l41.c" ||
+      die "cs35l41.c does not derive the ASP width from params_physical_width (patch 0020)"
+  fi
+  if [ -f "$SRC_DIR/sound/soc/qcom/qdsp6/q6asm-dai.c" ]; then
+    grep -q 'SNDRV_PCM_FORMAT_S32_LE' "$SRC_DIR/sound/soc/qcom/qdsp6/q6asm-dai.c" ||
+      die "q6asm-dai.c is missing the S32_LE FE format exposure (patch 0021, speaker PCM path)"
+  fi
+  if [ -f "$SRC_DIR/sound/soc/qcom/sm8250.c" ]; then
+    grep -q 'snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S24_LE)' "$SRC_DIR/sound/soc/qcom/sm8250.c" ||
+      die "sm8250.c is missing the S32_LE -> S24_LE BE fixup (patch 0021, CS35L41 TDM)"
+  fi
+  if [ -f "$SRC_DIR/drivers/tee/qseecom/core.c" ]; then
+    local qsee_file
+    for qsee_file in drivers/tee/qseecom/core.c drivers/misc/fpc_qsee_hw.c \
+                     drivers/input/misc/goodix_fp_spi.c; do
+      [ -f "$SRC_DIR/$qsee_file" ] ||
+        die "missing fingerprint kernel file: $qsee_file (patches 0022-0025)"
+    done
+    grep -q 'compatible = "goodix,gf3626"' \
+      "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi" ||
+      die "elish DTSI is missing the Goodix GF3626 fingerprint node (patch 0023)"
+    grep -q 'sm8250-xiaomi-elish-csot-fpc.dtb' \
+      "$SRC_DIR/arch/arm64/boot/dts/qcom/Makefile" ||
+      die "qcom DTS Makefile is missing the FPC panel DTBs (patch 0025)"
+    grep -q 'interrupts = <23 IRQ_TYPE_EDGE_BOTH>;' \
+      "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-fpc.dtsi" ||
+      die "FPC DTS must use IRQ_TYPE_EDGE_BOTH so finger lift is not missed (B-212)"
+  fi
 }
 
 # ------------------------------------------------------------------- 配置 ----
@@ -510,16 +544,22 @@ collect() {
   stage collect
   local img="$OBJ_DIR/arch/arm64/boot/Image.gz"
   local raw="$OBJ_DIR/arch/arm64/boot/Image"
-  local dboe="$OBJ_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-boe.dtb"
-  local dcsot="$OBJ_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-csot.dtb"
-  for f in "$img" "$raw" "$dboe" "$dcsot"; do [ -f "$f" ] || die "missing artifact: $f"; done
+  local v f
+  local -a dtbs=()
+  for f in "$img" "$raw"; do [ -f "$f" ] || die "missing artifact: $f"; done
+  for v in "${DTB_VARIANTS[@]}"; do
+    f="$OBJ_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-$v.dtb"
+    [ -f "$f" ] || die "missing artifact: $f"
+    dtbs+=("$f")
+  done
   mkdir -p "$OUT_DIR/dtbs/qcom"
   install -m0644 "$img"   "$OUT_DIR/Image.gz"
   # The uncompressed Image is the EFI-stub payload the linux-elish package ships
   # as /usr/lib/modules/<krel>/vmlinuz; it is not the same bytes as Image.gz.
   install -m0644 "$raw"   "$OUT_DIR/Image"
-  install -m0644 "$dboe"  "$OUT_DIR/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb"
-  install -m0644 "$dcsot" "$OUT_DIR/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb"
+  for i in "${!DTB_VARIANTS[@]}"; do
+    install -m0644 "${dtbs[$i]}" "$OUT_DIR/dtbs/qcom/sm8250-xiaomi-elish-${DTB_VARIANTS[$i]}.dtb"
+  done
   install -m0644 "$OBJ_DIR/.config" "$OUT_DIR/config-$CFG_REL_NAME"
   # Provenance for the delivered binaries: the patch set that was really applied
   # to this build (check-kernel-patches.sh --record). build-release.sh and CI can
@@ -530,7 +570,9 @@ collect() {
 
 write_checksums() {
   local files=(Image.gz Image dtbs/qcom/sm8250-xiaomi-elish-boe.dtb
-               dtbs/qcom/sm8250-xiaomi-elish-csot.dtb modules.tar.zst
+               dtbs/qcom/sm8250-xiaomi-elish-csot.dtb
+               dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb
+               dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb modules.tar.zst
                "linux-headers-$KREL.tar.zst" "config-$CFG_REL_NAME")
   [ -f "$OUT_DIR/elish-patchset" ] && files+=(elish-patchset)
   ( cd "$OUT_DIR" && sha256sum "${files[@]}" > SHA256SUMS )
@@ -548,6 +590,8 @@ write_manifest() {
                  "Image:embedded"
                  "dtbs/qcom/sm8250-xiaomi-elish-boe.dtb:embedded"
                  "dtbs/qcom/sm8250-xiaomi-elish-csot.dtb:embedded"
+                 "dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb:embedded"
+                 "dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb:embedded"
                  "modules.tar.zst:embedded"
                  "linux-headers-$KREL.tar.zst:-"
                  "config-$CFG_REL_NAME:-")
@@ -589,6 +633,8 @@ summary() {
   log "Image           $(stat -c%s "$OUT_DIR/Image") bytes  $(sha256sum "$OUT_DIR/Image" | cut -d' ' -f1)"
   log "dtb boe         $(stat -c%s "$OUT_DIR/dtbs/qcom/sm8250-xiaomi-elish-boe.dtb") bytes"
   log "dtb csot        $(stat -c%s "$OUT_DIR/dtbs/qcom/sm8250-xiaomi-elish-csot.dtb") bytes"
+  log "dtb boe-fpc     $(stat -c%s "$OUT_DIR/dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb") bytes"
+  log "dtb csot-fpc    $(stat -c%s "$OUT_DIR/dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb") bytes"
   log "modules.tar.zst $(stat -c%s "$OUT_DIR/modules.tar.zst") bytes"
   log "patchset        $(sed -n 's/^patchset //p' "$OUT_DIR/elish-patchset" 2>/dev/null || echo '<not recorded>') ($(grep -c '  .*\.patch$' "$OUT_DIR/elish-patchset" 2>/dev/null || echo 0) patches)"
   log "kernelrelease   $KREL"

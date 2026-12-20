@@ -243,15 +243,19 @@ mode_dtbinding() {
         return 0
     fi
     need_dt_tools
+    local schema_files
+    schema_files=$(printf '%s\n' "$touch" | paste -sd: -)
     log "dt_binding_check: bindings touched: $(printf '%s' "$touch" | tr '\n' ' ')"
-    make -C "$TREE" O="$OBJ" ARCH="$ARCH" LLVM=1 dt_binding_check
+    make -C "$TREE" O="$OBJ" ARCH="$ARCH" LLVM=1 \
+        DT_SCHEMA_FILES="$schema_files" dt_binding_check
 }
 
 mode_dtbs() {
     [ -n "$TREE" ] && [ -n "$OBJ" ] || die "--dtbs-check needs --tree and --obj"
     need_dt_tools
     if [ "${#DTBS[@]}" -eq 0 ]; then
-        DTBS=(qcom/sm8250-xiaomi-elish-csot.dtb qcom/sm8250-xiaomi-elish-boe.dtb)
+        DTBS=(qcom/sm8250-xiaomi-elish-csot.dtb qcom/sm8250-xiaomi-elish-boe.dtb
+              qcom/sm8250-xiaomi-elish-csot-fpc.dtb qcom/sm8250-xiaomi-elish-boe-fpc.dtb)
     fi
     [ -n "$BASELINE" ] || BASELINE="${KERNEL_DTBS_BASELINE:-$REPO_DIR/configs/kernel/dtbs-check-baseline.txt}"
     [ -f "$BASELINE" ] || die "dtbs baseline missing: $BASELINE"

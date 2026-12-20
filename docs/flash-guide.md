@@ -264,16 +264,19 @@ covers that unit and image only and is no evidence for BOE or another tablet.
 
 ## First boot
 
-- **ESP menu and panel selection:** `loader/loader.conf` uses `timeout 3`,
-  defaults to the Daily entry (`arch-elish-csot.conf` or
-  `arch-elish-boe.conf` for the selected image), and disables editing. The ESP
-  carries six entries: normal Daily, Debug Mode (`arch-elish-<panel>-debug.conf`,
-  cmdline-gated `elish.debug=1`), and fallback-initramfs
-  (`arch-elish-<panel>-fallback.conf`) for both CSOT and BOE. Debug Mode is
-  selected manually from the menu (Volume Up/Down); the default boots the Daily
-  entry. Pick the ESP image matching the panel marker from `/proc/cmdline`
+- **ESP menu, panel and fingerprint selection:** `loader/loader.conf` uses
+  `timeout 3`, defaults to the selected panel's FPC Daily entry
+  (`arch-elish-<panel>-fpc.conf`; `--fp-variant goodix` makes
+  `arch-elish-<panel>.conf` the default), and disables editing. Each ESP carries
+  both panels and both fingerprint variants — 12 entries: Goodix
+  (`arch-elish-<panel>*.conf`) and FPC (`arch-elish-<panel>-fpc*.conf`) Daily,
+  Debug Mode (`...-debug.conf`, cmdline-gated `elish.debug=1`) and
+  fallback-initramfs (`...-fallback.conf`) for CSOT and BOE. Debug Mode or the
+  other fingerprint variant is selected manually from the menu (Volume
+  Up/Down). Pick the ESP image matching the panel marker from `/proc/cmdline`
   (`42_02_0a` -> `esp-csot.img`, `35_02_0b` -> `esp-boe.img`); if the wrong panel
-  was flashed, reflash the matching ESP image.
+  was flashed, reflash the matching ESP image. On a Goodix unit, select
+  `arch-elish-<panel>.conf` or rebuild with `--fp-variant goodix`.
 - **First-boot F2FS auto-resize:** the initramfs `elish-f2fs-resize` hook waits
   for `/dev/disk/by-partlabel/linux`, runs an offline `fsck.f2fs` gate, and only
   if it passes runs `resize.f2fs -f -F` to grow the filesystem to the full
