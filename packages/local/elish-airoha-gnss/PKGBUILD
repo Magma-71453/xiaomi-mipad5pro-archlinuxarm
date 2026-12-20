@@ -2,26 +2,44 @@
 #
 # The daemon powers the receiver through /dev/airoha_gps, reads NMEA from
 # /dev/ttyHS1 and serves it on a Unix socket consumed by GeoClue's
-# [network-nmea] nmea-socket source. Proprietary AG3335 firmware blobs are not
-# part of this package; they live under /usr/lib/firmware/airoha and are
-# extracted locally from the device's Android vendor partition.
+# [network-nmea] nmea-socket source. The package carries the proprietary
+# AG3335 firmware images under /usr/lib/firmware/airoha/ so a fresh install
+# can provision an unprogrammed GNSS chip automatically; the blobs are
+# downloaded from a pinned public vendor mirror during the build and are
+# never tracked in the repository.
 pkgname=elish-airoha-gnss
 pkgver=1.0.0
-pkgrel=1
-pkgdesc="Airoha AG3335 GNSS power, firmware helper and NMEA service for elish"
+pkgrel=2
+pkgdesc="Airoha AG3335 GNSS power, firmware helper, firmware and NMEA service for elish"
 arch=('aarch64')
 url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
-license=('GPL-3.0-or-later')
+license=('GPL-3.0-or-later' 'LicenseRef-proprietary')
+_commit=c4163907a263f4568b62ba1412f719b501cf7dab
 depends=('glibc')
 makedepends=('gcc')
+install='elish-airoha-gnss.install'
 source=('elish-airoha-gnss.c'
         'elish-airoha-gnss.service'
         'elish-airoha-gnss-sleep'
-        'LICENSE')
-sha256sums=('f2d276e63e6feb08e2a7a921a39bd6ef8d5447d8d5e97d25860f78fda714d2a5'
-            '40a9130c1f1a2742e8779869791785992cffb0f7287ed14e9fcea1637b4ed291'
+        '50-airoha-gps.conf'
+        'NOTICE'
+        'LICENSE'
+        'ag3335_bootloader.bin'
+        'gnss_config.bin'
+        'gnss_demo.bin'
+        'partition_table.bin'
+        'slave_da_UART.bin')
+sha256sums=('46bd4e3090e2ba4543caf0ce213f888602d18f89b14678f0271689dfda4d110a'
+            'e4888aa1731ac37e13b3712753ec01bd1885754424e3b6c2b0e77e4f0e6345ec'
             'd132de817343c4f5cd71c4a601ffb1c1718bf5809819aeb78e13099691548590'
-            '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986')
+            'cbd263528b1c817281f6096c77d725e8a206cbed46645baf36566d1c3456c41f'
+            '9efdd7e38eb4b9579ef83ade5037a99decf4187e3ce51e35cf1358688c7d8d2e'
+            '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'
+            '0abaa992be31353c2bb01dbef48e109c265e018d66c98939742ef2d5b3afb3c5'
+            '2545d1ae2c14b4913ea43f180f9ac860a19a6691a930ae90eb1f2b11ea653f4d'
+            'd045485c4314e57dbeb0d424ebe2a0aef548c6217f0ab188e7b189ae350f5728'
+            '338f033236fe90aff9e312caa37b65091018e682c13e75141739c7590d339a39'
+            'c879e296c91fc75ef818cf694c769537b356cbc4cd144473d80bd0f625d15528')
 
 build() {
   cd "$srcdir"
@@ -34,6 +52,14 @@ package() {
     "$pkgdir/usr/lib/systemd/system/elish-airoha-gnss.service"
   install -Dm755 "$srcdir/elish-airoha-gnss-sleep" \
     "$pkgdir/usr/lib/systemd/system-sleep/elish-airoha-gnss"
+  install -Dm644 "$srcdir/50-airoha-gps.conf" \
+    "$pkgdir/etc/geoclue/conf.d/50-airoha-gps.conf"
+  for f in ag3335_bootloader.bin gnss_config.bin gnss_demo.bin \
+           partition_table.bin slave_da_UART.bin; do
+    install -Dm644 "$srcdir/$f" "$pkgdir/usr/lib/firmware/airoha/$f"
+  done
   install -Dm644 "$srcdir/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/NOTICE" \
+    "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
 }

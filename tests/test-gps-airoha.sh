@@ -266,6 +266,90 @@ finally:
         proc.kill()
     os.close(master); os.close(slave)
 print("ok  --no-write completes BROM/DA handshake and flash report without writes")
+def serve_brom_provision(master, da, part, boot, demo, cfg):
+    assert read_exact(master, 1) == b"\xa0"; write_master(master, b"\x5f")
+    assert read_exact(master, 1) == b"\x0a"; write_master(master, b"\xf5")
+    assert read_exact(master, 1) == b"\x50"; write_master(master, b"\xaf")
+    assert read_exact(master, 1) == b"\x05"; write_master(master, b"\xfa")
+    assert read_exact(master, 1) == b"\xd2"; write_master(master, b"\xd2")
+    w = read_exact(master, 4); write_master(master, w)
+    w = read_exact(master, 4); write_master(master, w)
+    write_master(master, b"\x00\x00")
+    w = read_exact(master, 2); write_master(master, w)
+    write_master(master, b"\x00\x00")
+    assert read_exact(master, 1) == b"\xd7"; write_master(master, b"\xd7")
+    w = read_exact(master, 4); write_master(master, w)
+    ln = read_exact(master, 4); write_master(master, ln)
+    w = read_exact(master, 4); write_master(master, w)
+    write_master(master, b"\x00\x00")
+    payload = read_exact(master, int.from_bytes(ln, "big"))
+    assert payload == da
+    csum = 0
+    for i in range(0, len(da), 2):
+        csum ^= da[i] | (da[i + 1] << 8) if i + 1 < len(da) else da[i]
+    write_master(master, csum.to_bytes(2, "big") + b"\x00\x00")
+    assert read_exact(master, 1) == b"\xd5"; write_master(master, b"\xd5")
+    w = read_exact(master, 4); write_master(master, w)
+    write_master(master, b"\x00\x00")
+    for byte in b"\xc0\x0c\x3f\xf3":
+        write_master(master, bytes([byte]))
+        assert read_exact(master, 1) == bytes([byte ^ 0xff])
+    write_master(master, b"\x5a")
+    assert read_exact(master, 1) == b"\x00"; write_master(master, b"\x69\x69")
+    assert read_exact(master, 2) == b"\x5a\x00"; write_master(master, b"\x69")
+    assert read_exact(master, 1) == b"\x5a"; write_master(master, b"\x69")
+    assert read_exact(master, 1) == b"\x5a"
+    assert read_exact(master, 1) == b"\xc0"; write_master(master, b"\xc0")
+    assert read_exact(master, 1) == b"\x5a"; write_master(master, b"\x5a\x69")
+    assert read_exact(master, 1) == b"\x5a"
+    report = struct.pack(">HHHIII", 0x00ef, 0x0060, 0x0016, 0,
+                         0x08000000, 0x00400000)
+    write_master(master, report + b"\x5a")
+    assert read_exact(master, 1) == b"\x5a"
+    assert read_exact(master, 2) == b"\xd4\x00"
+    assert read_exact(master, 4) == struct.pack(">I", 0x08000000)
+    assert read_exact(master, 4) == struct.pack(">I", 0x00400000)
+    write_master(master, b"\x5a\x5a")
+    for v in range(1, 100):
+        write_master(master, struct.pack(">I", 0x00000BCD) + bytes([v]))
+        assert read_exact(master, 1) == b"\x5a"
+    write_master(master, struct.pack(">I", 0) + b"\x64")
+    assert read_exact(master, 1) == b"\x5a"
+    write_master(master, b"\x5a")
+
+    def check_image(addr, blob, bootloader):
+        total = (len(blob) + 4095) // 4096 * 4096
+        padded = blob + b"\xff" * (total - len(blob))
+        assert read_exact(master, 1) == b"\xb2"
+        assert read_exact(master, 4) == struct.pack(">I", addr)
+        assert read_exact(master, 4) == struct.pack(">I", total)
+        assert read_exact(master, 4) == struct.pack(">I", 4096)
+        write_master(master, b"\x5a\x5a")
+        whole = 0
+        for off in range(0, total, 4096):
+            pkt = read_exact(master, 4096)
+            assert pkt == padded[off:off + 4096], f"bad payload at {off:#x}"
+            got = read_exact(master, 4)
+            want = sum(pkt) & 0xffffffff
+            assert got == struct.pack(">I", want)
+            whole = (whole + want) & 0xffffffff
+            if off + 4096 == total:
+                write_master(master, b"\x69\x5a")
+            else:
+                write_master(master, b"\x69")
+        assert read_exact(master, 4) == struct.pack(">I", whole)
+        write_master(master, b"\x5a")
+        assert read_exact(master, 1) == (b"\x5a" if bootloader else b"\xa5")
+        write_master(master, b"\x5a")
+
+    check_image(0x08000000, part, False)
+    check_image(0x08003000, boot, True)
+    check_image(0x08013000, demo, False)
+    check_image(0x083ff000, cfg, False)
+    assert read_exact(master, 1) == b"\xdb"
+    assert read_exact(master, 2) == b"\x00\x05"
+    write_master(master, b"\x5a")
+
 # 7. provision --confirm-write --format writes all images and pads to 4K
 fwdir = tmp / "fw3"
 fwdir.mkdir()
@@ -380,6 +464,63 @@ finally:
     os.close(master); os.close(slave)
 print("ok  provision writes partition table, bootloader, firmware and config")
 
+# 8. --ensure-firmware skips flash writes when the firmware is already running
+master, tty, slave = open_pty()
+proc = subprocess.Popen(
+    [binary, "--ensure-firmware", "--no-power", "--tty", tty,
+     "--firmware-dir", str(fwdir)],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+try:
+    buf = b""
+    end = time.time() + 4
+    while b"$PAIR382,1*2E\r\n" not in buf and time.time() < end:
+        r, _, _ = select.select([master], [], [], 0.1)
+        if r:
+            buf += os.read(master, 4096)
+    assert b"$PAIR382,1*2E\r\n" in buf, f"missing wake command: {buf!r}"
+    write_master(master, b"$PAIR001,382,0*32\r\n")
+    rc = proc.wait(timeout=5)
+    err = proc.stderr.read()
+    assert rc == 0, f"ensure-firmware exit {rc}: {err}"
+    assert "already running" in err and "no flash write needed" in err, err
+finally:
+    if proc.poll() is None:
+        proc.kill()
+    os.close(master); os.close(slave)
+print("ok  --ensure-firmware skips flash writes when firmware is running")
+
+# 9. --ensure-firmware auto-provisions when the chip is stuck in BROM
+master, tty, slave = open_pty()
+proc = subprocess.Popen(
+    [binary, "--ensure-firmware", "--no-power", "--tty", tty,
+     "--firmware-dir", str(fwdir)],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+try:
+    buf = b""
+    end = time.time() + 6
+    idx = -1
+    while time.time() < end:
+        r, _, _ = select.select([master], [], [], 0.1)
+        if r:
+            buf += os.read(master, 4096)
+        if b"\xa0" in buf:
+            idx = buf.index(b"\xa0")
+            break
+    assert idx >= 0, "no BROM probe after the 921600 wake failure"
+    write_master(master, b"\x5f")
+    serve_brom_provision(master, da, part, boot, demo, cfg)
+    rc = proc.wait(timeout=15)
+    err = proc.stderr.read()
+    assert rc == 0, f"ensure-firmware BROM exit {rc}: {err}"
+    assert "GNSS is in BROM" in err, err
+    assert "automatic GNSS firmware provisioning complete" in err, err
+    assert "firmware write complete" in err, err
+finally:
+    if proc.poll() is None:
+        proc.kill()
+    os.close(master); os.close(slave)
+print("ok  --ensure-firmware auto-provisions a BROM receiver")
+
 PY
 
 PAT="$REPO/configs/kernel/patches"
@@ -404,7 +545,18 @@ grep -q 'DEFAULT_BAUD.*921600' "$SRC" || fail "gnss helper default baud is not 9
 grep -qx 'CONFIG_AIROHA_GPS=y' "$REPO/configs/kernel/fragments/96-gps-airoha.config" || fail "missing gps config fragment"
 grep -qx 'CONFIG_AIROHA_GPS=y' "$REPO/configs/kernel/config-requirements" || fail "missing CONFIG_AIROHA_GPS requirement"
 grep -q 'serial1 = &uart5;' "$REPO/scripts/build-kernel.sh" || fail "build-kernel missing GPS guard"
-grep -q 'nmea-socket=/run/elish-airoha-gnss/nmea.sock' "$REPO/configs/rootfs/etc/geoclue/conf.d/50-airoha-gps.conf" || fail "missing geoclue nmea socket drop-in"
+grep -q 'nmea-socket=/run/elish-airoha-gnss/nmea.sock' "$REPO/packages/local/elish-airoha-gnss/50-airoha-gps.conf" || fail "missing geoclue nmea socket drop-in"
+grep -q "ExecStartPre=-/usr/bin/elish-airoha-gnss --ensure-firmware" "$REPO/packages/local/elish-airoha-gnss/elish-airoha-gnss.service" || fail "service missing auto-provision pre-start"
+grep -q "install='elish-airoha-gnss.install'" "$REPO/packages/local/elish-airoha-gnss/PKGBUILD" || fail "PKGBUILD missing install script"
+grep -q "systemctl enable elish-airoha-gnss.service" "$REPO/packages/local/elish-airoha-gnss/elish-airoha-gnss.install" || fail "install script does not enable the service"
+for fw in ag3335_bootloader.bin gnss_config.bin gnss_demo.bin partition_table.bin slave_da_UART.bin; do
+    grep -q "$fw" "$REPO/packages/local/elish-airoha-gnss/PKGBUILD" || fail "PKGBUILD missing firmware $fw"
+done
+grep -q "web1n/proprietary_vendor_xiaomi_elish" "$REPO/scripts/build-local-pkgs.sh" || fail "build-local-pkgs missing pinned Airoha firmware source"
+grep -q 'usr/lib/firmware/airoha' "$REPO/packages/local/elish-airoha-gnss/PKGBUILD" || fail "PKGBUILD does not install the Airoha firmware tree"
+grep -q '/etc/geoclue/conf.d/50-airoha-gps.conf' "$REPO/packages/local/elish-airoha-gnss/PKGBUILD" || fail "PKGBUILD does not install the GeoClue drop-in"
+grep -q 'NOTICE' "$REPO/packages/local/elish-airoha-gnss/PKGBUILD" || fail "PKGBUILD missing firmware NOTICE"
+if [ -e "$REPO/configs/rootfs/etc/geoclue/conf.d/50-airoha-gps.conf" ]; then fail "GeoClue drop-in must be package-owned, not duplicated in rootfs overlay"; fi
 grep -q 'ExecStopPost=-/usr/bin/elish-airoha-gnss --power-off' "$REPO/packages/local/elish-airoha-gnss/elish-airoha-gnss.service" || fail "service missing power-off stop hook"
 grep -q 'systemctl stop elish-airoha-gnss.service' "$REPO/packages/local/elish-airoha-gnss/elish-airoha-gnss-sleep" || fail "sleep hook missing pre stop"
 grep -q '^geoclue$' "$REPO/configs/rootfs/packages.list" || fail "geoclue not listed explicitly"

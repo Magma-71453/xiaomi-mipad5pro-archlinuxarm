@@ -1969,6 +1969,11 @@ verify_rootfs_payload() {
   done
   grep -qx 'nmea-socket=/run/elish-airoha-gnss/nmea.sock' "$TREE/etc/geoclue/conf.d/50-airoha-gps.conf" \
     || die "GeoClue NMEA socket drop-in is missing nmea-socket"
+  for file in ag3335_bootloader.bin gnss_config.bin gnss_demo.bin \
+              partition_table.bin slave_da_UART.bin; do
+    [ -s "$TREE/usr/lib/firmware/airoha/$file" ] \
+      || die "missing packaged Airoha GNSS firmware /usr/lib/firmware/airoha/$file"
+  done
   [ -L "$TREE/etc/systemd/system/multi-user.target.wants/elish-airoha-gnss.service" ] \
     || die "elish-airoha-gnss.service is not enabled in multi-user.target.wants"
   [ "$(readlink "$TREE/etc/systemd/system/schedplace.service" 2>/dev/null)" = /dev/null ] \

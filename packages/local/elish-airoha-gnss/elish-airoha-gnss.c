@@ -9,9 +9,10 @@
  *   --probe       non-destructive NMEA/BROM probe across common baud rates
  *   --no-write    BROM/DA handshake and flash report only (never writes flash)
  *   --provision   write firmware files to the GNSS flash (needs --confirm-write)
+ *   --ensure-firmware  probe the receiver and auto-provision from BROM when blank
  *   --power-on / --power-off
  *
- * Firmware files are read from /usr/lib/firmware/airoha (not shipped here):
+ * Firmware files are installed under /usr/lib/firmware/airoha by the package:
  *   slave_da_UART.bin, ag3335_bootloader.bin, gnss_demo.bin, gnss_config.bin
  *
  * The BROM/DA download sequence follows the AG3335 upgrade protocol documented
@@ -66,6 +67,7 @@ enum mode {
 	MODE_PROBE,
 	MODE_NO_WRITE,
 	MODE_PROVISION,
+	MODE_ENSURE_FIRMWARE,
 	MODE_POWER_ON,
 	MODE_POWER_OFF,
 };
@@ -1344,6 +1346,136 @@ static int init_receiver(int fd)
 	return 0;
 }
 
+static int wake_probe(int fd)
+{
+	static const char wake[] = "$PAIR382,1*2E\r\n";
+	double deadline = now_seconds() + 2.5;
+
+	while (now_seconds() < deadline) {
+		if (write_all(fd, wake, sizeof(wake) - 1) < 0)
+			return -1;
+		if (wait_for_token(fd, "$PAIR001,382,0", 0.08))
+			return 0;
+	}
+	return -1;
+}
+
+static int brom_probe(int fd)
+{
+	unsigned char b;
+	double deadline = now_seconds() + 2.5;
+
+	while (now_seconds() < deadline) {
+		b = 0xa0;
+		if (write_all(fd, &b, 1) < 0)
+			return -1;
+		if (read_exact(fd, &b, 1, 100) == 0 && b == 0x5f)
+			return 0;
+	}
+	return -1;
+}
+
+static int ensure_firmware_mode(struct options *opts)
+{
+	struct options auto_opts;
+	int rc;
+
+	if (opts->power) {
+		power_fd = power_open(opts->power_dev);
+		if (power_fd < 0) {
+			log_msg("open %s: %s", opts->power_dev, strerror(errno));
+			return 1;
+		}
+	}
+	power_cycle(opts);
+	tty_fd = open_tty(opts->tty, opts->baud, opts->rtscts, true);
+	if (tty_fd < 0) {
+		log_msg("open %s at %d: %s", opts->tty, opts->baud, strerror(errno));
+		if (power_fd >= 0) {
+			if (opts->power)
+				(void)power_set(power_fd, false);
+			close(power_fd);
+			power_fd = -1;
+		}
+		return 1;
+	}
+	if (wake_probe(tty_fd) == 0) {
+		log_msg("GNSS firmware already running; no flash write needed");
+		close(tty_fd);
+		tty_fd = -1;
+		if (power_fd >= 0) {
+			if (opts->power && power_set(power_fd, false) < 0)
+				log_msg("power off failed: %s", strerror(errno));
+			close(power_fd);
+			power_fd = -1;
+		}
+		return 0;
+	}
+	close(tty_fd);
+	tty_fd = -1;
+	/* No 921600 wake ack: reset once and check whether the chip is sitting
+	 * in BROM at 115200. Only a confirmed BROM response permits a write. */
+	if (power_fd >= 0) {
+		if (opts->power) {
+			if (power_set(power_fd, false) < 0) {
+				log_msg("power off failed: %s", strerror(errno));
+				close(power_fd);
+				power_fd = -1;
+				return 1;
+			}
+			usleep(100000);
+			if (power_set(power_fd, true) < 0) {
+				log_msg("power on failed: %s", strerror(errno));
+				close(power_fd);
+				power_fd = -1;
+				return 1;
+			}
+		}
+	}
+	tty_fd = open_tty(opts->tty, 115200, opts->rtscts, true);
+	if (tty_fd < 0) {
+		log_msg("open %s at 115200: %s", opts->tty, strerror(errno));
+		if (power_fd >= 0) {
+			if (opts->power)
+				(void)power_set(power_fd, false);
+			close(power_fd);
+			power_fd = -1;
+		}
+		return 1;
+	}
+	if (brom_probe(tty_fd) != 0) {
+		log_msg("GNSS did not answer at 921600 or BROM 115200; leaving flash untouched");
+		close(tty_fd);
+		tty_fd = -1;
+		if (power_fd >= 0) {
+			if (opts->power)
+				(void)power_set(power_fd, false);
+			close(power_fd);
+			power_fd = -1;
+		}
+		return 1;
+	}
+	close(tty_fd);
+	tty_fd = -1;
+	if (power_fd >= 0) {
+		if (opts->power)
+			(void)power_set(power_fd, false);
+		close(power_fd);
+		power_fd = -1;
+	}
+	log_msg("GNSS is in BROM; automatically provisioning firmware from %s",
+		opts->firmware_dir);
+	auto_opts = *opts;
+	auto_opts.mode = MODE_PROVISION;
+	auto_opts.confirm_write = true;
+	auto_opts.format = true;
+	auto_opts.bootloader_only = false;
+	rc = download_mode(&auto_opts);
+	if (rc == 0)
+		log_msg("automatic GNSS firmware provisioning complete");
+	return rc;
+}
+
 static int daemon_mode(struct options *opts)
 {
 	struct daemon_state d;
@@ -1519,6 +1651,7 @@ static void usage(const char *prog)
 		"  --probe             probe baud rates for NMEA without writing flash\n"
 		"  --no-write          BROM/DA handshake and flash report only (no write)\n"
 		"  --provision         write AG3335 firmware files (requires --confirm-write)\n"
+		"  --ensure-firmware   probe receiver and auto-provision from BROM if blank\n"
 		"  --power-on          power the GNSS receiver on and exit\n"
 		"  --power-off         power the GNSS receiver off and exit\n"
 		"\n"
@@ -1587,6 +1720,8 @@ int main(int argc, char **argv)
 			opts.mode = MODE_NO_WRITE;
 		} else if (!strcmp(a, "--provision")) {
 			opts.mode = MODE_PROVISION;
+		} else if (!strcmp(a, "--ensure-firmware")) {
+			opts.mode = MODE_ENSURE_FIRMWARE;
 		} else if (!strcmp(a, "--power-on")) {
 			opts.mode = MODE_POWER_ON;
 		} else if (!strcmp(a, "--power-off")) {
@@ -1641,6 +1776,8 @@ int main(int argc, char **argv)
 	case MODE_NO_WRITE:
 	case MODE_PROVISION:
 		return download_mode(&opts);
+	case MODE_ENSURE_FIRMWARE:
+		return ensure_firmware_mode(&opts);
 	case MODE_POWER_ON:
 	case MODE_POWER_OFF:
 		power_fd = power_open(opts.power_dev);

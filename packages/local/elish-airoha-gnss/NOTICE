@@ -1,0 +1,9 @@
+The files under /usr/lib/firmware/airoha/ are proprietary Airoha AG3335
+firmware images extracted from the Xiaomi Pad 5 Pro (elish) vendor
+partition. They are not covered by the GPL-3.0-or-later license of the
+elish-airoha-gnss helper source.
+
+The package build downloads them from the pinned public mirror
+web1n/proprietary_vendor_xiaomi_elish commit
+c4163907a263f4568b62ba1412f719b501cf7dab and verifies the SHA-256
+sums recorded in PKGBUILD; the binaries are not tracked in this repository.

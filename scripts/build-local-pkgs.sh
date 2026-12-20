@@ -88,6 +88,21 @@ fetch_source() {
             tarball="$work/pulseaudio-$pkgver.tar.gz"
             url="https://gitlab.freedesktop.org/pulseaudio/pulseaudio/-/archive/77d25a1e613095bdf87a1d13b65e7c330565077a/pulseaudio-77d25a1e613095bdf87a1d13b65e7c330565077a.tar.gz"
             ;;
+        elish-airoha-gnss)
+            # Proprietary AG3335 vendor images; pinned in PKGBUILD via _commit and
+            # verified by makepkg against the PKGBUILD sha256sums. Never tracked.
+            [ -n "$commit" ] || { echo "error: elish-airoha-gnss needs _commit in its PKGBUILD" >&2; return 1; }
+            local base="https://raw.githubusercontent.com/web1n/proprietary_vendor_xiaomi_elish/$commit/proprietary/vendor/etc/gnss"
+            local f
+            for f in ag3335_bootloader.bin gnss_config.bin gnss_demo.bin \
+                     partition_table.bin slave_da_UART.bin; do
+                if [ ! -s "$work/$f" ]; then
+                    curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 120 \
+                        -o "$work/$f" "$base/$f"
+                fi
+            done
+            return 0
+            ;;
         *)
             return 0
             ;;
