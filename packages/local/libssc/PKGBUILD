@@ -1,11 +1,11 @@
 pkgname=libssc
 pkgver=0.4.4
-pkgrel=3
+pkgrel=4
 pkgdesc="Qualcomm Snapdragon Sensor Core library (elish: propagate open/close errors)"
 arch=(aarch64)
 url="https://codeberg.org/DylanVanAssche/libssc"
 license=(LGPL-2.1-or-later)
-depends=(glib2 libqmi protobuf-c libqrtr-glib)
+depends=(glib2 libqmi protobuf-c libqrtr-glib python python-gobject)
 makedepends=(meson ninja)
 source=("libssc-$pkgver.tar.gz" "libssc-error-propagation.patch")
 sha256sums=('716d6bd6b34d2d753060c6b54c9a87e34fae75b724c763bf9ef487efa3621587'

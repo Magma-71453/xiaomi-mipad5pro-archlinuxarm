@@ -2142,6 +2142,28 @@ mitigated and noted below.
   completed cleanly; final services are active and only the `fpcenu` loader
   unit is present.
 
+### B-215 — publish-pacman quality gate fails on undeclared libssc Python dependencies (2026-12-20)
+
+**Status:** fixed in `libssc 0.4.4-4`; local `--require-namcap` check passed; CI rerun pending.
+
+- Symptom: `publish-pacman` run `50629373353` built kernel and local packages
+  successfully, then failed in “Check local package quality and stage packages”
+  with `namcap libssc: libssc E: Dependency python-gobject detected and not
+  included` and `Dependency python detected and not included`.
+- Root cause: the local `libssc` PKGBUILD kept the upstream dependency list
+  (`glib2 libqmi protobuf-c libqrtr-glib`) while the package installs
+  `/usr/lib/python3.14/site-packages/ssc_server/*` and
+  `/usr/libexec/installed-tests/libssc/ssc-server`, which import `gi` and
+  standard Python modules. The `Dependency python detected...` allowlist entry
+  intended for kernel headers masked one error, but `python-gobject` failed
+  closed.
+- Fix: add `python` and `python-gobject` to `libssc` `depends`, bump
+  `pkgrel` to 4 (so the repository publishes a new asset), update the
+  `REPO-INFO` example, and add a `tests/run.sh` guard for the dependency line.
+- Verification: local `tests/run.sh` passes; `libssc 0.4.4-4` rebuilt and
+  `check-package-quality.sh --require-namcap` passes; the follow-up
+  `publish-pacman` run will be recorded here once complete.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |

@@ -390,6 +390,13 @@ PY
 
     # Audit #2: every source archive compiled into the shipped rootfs is pinned.
     local pkgbuild skips=0
+    if grep -q '^depends=.*python.*python-gobject' "$REPO/packages/local/libssc/PKGBUILD"; then
+        printf '  ok  libssc declares python and python-gobject for its packaged Python server/tests (B-215)\n'
+    else
+        printf '  FAIL libssc missing python/python-gobject runtime depends (B-215)\n'
+        rc=1
+    fi
+
     for pkgbuild in "$REPO"/packages/local/libssc/PKGBUILD "$REPO"/packages/local/iio-sensor-proxy/PKGBUILD; do
         if [ ! -f "$pkgbuild" ]; then
             printf '  FAIL missing %s\n' "${pkgbuild#$REPO/}"
