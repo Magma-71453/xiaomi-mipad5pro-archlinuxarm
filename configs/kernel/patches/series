@@ -23,3 +23,5 @@
 0023-goodix-fp-spi-driver.patch
 0024-fp-debug.patch
 0025-elish-fpc-qsee-hw.patch
+0026-gnss-airoha-gps-power.patch
+0027-elish-airoha-gps-dts.patch

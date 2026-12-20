@@ -26,7 +26,7 @@
 pkgbase=linux-elish
 pkgname=('linux-elish' 'linux-elish-headers')
 pkgver=7.3.8
-pkgrel=15
+pkgrel=18
 pkgdesc="Mainline Linux kernel for the Xiaomi Mi Pad 5 Pro (xiaomi-elish, SM8250)"
 
 # elish-7.3.8 = mainline v7.3.8 + the sm8250-7.3.0 fork device delta.
@@ -185,6 +185,30 @@ prepare() {
 	}
 	grep -qx 'CONFIG_FPC_QSEE_HW=y' .config || {
 		error "CONFIG_FPC_QSEE_HW=y missing (FPC QSEE power/reset interface)"
+		return 1
+	}
+	grep -qx 'CONFIG_AIROHA_GPS=y' .config || {
+		error "CONFIG_AIROHA_GPS=y missing (Airoha AG3335 GPS power controller)"
+		return 1
+	}
+	grep -qx 'CONFIG_SERIAL_QCOM_GENI=y' .config || {
+		error "CONFIG_SERIAL_QCOM_GENI=y missing (GENI UART for GPS)"
+		return 1
+	}
+	grep -qx 'CONFIG_SERIAL_QCOM_GENI_UART_PORTS=8' .config || {
+		error "CONFIG_SERIAL_QCOM_GENI_UART_PORTS=8 missing (uart5/ttyHS1 slot)"
+		return 1
+	}
+	grep -qx 'CONFIG_QCOM_GENI_SE=y' .config || {
+		error "CONFIG_QCOM_GENI_SE=y missing (GENI serial engine)"
+		return 1
+	}
+	grep -qx 'CONFIG_GNSS=m' .config || {
+		error "CONFIG_GNSS=m missing (GNSS subsystem modules)"
+		return 1
+	}
+	grep -qx 'CONFIG_GNSS_SERIAL=m' .config || {
+		error "CONFIG_GNSS_SERIAL=m missing (serial GNSS modules)"
 		return 1
 	}
 }

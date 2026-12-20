@@ -24,3 +24,7 @@
 0024-fp-debug.patch|WARNING|Missing commit description - Add an appropriate one|bare diff patch ported from arch4elish: the diagnostic module parameter is described in docs/fingerprint.md
 0025-elish-fpc-qsee-hw.patch|WARNING|added, moved or deleted file(s), does MAINTAINERS need updating?|ported arch4elish FPC electrical interface; the board-specific driver has no mainline MAINTAINERS section
 0025-elish-fpc-qsee-hw.patch|WARNING|DT binding docs and includes should be a separate patch. See: Documentation/devicetree/bindings/submitting-patches.rst|port keeps the reference FPC driver + binding + elish DT enablement together as one reviewable patch
+0026-gnss-airoha-gps-power.patch|WARNING|added, moved or deleted file(s), does MAINTAINERS need updating?|port adds the board-specific Airoha AG3335 power controller and its binding; no mainline MAINTAINERS section
+0026-gnss-airoha-gps-power.patch|WARNING|DT binding docs and includes should be a separate patch. See: Documentation/devicetree/bindings/submitting-patches.rst|port keeps the Airoha power driver and its binding together as one reviewable patch
+0027-elish-airoha-gps-dts.patch|WARNING|line length of 109 exceeds 100 columns|kept aligned with the existing uart6 interconnect properties
+0027-elish-airoha-gps-dts.patch|WARNING|line length of 103 exceeds 100 columns|kept aligned with the existing uart6 interconnect properties

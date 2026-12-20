@@ -390,6 +390,31 @@ apply_patches() {
       "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-fpc.dtsi" ||
       die "FPC DTS must use IRQ_TYPE_EDGE_BOTH so finger lift is not missed (B-212)"
   fi
+  if [ -f "$SRC_DIR/drivers/misc/airoha_gps.c" ]; then
+    grep -q 'airoha,ag3335-gps' "$SRC_DIR/drivers/misc/airoha_gps.c" ||
+      die "airoha_gps.c is missing the airoha,ag3335-gps match (patch 0026)"
+    grep -q 'uart5: serial@994000' \
+      "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250.dtsi" ||
+      die "sm8250.dtsi is missing the uart5 node at 0x994000 (patch 0027)"
+    grep -q 'qup_uart5_default' \
+      "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250.dtsi" ||
+      die "sm8250.dtsi is missing qup_uart5_default pinctrl (patch 0027)"
+    grep -q 'serial1 = &uart5;' \
+      "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi" ||
+      die "elish DTSI is missing serial1 = &uart5 for ttyHS1 (patch 0027)"
+    grep -q 'ldo-gpios = <&tlmm 46 GPIO_ACTIVE_HIGH>;' \
+      "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi" ||
+      die "elish DTSI is missing the Airoha GPS LDO GPIO46 (patch 0027)"
+    grep -q 'enable-gpios = <&tlmm 158 GPIO_ACTIVE_HIGH>;' \
+      "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi" ||
+      die "elish DTSI is missing the Airoha GPS enable GPIO158 (patch 0027)"
+    grep -q 'gps_clk_default: gps-clk-default-state' \
+      "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi" ||
+      die "elish DTSI is missing the PM8150 GPIO3 GNSS clock pinctrl (patch 0027)"
+    grep -q 'pinctrl-0 = <&gps_clk_default>;' \
+      "$SRC_DIR/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi" ||
+      die "elish airoha-gps node is missing pinctrl-0 gps_clk_default (patch 0027)"
+  fi
 }
 
 # ------------------------------------------------------------------- 配置 ----
@@ -423,6 +448,8 @@ configure() {
   bash "$REPO_DIR/scripts/check-kernel-config.sh" --config "$OBJ_DIR/.config" \
     --requirements "$REPO_DIR/configs/kernel/config-requirements" \
     || die "kernel config requirements failed ($REPO_DIR/configs/kernel/config-requirements)"
+  grep -qx 'CONFIG_SERIAL_QCOM_GENI_UART_PORTS=8' "$OBJ_DIR/.config" \
+    || die "CONFIG_SERIAL_QCOM_GENI_UART_PORTS=8 missing (uart5/ttyHS1 needs GENI UART slots)"
   touch "$stamp"
   log "config ready: $(grep -c '=y$' "$OBJ_DIR/.config") =y symbols"
 }
