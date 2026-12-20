@@ -123,10 +123,11 @@ stay untouched) and run:
 5. Always-active stereo-linked safety compressor (`-15 dB`, `4:1`) + 5 ms lookahead
    peak limiter (`-2 dBFS` ceiling), remaining active even when Audio X is bypassed
 
-Live control without restarting PipeWire uses `elish-speaker-dsp-ctl` (writing
-`~/.config/elish-speaker-dsp/config.json` and lock-free seqlock SHM at
-`$XDG_RUNTIME_DIR/elish-speaker-dsp.shm`), verified on host by
-`tests/test-speaker-dsp.sh` (device acoustic retest pending).
+Live control without restarting PipeWire uses the GTK4/Libadwaita GUI
+(`elish-speaker-dsp-app`, desktop entry `Speaker DSP` / `扬声器音效`) or the CLI
+`elish-speaker-dsp-ctl` (both share `~/.config/elish-speaker-dsp/config.json`
+and lock-free seqlock SHM at `$XDG_RUNTIME_DIR/elish-speaker-dsp.shm`),
+verified on host by `tests/test-speaker-dsp.sh` (device acoustic retest pending).
 
 ## Verification
 

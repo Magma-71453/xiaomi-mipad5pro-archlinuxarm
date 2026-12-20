@@ -5,11 +5,11 @@
 pkgname=elish-speaker-dsp
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="elish opt-in Audio X LADSPA speaker DSP, safety limiter, and live CLI control"
+pkgdesc="elish opt-in Audio X LADSPA speaker DSP, safety limiter, CLI and GTK4 GUI"
 arch=('aarch64')
 url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
 license=('MIT')
-depends=('glibc' 'python')
+depends=('glibc' 'python' 'python-gobject' 'glib2' 'gtk4' 'libadwaita')
 makedepends=('gcc')
 conflicts=('elish-speaker-compressor')
 provides=('elish-speaker-compressor')
@@ -18,12 +18,16 @@ source=('elish-speaker-dsp.c'
         'elish-speaker-dsp-ctl.h'
         '99-elish-speaker-dsp.conf'
         'elish-speaker-dsp-ctl'
+        'elish-speaker-dsp-app'
+        'org.elish.SpeakerDsp.desktop'
         'elish-speaker-dsp-restore.service'
         'LICENSE')
 sha256sums=('ee9ff9d6c4d26f6db4bdbebba20f53a9fc34c08945f0213327a0fa9158e68332'
             'cb32fd2e339a6271da42f3f6d1c98cd520c97d744aca43d0bf63cd6f118547b0'
             '4aade66e0eae1291763da2d680a7527885a34c2328b58d2c7dcbe23d2b95e257'
             '564a9cef7bb898277b18592bdd2173eaa14fc86df0881745fd104b070e850534'
+            '51ca563e14d7d728be0bc1ea22c0455a2fdefe5d8f42fde8d51a4f4eb3783e54'
+            '87b760679f19f61adb5f787ed8b2c291da9e444068f2af538a08dd897cb2fd3e'
             '27f50489502abf83ef9eab432b9d5146e46da7cb5947d845ed952b0cea14ef57'
             'b0d6774da8a5e85b4a6a17b28db8f25fb2f8bd5c1ab9252cdc8abeda92e83eee')
 
@@ -40,6 +44,10 @@ package() {
     "$pkgdir/etc/wireplumber/wireplumber.conf.d/99-elish-speaker-dsp.conf"
   install -Dm755 "$srcdir/elish-speaker-dsp-ctl" \
     "$pkgdir/usr/local/bin/elish-speaker-dsp-ctl"
+  install -Dm755 "$srcdir/elish-speaker-dsp-app" \
+    "$pkgdir/usr/local/bin/elish-speaker-dsp-app"
+  install -Dm644 "$srcdir/org.elish.SpeakerDsp.desktop" \
+    "$pkgdir/usr/share/applications/org.elish.SpeakerDsp.desktop"
   install -Dm644 "$srcdir/elish-speaker-dsp-restore.service" \
     "$pkgdir/usr/lib/systemd/user/elish-speaker-dsp-restore.service"
   install -dm755 "$pkgdir/usr/lib/systemd/user/default.target.wants"

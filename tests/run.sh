@@ -61,7 +61,8 @@ static_checks() {
                "$REPO"/configs/rootfs/usr/local/bin/elish-rotate \
                "$REPO"/packages/local/elish-charge-control/elish-charge-control \
                "$REPO"/packages/local/elish-charge-control/elish-charge-control-app \
-               "$REPO"/packages/local/elish-speaker-dsp/elish-speaker-dsp-ctl)
+               "$REPO"/packages/local/elish-speaker-dsp/elish-speaker-dsp-ctl \
+               "$REPO"/packages/local/elish-speaker-dsp/elish-speaker-dsp-app)
     for file in "${pys[@]}"; do
         [ -f "$file" ] || continue
         if PYTHONPYCACHEPREFIX="$BUILD_ROOT/pycache" python3 -m py_compile "$file"; then

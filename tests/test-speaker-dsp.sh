@@ -372,5 +372,55 @@ else
     fail "DSP signal-processing harness failed"
 fi
 
+# 6. GTK4/Libadwaita GUI headless model, SHM parity, and desktop entry checks
+APP="$PKG_DIR/elish-speaker-dsp-app"
+DESKTOP="$PKG_DIR/org.elish.SpeakerDsp.desktop"
+if [ -x "$APP" ] && [ -f "$DESKTOP" ] \
+    && grep -q '^Exec=/usr/local/bin/elish-speaker-dsp-app$' "$DESKTOP" \
+    && grep -q '^Name\[zh_CN\]=扬声器音效$' "$DESKTOP" \
+    && grep -q '^StartupWMClass=org.elish.SpeakerDsp$' "$DESKTOP"; then
+    ok "org.elish.SpeakerDsp.desktop and executable elish-speaker-dsp-app valid"
+else
+    fail "GUI app or desktop entry invalid"
+fi
+
+if python3 -B - "$APP" "$CTL" "$TMP/gui-cfg.json" "$TMP/gui.shm" <<'PY'; then
+import importlib.machinery, importlib.util, os, subprocess, json, sys
+
+app_path, ctl_path, cfg_p, shm_p = sys.argv[1:5]
+os.environ["ELISH_SPEAKER_DSP_CONFIG"] = cfg_p
+os.environ["ELISH_SPEAKER_DSP_SHM"] = shm_p
+os.environ["ELISH_SPEAKER_DSP_LANG"] = "zh"
+
+loader = importlib.machinery.SourceFileLoader("elish_dsp_app", app_path)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+
+assert mod.LANGUAGE == "zh"
+assert mod.tr("Speaker DSP") == "扬声器音效"
+cfg = mod.default_config()
+cfg["intensity"] = 90.0
+cfg["virtual_bass"] = 120.0
+cfg["geq_db"][0] = 4.5
+cfg["geq_db"][9] = -3.0
+mod.save_config(cfg)
+seq = mod.write_shm(cfg)
+assert (seq & 1) == 0 and seq >= 2
+
+# Verify elish-speaker-dsp-ctl reads the exact same SHM & JSON written by GUI
+out = subprocess.check_output(["python3", ctl_path, "status", "--json"], text=True)
+data = json.loads(out)
+assert data["live_shm"]["seq"] == seq
+assert abs(data["live_shm"]["intensity"] - 90.0) < 0.1
+assert abs(data["live_shm"]["virtual_bass"] - 120.0) < 0.1
+assert abs(data["live_shm"]["geq_db"][0] - 4.5) < 0.1
+assert abs(data["live_shm"]["geq_db"][9] - (-3.0)) < 0.1
+PY
+    ok "elish-speaker-dsp-app zh/en translation and SHM/JSON parity with CLI passed"
+else
+    fail "elish-speaker-dsp-app headless model/SHM parity check failed"
+fi
+
 printf '== test-speaker-dsp: %d passed, %d failed ==\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
