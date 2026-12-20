@@ -1069,8 +1069,11 @@ cover the 3-entry layout. The device was at the boot menu and unreachable over
 SSH at the time of this change, so the live `/boot` menu sync remains pending;
 `build-full-image` run `50637815270` (commit `19fd7b7`) passed both jobs
 and uploaded `elish-flashable-boot-20261220` / `elish-flashable-rootfs-20261220`
-with the three-entry ESP menu; live `/boot` sync on the tablet remains pending
-while it is unreachable at the boot menu.
+with the three-entry ESP menu. Live device `/boot` was then synced over SSH:
+exactly `arch-elish-csot.conf`, `-debug.conf` and `-fallback.conf` remain,
+`loader.conf` defaults to `arch-elish-csot.conf`, all three point to
+`sm8250-xiaomi-elish-csot-fpc.dtb`, and the previous 12-entry loader was backed
+up to `/root/boot-loader-backup-20261220-232409`; no reboot was performed.
 
 Final device state: `fprintd`, `qsee-supplicant` and
 `qsee-app-loader@fpcenu.service` active (no `fpcmenu` unit); packages

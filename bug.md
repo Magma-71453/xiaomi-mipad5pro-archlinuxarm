@@ -2201,10 +2201,10 @@ including normalized `pipewire-pulse-1.1.6.12-4-aarch64.pkg.tar.zst`).
 
 ### B-217 — ESP boot menu cluttered with cross-panel and fingerprint duplicate entries (2026-12-20)
 
-**Status:** fixed and verified in the generator and tests; remote
-`build-full-image` run `50637815270` succeeded on commit `19fd7b7` with
-three-entry ESP images; live device `/boot` sync pending (device offline at the
-boot menu at change time).
+**Status:** fixed and verified in the generator, tests and remote
+`build-full-image` run `50637815270` (commit `19fd7b7`) with
+three-entry ESP images; live device `/boot` synced to the same three entries
+on 2026-12-20 (backup `/root/boot-loader-backup-20261220-232409`; no reboot).
 
 - Symptom: the CSOT ESP showed 12 systemd-boot entries (CSOT/BOE x Goodix/FPC x
   standard/debug/fallback) after the fingerprint port; the user requested only
@@ -2222,9 +2222,12 @@ boot menu at change time).
   dosfstools/mtools ESP images; full `tests/run.sh` 9 steps / 0 failed;
   `build-full-image` run `50637815270` (commit `19fd7b7`) passed both
   jobs and uploaded `elish-flashable-boot-20261220`/
-  `elish-flashable-rootfs-20261220` with the three-entry ESP menu. The device
-  SSH was unreachable while the tablet sat in the boot menu, so the live
-  `/boot` sync remains pending.
+  `elish-flashable-rootfs-20261220` with the three-entry ESP menu. Live
+  device `/boot` was later synced over SSH: exactly
+  `arch-elish-csot.conf`, `-debug.conf` and `-fallback.conf` remain,
+  `loader.conf` defaults to `arch-elish-csot.conf`, all three point to
+  `sm8250-xiaomi-elish-csot-fpc.dtb`, and the previous 12-entry loader was backed
+  up to `/root/boot-loader-backup-20261220-232409`; no reboot was performed.
 
 ## Closed records kept for traceability
 
