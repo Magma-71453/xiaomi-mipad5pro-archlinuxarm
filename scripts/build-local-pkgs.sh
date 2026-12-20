@@ -26,7 +26,7 @@ install -m0644 "$REPO_ROOT/configs/makepkg/90-elish.conf" \
 pkgs=("$@")
 [ ${#pkgs[@]} -gt 0 ] || pkgs=(libssc iio-sensor-proxy libgtop elish-charge-control \
     qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse \
-    wireplumber libpulse)
+    wireplumber libpulse elish-airoha-gnss)
 
 # Stage the official Arch package that a local rebuild replaces (only the
 # patched shared objects are replaced; metadata and file lists stay identical).

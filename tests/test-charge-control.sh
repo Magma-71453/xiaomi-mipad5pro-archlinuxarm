@@ -77,8 +77,8 @@ assert_contains "publish workflow builds elish-charge-control" \
     "bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control" "$REPO/.github/workflows/publish-pacman.yml"
 assert_contains "publish workflow reuses elish-charge-control" \
     "verify_and_reuse local-pkgs libssc iio-sensor-proxy libgtop elish-charge-control" "$REPO/.github/workflows/publish-pacman.yml"
-assert_contains "publish workflow expects thirteen repository packages" \
-    '${#repo_pkgs[@]}" -eq 13' "$REPO/.github/workflows/publish-pacman.yml"
+assert_contains "publish workflow expects fourteen repository packages" \
+    '${#repo_pkgs[@]}" -eq 14' "$REPO/.github/workflows/publish-pacman.yml"
 assert_contains "full-image workflow builds elish-charge-control" \
     "bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control" "$REPO/.github/workflows/build-full-image.yml"
 

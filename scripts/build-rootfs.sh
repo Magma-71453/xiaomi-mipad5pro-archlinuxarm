@@ -1069,7 +1069,7 @@ apply_systemd() {
            log2ram.service elish-pacman-keyring.service elish-pacman-keyring.timer \
            elish-powerprofiles.service upower.service \
            elish-abl-mark-success.service elish-debug.service \
-           elish-charge-control.service; do
+           elish-charge-control.service elish-airoha-gnss.service; do
     systemd_enable "$u"
   done
   if [ -x "$TREE/usr/bin/hexagonrpcd" ]; then
@@ -1619,6 +1619,11 @@ install_firmware() {
     die "missing touchscreen firmware under /usr/lib/firmware/novatek/ (pass --firmware .build/firmware/elish-rootfs)"
   compgen -G "$TREE/usr/lib/firmware/cirrus/*" >/dev/null ||
     die "missing speaker DSP firmware under /usr/lib/firmware/cirrus/ (pass --firmware .build/firmware/elish-rootfs)"
+  if compgen -G "$TREE/usr/lib/firmware/airoha/*" >/dev/null; then
+    log "Airoha GNSS firmware staged under /usr/lib/firmware/airoha"
+  else
+    warn "Airoha GNSS firmware missing under /usr/lib/firmware/airoha; GPS probing works but an unprogrammed AG3335 cannot output NMEA"
+  fi
   log "installed firmware from $FIRMWARE_DIR into $dest (GPU + ADSP/CDSP/SLPI + Novatek touch + Cirrus audio verified)"
 }
 
@@ -1895,7 +1900,7 @@ verify_rootfs_payload() {
   if [ "$SKIP_LOCAL_PKGS" -eq 0 ]; then
     for pkg in libssc iio-sensor-proxy libgtop elish-charge-control \
                qsee-supplicant libfprint elish-speaker-compressor \
-               pipewire-pulse wireplumber libpulse; do
+               pipewire-pulse wireplumber libpulse elish-airoha-gnss; do
       grep -Eq "^$pkg [^ ]+ local$" "$inventory" || die "missing local package: $pkg"
     done
   fi
@@ -1945,6 +1950,27 @@ verify_rootfs_payload() {
   done
   [ -L "$TREE/etc/systemd/system/multi-user.target.wants/elish-charge-control.service" ] \
     || die "elish-charge-control.service is not enabled in multi-user.target.wants"
+  # Airoha AG3335 GNSS service and its GeoClue NMEA socket drop-in.
+  for file in usr/lib/systemd/system/elish-airoha-gnss.service \
+              usr/lib/systemd/system-sleep/elish-airoha-gnss \
+              etc/geoclue/conf.d/50-airoha-gps.conf; do
+    [ -s "$TREE/$file" ] || die "missing /$file"
+  done
+  for file in usr/bin/elish-airoha-gnss \
+              usr/lib/systemd/system-sleep/elish-airoha-gnss; do
+    [ -x "$TREE/$file" ] || die "missing executable /$file"
+    [ "$(stat -c '%u:%g %a' -- "$TREE/$file")" = "0:0 755" ] \
+      || die "/$file must be 0755 root:root (got $(stat -c '%u:%g %a' -- "$TREE/$file"))"
+  done
+  for file in usr/lib/systemd/system/elish-airoha-gnss.service \
+              etc/geoclue/conf.d/50-airoha-gps.conf; do
+    [ "$(stat -c '%u:%g %a' -- "$TREE/$file")" = "0:0 644" ] \
+      || die "/$file must be 0644 root:root (got $(stat -c '%u:%g %a' -- "$TREE/$file"))"
+  done
+  grep -qx 'nmea-socket=/run/elish-airoha-gnss/nmea.sock' "$TREE/etc/geoclue/conf.d/50-airoha-gps.conf" \
+    || die "GeoClue NMEA socket drop-in is missing nmea-socket"
+  [ -L "$TREE/etc/systemd/system/multi-user.target.wants/elish-airoha-gnss.service" ] \
+    || die "elish-airoha-gnss.service is not enabled in multi-user.target.wants"
   [ "$(readlink "$TREE/etc/systemd/system/schedplace.service" 2>/dev/null)" = /dev/null ] \
     || die "schedplace.service is not masked to /dev/null"
   stale=$(find "$TREE/etc/systemd/system" "$TREE/usr/lib/systemd/system" \

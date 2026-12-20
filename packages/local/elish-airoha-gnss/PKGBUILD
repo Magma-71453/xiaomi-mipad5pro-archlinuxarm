@@ -1,0 +1,39 @@
+# Airoha AG3335 GNSS power, firmware helper and NMEA service for elish.
+#
+# The daemon powers the receiver through /dev/airoha_gps, reads NMEA from
+# /dev/ttyHS1 and serves it on a Unix socket consumed by GeoClue's
+# [network-nmea] nmea-socket source. Proprietary AG3335 firmware blobs are not
+# part of this package; they live under /usr/lib/firmware/airoha and are
+# extracted locally from the device's Android vendor partition.
+pkgname=elish-airoha-gnss
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Airoha AG3335 GNSS power, firmware helper and NMEA service for elish"
+arch=('aarch64')
+url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
+license=('GPL-3.0-or-later')
+depends=('glibc')
+makedepends=('gcc')
+source=('elish-airoha-gnss.c'
+        'elish-airoha-gnss.service'
+        'elish-airoha-gnss-sleep'
+        'LICENSE')
+sha256sums=('76bcc2c11a0ddc14ce30c506a9d1730f0051a0f722904d85c9c949d35514be80'
+            '40a9130c1f1a2742e8779869791785992cffb0f7287ed14e9fcea1637b4ed291'
+            'd132de817343c4f5cd71c4a601ffb1c1718bf5809819aeb78e13099691548590'
+            '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986')
+
+build() {
+  cd "$srcdir"
+  gcc -O2 -Wall -Wextra -Wl,-z,relro,-z,now -o elish-airoha-gnss elish-airoha-gnss.c
+}
+
+package() {
+  install -Dm755 "$srcdir/elish-airoha-gnss" "$pkgdir/usr/bin/elish-airoha-gnss"
+  install -Dm644 "$srcdir/elish-airoha-gnss.service" \
+    "$pkgdir/usr/lib/systemd/system/elish-airoha-gnss.service"
+  install -Dm755 "$srcdir/elish-airoha-gnss-sleep" \
+    "$pkgdir/usr/lib/systemd/system-sleep/elish-airoha-gnss"
+  install -Dm644 "$srcdir/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

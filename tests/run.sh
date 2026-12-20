@@ -517,7 +517,7 @@ PY
     for provenance in test-kernel-patch-gate.sh test-local-pkgs-cache.sh \
                       test-kernel-headers.sh test-external-module.sh test-build-parity.sh \
                       test-manifest-provenance.sh test-release-preflight.sh \
-                      test-pacman-repo.sh test-charge-control.sh; do
+                      test-pacman-repo.sh test-charge-control.sh test-gps-airoha.sh; do
         if bash "$REPO/tests/$provenance"; then
             printf '  ok  %s\n' "$provenance"
         else

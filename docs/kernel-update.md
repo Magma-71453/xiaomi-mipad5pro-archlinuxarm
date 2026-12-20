@@ -155,7 +155,7 @@ patterns are allowed." In practice:
   through an explicit `pacman -U` of the local package files.
 - `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`,
   `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`,
-  `wireplumber` and `libpulse` stay on the locally patched builds from
+  `wireplumber`, `libpulse` and `elish-airoha-gnss` stay on the locally patched builds from
   `packages/local/` (the local `libfprint` replaces the drzee package of the
   same name).
 

@@ -9,7 +9,7 @@ publication, and consumed by the image through a local key at
 
 ## Published packages
 
-The repository publishes thirteen packages:
+The repository publishes fourteen packages:
 
 | Package | Source | Notes |
 |---|---|---|
@@ -25,6 +25,7 @@ The repository publishes thirteen packages:
 | `pipewire-pulse` | `packages/local/pipewire-pulse` | `1:1.6.12-4` pulse protocol/tunnel modules with the piecewise quadratic volume mapping |
 | `wireplumber` | `packages/local/wireplumber` | `0.5.21-3` mixer-api module with the piecewise quadratic volume mapping |
 | `libpulse` | `packages/local/libpulse` | `17.0+r134+g77d25a1e6-5` client library with the piecewise quadratic volume mapping |
+| `elish-airoha-gnss` | `packages/local/elish-airoha-gnss` | `1.0.0-1` Airoha AG3335 GNSS power/firmware helper and NMEA service for GeoClue; installs `/usr/bin/elish-airoha-gnss`, systemd unit and sleep hook |
 | `mesa-turnip-git` | `packages/local/mesa-turnip-git` | opt-in Turnip snapshot; `provides=('vulkan-freedreno')`, `conflicts=('vulkan-freedreno')` ([gpu-turnip.md](gpu-turnip.md)) |
 
 `mesa-turnip-git` carries `.opt-in`: the default image still ships the
@@ -49,10 +50,11 @@ installs the normalized filename (B-216).
   (`-aarch64.pkg.tar.zst`) matches workflow globs and publication checks. Keep
   the default local list (`libssc`, `iio-sensor-proxy`, `libgtop`,
   `elish-charge-control`, `qsee-supplicant`, `libfprint`,
-  `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`),
+  `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`,
+  `elish-airoha-gnss`),
   the rootfs inventory in `scripts/build-rootfs.sh`,
   `.github/workflows/publish-pacman.yml` (`LOCAL_PKGS`/`ALL_PKGS`, path maps,
-  reuse lists and the thirteen-package database check),
+  reuse lists and the fourteen-package database check),
   `.github/workflows/build-full-image.yml`, tests and docs in sync when adding
   or removing a package.
 - `elish-charge-control` deliberately keeps its former overlay paths
@@ -75,7 +77,7 @@ installs the normalized filename (B-216).
 | `elish.db.tar.gz` | package database (real file) |
 | `elish.files.tar.gz` | file-list database (real file) |
 | `elish.db`, `elish.files` | symlinks to the real databases, created by `repo-add` |
-| `*.pkg.tar.zst` | the thirteen published packages |
+| `*.pkg.tar.zst` | the fourteen published packages |
 | `*.pkg.tar.zst.sig` | detached package signatures (signed or verified during publish) |
 | `elish.db.tar.gz.sig`, `elish.files.tar.gz.sig` | database signatures from `repo-add -s` |
 | `elish.db.sig`, `elish.files.sig` | symlinks to the real database signatures when signed |
@@ -279,10 +281,11 @@ sudo pacman-key --add /etc/pacman.d/elish-repo.key
 sudo pacman-key --lsign-key <fingerprint>
 sudo pacman -Sy
 pacman -Si linux-elish libssc iio-sensor-proxy libgtop elish-charge-control \
-  qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse wireplumber libpulse
+  qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse wireplumber libpulse \
+  elish-airoha-gnss
 sudo pacman -S linux-elish linux-elish-headers libssc iio-sensor-proxy libgtop \
   elish-charge-control qsee-supplicant libfprint elish-speaker-compressor \
-  pipewire-pulse wireplumber libpulse
+  pipewire-pulse wireplumber libpulse elish-airoha-gnss
 # opt-in Turnip snapshot (replaces the repository vulkan-freedreno package):
 sudo pacman -S mesa-turnip-git
 ```
@@ -324,7 +327,7 @@ computes three build groups:
 | Group | Packages |
 |---|---|
 | `BUILD_KERNEL` | `linux-elish`, `linux-elish-headers` |
-| `BUILD_LOCAL_PKGS` | `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse` |
+| `BUILD_LOCAL_PKGS` | `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`, `elish-airoha-gnss` |
 | `BUILD_TURNIP` | `mesa-turnip-git` |
 
 All three groups rebuild when `scope=all`, when `pacman-latest` does not exist
@@ -360,7 +363,7 @@ plus `scripts/make-aarch64-chroot.sh`, `scripts/build-kernel-pkg.sh`,
 `scripts/build-local-pkgs.sh` and `scripts/check-package-quality.sh`
 (`--require-namcap`). The workflow then runs `publish-pacman-repo.sh` with
 `--sign-key`, `--require-signed` and (when the passphrase secret is set)
-`--gpg-passphrase-file`, verifies all package entries in `elish.db.tar.gz` (seven in the original publication; thirteen in the current set)
+`--gpg-passphrase-file`, verifies all package entries in `elish.db.tar.gz` (seven in the original publication; fourteen in the current set)
 and verifies every package and database/files signature with `gpg --batch
 --status-fd 1 --verify`, requiring a `VALIDSIG` fingerprint matching
 `ELISH_GPG_KEY_FPR`. It uploads a 90-day rollback artifact
