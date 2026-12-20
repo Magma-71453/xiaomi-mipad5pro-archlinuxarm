@@ -1,0 +1,4 @@
+Opt-in package: skipped by scripts/build-local-pkgs.sh unless explicitly named.
+Published to the [elish] pacman repository for manual user installation.
+Mutually exclusive with elish-speaker-compressor (conflicts/provides, no replaces),
+so default rootfs images continue shipping elish-speaker-compressor unchanged.

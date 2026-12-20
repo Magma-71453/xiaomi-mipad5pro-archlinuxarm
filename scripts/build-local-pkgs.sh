@@ -73,7 +73,7 @@ fetch_source() {
             tarball="$work/libfprint-$commit.tar.gz"
             url="https://github.com/wrobelda/libfprint/archive/$commit.tar.gz"
             ;;
-        elish-speaker-compressor)
+        elish-speaker-compressor|elish-speaker-dsp)
             return 0
             ;;
         pipewire-pulse)

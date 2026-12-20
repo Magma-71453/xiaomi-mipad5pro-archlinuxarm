@@ -1,0 +1,16 @@
+post_install() {
+  echo "==> elish-speaker-dsp installed (replaces elish-speaker-compressor)."
+  echo "==> Restart user audio services to activate:"
+  echo "    systemctl --user restart wireplumber pipewire"
+  echo "==> Control live with: elish-speaker-dsp-ctl status"
+}
+
+post_upgrade() {
+  post_install
+}
+
+post_remove() {
+  echo "==> elish-speaker-dsp removed."
+  echo "==> Reinstall elish-speaker-compressor if you want the stock safety compressor,"
+  echo "    then run: systemctl --user restart wireplumber pipewire"
+}

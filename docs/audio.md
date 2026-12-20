@@ -101,6 +101,33 @@ compressor threshold −15 dB, ratio 4.0, attack 5 ms, release 150 ms, knee
 6 dB, makeup 0 dB; lookahead limiter ceiling −2 dB with 120 ms release at
 48 kHz. The plugin does not replace UCM's fixed gain; both act in sequence.
 
+### Opt-in Audio X speaker DSP (`elish-speaker-dsp`)
+
+`packages/local/elish-speaker-dsp` is an **opt-in** package (carries `.opt-in`,
+published in the `[elish]` pacman repository for manual installation via
+`pacman -S elish-speaker-dsp`). It declares `conflicts` and `provides` on
+`elish-speaker-compressor` (without `replaces`, so default rootfs images and
+`pacman -Syu` keep `elish-speaker-compressor` untouched).
+
+When installed, `/usr/lib/ladspa/elish-speaker-dsp.so` and
+`/etc/wireplumber/wireplumber.conf.d/99-elish-speaker-dsp.conf` attach to
+`alsa_output.platform-sound.HiFi__Speaker__sink` only (headphones and Bluetooth
+stay untouched) and run:
+
+1. 50 Hz Butterworth sub-bass protection HPF (`bass-extraction-cutoff-frequency=50`)
+2. Psychoacoustic Virtual Bass (40–135 Hz → 2nd/3rd harmonics mixed into 70–240 Hz)
+3. 4-band Linkwitz-Riley (LR4) crossover + Audio X 20-band speaker optimizer
+   (`dax-default.xml` `speaker_landscape`, including 5.8/7.1 kHz resonance notches)
+   + per-band dynamic regulator
+4. 10-band User GEQ (`31 Hz`–`16 kHz`, `±12 dB`)
+5. Always-active stereo-linked safety compressor (`-15 dB`, `4:1`) + 5 ms lookahead
+   peak limiter (`-2 dBFS` ceiling), remaining active even when Audio X is bypassed
+
+Live control without restarting PipeWire uses `elish-speaker-dsp-ctl` (writing
+`~/.config/elish-speaker-dsp/config.json` and lock-free seqlock SHM at
+`$XDG_RUNTIME_DIR/elish-speaker-dsp.shm`), verified on host by
+`tests/test-speaker-dsp.sh` (device acoustic retest pending).
+
 ## Verification
 
 Run inside the `elish` GNOME session; read `aplay -l` first for the card

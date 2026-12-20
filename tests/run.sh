@@ -60,7 +60,8 @@ static_checks() {
     local pys=("$REPO"/scripts/*.py "$REPO"/scripts/lib/*.py \
                "$REPO"/configs/rootfs/usr/local/bin/elish-rotate \
                "$REPO"/packages/local/elish-charge-control/elish-charge-control \
-               "$REPO"/packages/local/elish-charge-control/elish-charge-control-app)
+               "$REPO"/packages/local/elish-charge-control/elish-charge-control-app \
+               "$REPO"/packages/local/elish-speaker-dsp/elish-speaker-dsp-ctl)
     for file in "${pys[@]}"; do
         [ -f "$file" ] || continue
         if PYTHONPYCACHEPREFIX="$BUILD_ROOT/pycache" python3 -m py_compile "$file"; then
@@ -517,7 +518,8 @@ PY
     for provenance in test-kernel-patch-gate.sh test-local-pkgs-cache.sh \
                       test-kernel-headers.sh test-external-module.sh test-build-parity.sh \
                       test-manifest-provenance.sh test-release-preflight.sh \
-                      test-pacman-repo.sh test-charge-control.sh test-gps-airoha.sh; do
+                      test-pacman-repo.sh test-charge-control.sh test-gps-airoha.sh \
+                      test-speaker-dsp.sh; do
         if bash "$REPO/tests/$provenance"; then
             printf '  ok  %s\n' "$provenance"
         else
