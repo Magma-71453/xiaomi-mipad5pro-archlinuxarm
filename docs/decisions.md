@@ -239,10 +239,12 @@ systemd.debug-shell=1 console=ttyGS0,115200 console=tty0`. The remaining D-021
 measures (BT timers, U-Boot `BOOTDELAY=0`, masked services) are unchanged.
 
 **Amendment (2026-12-20).** The four-DTB speaker/fingerprint port ships
-CSOT/BOE Goodix and FPC DTBs and 12 ESP entries (Goodix/FPC x daily/debug/
-fallback per panel). `--fp-variant fpc|goodix` selects the default entry; the
-current test port defaults to FPC (`arch-elish-<panel>-fpc.conf`) while the
-Goodix entry stays selectable. The publication set is now thirteen packages
+CSOT/BOE Goodix and FPC DTBs. After the FPC unit was verified, the ESP menu
+was reduced back to the original three entries per panel image (standard,
+debug and fallback only; no cross-panel or Goodix/FPC duplicate entries).
+The entries are `arch-elish-<panel>.conf`, `-debug.conf` and `-fallback.conf`;
+`--fp-variant fpc|goodix` chooses which fingerprint DTB those three entries
+boot, with FPC as the default. The publication set is now thirteen packages
 (adds qsee-supplicant, libfprint, elish-speaker-compressor, pipewire-pulse,
 wireplumber, libpulse); lists, path maps and docs carry that set.
 

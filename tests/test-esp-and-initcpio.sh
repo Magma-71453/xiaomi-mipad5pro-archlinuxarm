@@ -104,23 +104,31 @@ else
                 fi
             done
             MTOOLS_SKIP_CHECK=1 mdir -i "$img" ::/loader/entries > "$WORK/entries-$panel.log" 2>&1
-            for entry in arch-elish-csot.conf arch-elish-csot-debug.conf \
-                         arch-elish-csot-fallback.conf \
-                         arch-elish-csot-fpc.conf arch-elish-csot-fpc-debug.conf \
-                         arch-elish-csot-fpc-fallback.conf \
-                         arch-elish-boe.conf arch-elish-boe-debug.conf \
-                         arch-elish-boe-fallback.conf \
-                         arch-elish-boe-fpc.conf arch-elish-boe-fpc-debug.conf \
-                         arch-elish-boe-fpc-fallback.conf; do
+            for entry in arch-elish-$panel.conf arch-elish-$panel-debug.conf \
+                         arch-elish-$panel-fallback.conf; do
                 if grep -qi -- "$entry" "$WORK/entries-$panel.log"; then
                     pass "esp-$panel carries $entry"
                 else
                     bad "esp-$panel is missing loader/entries/$entry"
                 fi
             done
+            other=boe
+            [ "$panel" = boe ] && other=csot
+            for entry in arch-elish-$other.conf arch-elish-$other-debug.conf \
+                         arch-elish-$other-fallback.conf \
+                         arch-elish-$panel-fpc.conf arch-elish-$panel-fpc-debug.conf \
+                         arch-elish-$panel-fpc-fallback.conf \
+                         arch-elish-$other-fpc.conf arch-elish-$other-fpc-debug.conf \
+                         arch-elish-$other-fpc-fallback.conf; do
+                if grep -qi -- "$entry" "$WORK/entries-$panel.log"; then
+                    bad "esp-$panel unexpectedly carries $entry"
+                else
+                    pass "esp-$panel omits extra entry $entry"
+                fi
+            done
             MTOOLS_SKIP_CHECK=1 mtype -i "$img" ::/loader/loader.conf > "$WORK/loader-$panel.conf" 2>/dev/null
-            assert_contains "esp-$panel loader.conf defaults to the $panel FPC entry" \
-                "default arch-elish-$panel-fpc.conf" "$WORK/loader-$panel.conf"
+            assert_contains "esp-$panel loader.conf defaults to the $panel daily entry" \
+                "default arch-elish-$panel.conf" "$WORK/loader-$panel.conf"
             assert_contains "esp-$panel loader.conf sets timeout 3" "timeout 3" "$WORK/loader-$panel.conf"
             assert_contains "esp-$panel loader.conf sets console-mode max" "console-mode max" "$WORK/loader-$panel.conf"
             assert_contains "esp-$panel loader.conf disables the editor" "editor no" "$WORK/loader-$panel.conf"
@@ -128,8 +136,8 @@ else
                 > "$WORK/entry-$panel.conf" 2>/dev/null
             assert_contains "esp-$panel entry names the kernel" "/vmlinuz-linux-elish" "$WORK/entry-$panel.conf"
             assert_contains "esp-$panel entry names the initramfs" "initrd /initramfs-linux-elish.img" "$WORK/entry-$panel.conf"
-            assert_contains "esp-$panel entry names its device tree" \
-                "devicetree /dtbs/qcom/sm8250-xiaomi-elish-$panel.dtb" "$WORK/entry-$panel.conf"
+            assert_contains "esp-$panel entry names the FPC device tree" \
+                "devicetree /dtbs/qcom/sm8250-xiaomi-elish-$panel-fpc.dtb" "$WORK/entry-$panel.conf"
             assert_contains "esp-$panel entry keeps systemd.gpt_auto=no (B-029)" \
                 "systemd.gpt_auto=no" "$WORK/entry-$panel.conf"
             assert_contains "esp-$panel entry keeps the 256 MiB CMA pool" "cma=256M" "$WORK/entry-$panel.conf"
@@ -143,10 +151,14 @@ else
             assert_contains "esp-$panel debug entry enables GICv3 pseudo-NMI" "irqchip.gicv3_pseudo_nmi=1" "$WORK/entry-$panel-debug.conf"
             assert_contains "esp-$panel debug entry enables SysRq" "sysrq_always_enabled" "$WORK/entry-$panel-debug.conf"
             assert_not_contains "esp-$panel debug entry does not disable watchdogs" "nowatchdog" "$WORK/entry-$panel-debug.conf"
+            assert_contains "esp-$panel debug entry uses the FPC device tree" \
+                "devicetree /dtbs/qcom/sm8250-xiaomi-elish-$panel-fpc.dtb" "$WORK/entry-$panel-debug.conf"
             MTOOLS_SKIP_CHECK=1 mtype -i "$img" ::/loader/entries/arch-elish-$panel-fallback.conf \
                 > "$WORK/entry-$panel-fb.conf" 2>/dev/null
             assert_contains "esp-$panel fallback entry uses the fallback initramfs" \
                 "initrd /initramfs-linux-elish-fallback.img" "$WORK/entry-$panel-fb.conf"
+            assert_contains "esp-$panel fallback entry uses the FPC device tree" \
+                "devicetree /dtbs/qcom/sm8250-xiaomi-elish-$panel-fpc.dtb" "$WORK/entry-$panel-fb.conf"
             if [ -f "$img.sha256" ]; then
                 assert_eq "esp-$panel.img.sha256 matches the image" \
                     "$(sha256sum "$img" | cut -d' ' -f1)" "$(awk 'NR==1 {print $1}' "$img.sha256")"

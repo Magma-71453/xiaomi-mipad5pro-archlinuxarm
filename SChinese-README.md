@@ -260,7 +260,7 @@ sudo /usr/local/bin/qbootctl -n 1
 
 ### 首次启动
 
-- **ESP 菜单、面板与指纹：** `loader/loader.conf` 使用 `timeout 3`，当前默认启动所选面板的 FPC Daily 项（`arch-elish-<panel>-fpc.conf`；构建时传 `--fp-variant goodix` 可改为默认 `arch-elish-<panel>.conf`）。每个镜像同时包含两种面板与两种指纹变体，共 12 个引导项：CSOT 与 BOE 各自包含 Goodix（`arch-elish-<panel>*.conf`）与 FPC（`arch-elish-<panel>-fpc*.conf`）的 Daily、Debug Mode（`...-debug.conf`，由 cmdline `elish.debug=1` 门控）与 fallback-initramfs（`...-fallback.conf`）。可在 systemd-boot 菜单中手动选择 Debug Mode 或另一指纹变体（音量键）。如果刷错面板镜像，请重刷匹配的 `esp-<panel>.img`；若指纹供电轨为 Goodix，请选择 Goodix 启动项或使用 `--fp-variant goodix` 重新构建镜像。
+- **ESP 菜单、面板与指纹：** `loader/loader.conf` 使用 `timeout 3`，默认启动 `arch-elish-<panel>.conf`。每个面板镜像只保留原来的三个引导项：标准启动（`arch-elish-<panel>.conf`）、Debug Mode（`arch-elish-<panel>-debug.conf`，由 cmdline `elish.debug=1` 门控）与 fallback-initramfs（`arch-elish-<panel>-fallback.conf`）；不再包含跨面板或 Goodix/FPC 重复菜单项。三项默认都使用该面板的 FPC 设备树（`sm8250-xiaomi-elish-<panel>-fpc.dtb`）；构建时传 `--fp-variant goodix` 可将这三项统一切换为 Goodix 设备树。如果刷错面板镜像，请重刷匹配的 `esp-<panel>.img`。
 - **F2FS 自动扩容：** initramfs 的 `elish-f2fs-resize` 钩子先运行离线 `fsck.f2fs` 门禁，通过后才执行 `resize.f2fs -f -F` 将根文件系统扩展到整个 `linux` 分区；日志位于 `/tmp/resize.log` 并持久化到 `/var/log/resize.log`。门禁失败时不会以读写方式挂载根文件系统并停止启动；处理方式见 [docs/flash-guide.md](docs/flash-guide.md)。
 - **首次启动 keyring：** `elish-pacman-keyring.service` 初始化 pacman keyring（Arch Linux 密钥与 drzee 源密钥），并写入 `/etc/pacman.d/gnupg/.elish-initialized`。首次启动后确认该标记存在，并查看 `systemctl status elish-pacman-keyring --no-pager`；成功的 oneshot 可能显示 inactive，标记存在后重试定时器也会停止。
 - **桌面与口令：** GDM 自动登录会启动 Wayland 上的 GNOME 51.2；请按第 3 节提示在首次启动后立即修改默认 `elish` / `root` 口令。

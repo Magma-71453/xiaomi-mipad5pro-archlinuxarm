@@ -265,18 +265,18 @@ covers that unit and image only and is no evidence for BOE or another tablet.
 ## First boot
 
 - **ESP menu, panel and fingerprint selection:** `loader/loader.conf` uses
-  `timeout 3`, defaults to the selected panel's FPC Daily entry
-  (`arch-elish-<panel>-fpc.conf`; `--fp-variant goodix` makes
-  `arch-elish-<panel>.conf` the default), and disables editing. Each ESP carries
-  both panels and both fingerprint variants — 12 entries: Goodix
-  (`arch-elish-<panel>*.conf`) and FPC (`arch-elish-<panel>-fpc*.conf`) Daily,
-  Debug Mode (`...-debug.conf`, cmdline-gated `elish.debug=1`) and
-  fallback-initramfs (`...-fallback.conf`) for CSOT and BOE. Debug Mode or the
-  other fingerprint variant is selected manually from the menu (Volume
-  Up/Down). Pick the ESP image matching the panel marker from `/proc/cmdline`
-  (`42_02_0a` -> `esp-csot.img`, `35_02_0b` -> `esp-boe.img`); if the wrong panel
-  was flashed, reflash the matching ESP image. On a Goodix unit, select
-  `arch-elish-<panel>.conf` or rebuild with `--fp-variant goodix`.
+  `timeout 3`, defaults to `arch-elish-<panel>.conf`, and disables editing.
+  Each panel image carries only its own original three entries:
+  `arch-elish-<panel>.conf` (standard), `arch-elish-<panel>-debug.conf`
+  (cmdline-gated `elish.debug=1`) and `arch-elish-<panel>-fallback.conf`
+  (fallback initramfs); there are no cross-panel or Goodix/FPC duplicate
+  menu entries. All three entries use the panel's FPC device tree by default
+  (`sm8250-xiaomi-elish-<panel>-fpc.dtb`, confirmed on the CSOT FPC unit);
+  build with `--fp-variant goodix` to switch those same three entries to the
+  Goodix device tree instead. Pick the ESP image matching the panel marker
+  from `/proc/cmdline` (`42_02_0a` -> `esp-csot.img`, `35_02_0b` ->
+  `esp-boe.img`); if the wrong panel was flashed, reflash the matching ESP
+  image.
 - **First-boot F2FS auto-resize:** the initramfs `elish-f2fs-resize` hook waits
   for `/dev/disk/by-partlabel/linux`, runs an offline `fsck.f2fs` gate, and only
   if it passes runs `resize.f2fs -f -F` to grow the filesystem to the full

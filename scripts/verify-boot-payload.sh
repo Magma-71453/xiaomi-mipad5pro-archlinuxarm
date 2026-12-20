@@ -251,12 +251,17 @@ check_entry() { # $1=img $2=entry basename $3=panel $4=normal|fallback|debug [$5
 }
 
 check_image() { # $1=image [$2=expected size MiB]
-  local img=$1 size_mib=${2:-} base default
+  local img=$1 size_mib=${2:-} base default image_panel
   # dosfstools + mtools are only needed once there is an ESP to read; a
   # boot-only release (U-Boot + kernel) must not require them.
   need_cmd fsck.fat mcopy mdir mtype
   base=$(basename "$img")
   [ -f "$img" ] || die "missing ESP image: $img"
+  case "$base" in
+    esp-csot.img) image_panel=csot ;;
+    esp-boe.img) image_panel=boe ;;
+    *) die "$img: expected an esp-csot.img or esp-boe.img image" ;;
+  esac
   local size; size=$(stat -c %s "$img")
   [ "$size" -gt 0 ] || die "$img is empty"
   if [ -n "$size_mib" ]; then
@@ -280,19 +285,23 @@ check_image() { # $1=image [$2=expected size MiB]
            /dtbs/qcom/sm8250-xiaomi-elish-boe.dtb \
            /dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb \
            /dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb \
-           /loader/entries/arch-elish-csot.conf \
-           /loader/entries/arch-elish-csot-debug.conf \
-           /loader/entries/arch-elish-csot-fallback.conf \
-           /loader/entries/arch-elish-csot-fpc.conf \
-           /loader/entries/arch-elish-csot-fpc-debug.conf \
-           /loader/entries/arch-elish-csot-fpc-fallback.conf \
-           /loader/entries/arch-elish-boe.conf \
-           /loader/entries/arch-elish-boe-debug.conf \
-           /loader/entries/arch-elish-boe-fallback.conf \
-           /loader/entries/arch-elish-boe-fpc.conf \
-           /loader/entries/arch-elish-boe-fpc-debug.conf \
-           /loader/entries/arch-elish-boe-fpc-fallback.conf; do
+           "/loader/entries/arch-elish-$image_panel.conf" \
+           "/loader/entries/arch-elish-$image_panel-debug.conf" \
+           "/loader/entries/arch-elish-$image_panel-fallback.conf"; do
     img_has "$img" "::$f" || die "$img: missing $f"
+  done
+  # Only the panel's original three entries are allowed: no cross-panel
+  # entries and no duplicate FPC/Goodix entry files.
+  local epanel fp kind cand
+  for epanel in csot boe; do
+    for fp in "" "-fpc"; do
+      for kind in "" "-debug" "-fallback"; do
+        cand="arch-elish-$epanel$fp$kind.conf"
+        [ "$cand" = "arch-elish-$image_panel$kind.conf" ] && continue
+        img_has "$img" "::/loader/entries/$cand" \
+          && die "$img: unexpected extra loader entry $cand (only standard/debug/fallback for $image_panel are allowed)"
+      done
+    done
   done
   # The U-Boot image belongs to boot_b only. If it ever lands in the ESP, the
   # operator can flash the wrong thing and the layout is not the verified one.
@@ -324,30 +333,30 @@ PY
   default=$(field_of "$WORK/$base.loader.conf" default)
   [ -n "$default" ] || die "$img: loader/loader.conf has no default entry"
   case "$default" in
-    arch-elish-csot.conf|arch-elish-csot-fpc.conf|arch-elish-boe.conf|arch-elish-boe-fpc.conf) ;;
+    arch-elish-csot.conf|arch-elish-boe.conf) ;;
     *) die "$img: loader/loader.conf defaults to '$default', expected a panel daily entry (never debug/fallback)" ;;
   esac
   img_has "$img" "::/loader/entries/$default" \
     || die "$img: loader/loader.conf default '$default' does not exist"
   if [ "$base" = "esp-csot.img" ]; then
-    case "$default" in
-      arch-elish-csot.conf|arch-elish-csot-fpc.conf) ;;
-      *) die "$img: defaults to '$default', but the CSOT image must default to arch-elish-csot.conf or arch-elish-csot-fpc.conf" ;;
-    esac
+    [ "$default" = "arch-elish-csot.conf" ] \
+      || die "$img: defaults to '$default', but the CSOT image must default to arch-elish-csot.conf"
   elif [ "$base" = "esp-boe.img" ]; then
-    case "$default" in
-      arch-elish-boe.conf|arch-elish-boe-fpc.conf) ;;
-      *) die "$img: defaults to '$default', but the BOE image must default to arch-elish-boe.conf or arch-elish-boe-fpc.conf" ;;
-    esac
+    [ "$default" = "arch-elish-boe.conf" ] \
+      || die "$img: defaults to '$default', but the BOE image must default to arch-elish-boe.conf"
   fi
-  local panel fp
-  for panel in csot boe; do
-    for fp in "" "-fpc"; do
-      check_entry "$img" "arch-elish-$panel$fp.conf" "$panel" normal "$fp"
-      check_entry "$img" "arch-elish-$panel$fp-debug.conf" "$panel" debug "$fp"
-      check_entry "$img" "arch-elish-$panel$fp-fallback.conf" "$panel" fallback "$fp"
-    done
-  done
+  img_get "$img" "::/loader/entries/arch-elish-$image_panel.conf" \
+    "$WORK/$base.daily.conf" || die "$img: cannot read loader/entries/arch-elish-$image_panel.conf"
+  local daily_dtb dtb_suffix
+  daily_dtb=$(field_of "$WORK/$base.daily.conf" devicetree)
+  case "$daily_dtb" in
+    "/dtbs/qcom/sm8250-xiaomi-elish-$image_panel.dtb") dtb_suffix="" ;;
+    "/dtbs/qcom/sm8250-xiaomi-elish-$image_panel-fpc.dtb") dtb_suffix="-fpc" ;;
+    *) die "$img: daily entry names devicetree '$daily_dtb', expected a $image_panel fingerprint device tree" ;;
+  esac
+  check_entry "$img" "arch-elish-$image_panel.conf" "$image_panel" normal "$dtb_suffix"
+  check_entry "$img" "arch-elish-$image_panel-debug.conf" "$image_panel" debug "$dtb_suffix"
+  check_entry "$img" "arch-elish-$image_panel-fallback.conf" "$image_panel" fallback "$dtb_suffix"
 
   stage "initramfs $base"
   local initrd
@@ -356,7 +365,7 @@ PY
       || die "$img: cannot extract $initrd"
     [ -s "$WORK/$base.$initrd" ] || die "$img: $initrd is empty"
   done
-  log "$base: 4K FAT32, fsck clean, entries, EFI, kernel and both initramfs present"
+  log "$base: 4K FAT32, fsck clean, 3 panel entries ($image_panel$dtb_suffix), EFI, kernel and both initramfs present"
 }
 
 # ----------------------------------------------------- release payload match --

@@ -101,21 +101,22 @@ existing device.
 
 ## Boot entries and variant selection
 
-`scripts/make-esp-image.sh` includes both panels and both fingerprint
-variants in every ESP image (12 loader entries):
+`scripts/make-esp-image.sh` builds `esp-csot.img` and `esp-boe.img`. Each image
+contains only its own panel's original three entries, so the boot menu stays
+clean:
 
-- Goodix: `arch-elish-<panel>.conf`, `-debug.conf`, `-fallback.conf`
-  (device tree `/dtbs/qcom/sm8250-xiaomi-elish-<panel>.dtb`).
-- FPC: `arch-elish-<panel>-fpc.conf`, `-fpc-debug.conf`,
-  `-fpc-fallback.conf` (device tree
-  `/dtbs/qcom/sm8250-xiaomi-elish-<panel>-fpc.dtb`).
+- `arch-elish-<panel>.conf` — "Arch Linux elish (<panel> panel)" (standard);
+- `arch-elish-<panel>-debug.conf` — debug mode (`elish.debug=1`);
+- `arch-elish-<panel>-fallback.conf` — fallback initramfs.
 
-`--fp-variant fpc` is the default (matching the FPC-first test target);
-pass `--fp-variant goodix` to make `arch-elish-<panel>.conf` the default
-entry for Goodix hardware. The menu can still select the other variant.
-For an existing device, add/point an entry to
-`devicetree /dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb` and install the
-four DTBs from `linux-elish` into `/boot/dtbs/qcom/`.
+By default all three entries use the panel's FPC device tree
+(`/dtbs/qcom/sm8250-xiaomi-elish-<panel>-fpc.dtb`), matching the verified FPC
+unit. `--fp-variant goodix` switches those same three entries to the Goodix
+device tree; both variants' DTBs stay in the `linux-elish` package, but no
+duplicate menu entries are generated. For an existing device, keep only the
+three `arch-elish-<panel>{,-debug,-fallback}.conf` files in
+`/boot/loader/entries`, set `loader.conf` default to `arch-elish-<panel>.conf`,
+and point their `devicetree` lines at the panel's DTB.
 
 ## Verification and testing
 
@@ -200,7 +201,7 @@ If the FPC TA needs the experimental whitelist listener response, test
 - FPC device path: **verified 2026-12-20** with `linux-elish 7.3.8-15` +
   `libfprint 1.94.100-18` -- 37/37 enrollment saved and `fprintd-verify`
   `verify-match`; no temperature-model disable; debug dropin removed.
-- Goodix variant: **pending user test** (keep both variants; select the
-  `arch-elish-csot.conf` entry or rebuild ESP with `--fp-variant goodix` if the
-  unit is Goodix).
+- Goodix variant: **pending user test** (keep both DTBs in the kernel package;
+  rebuild the ESP with `--fp-variant goodix` if the unit is Goodix; no extra
+  menu entries are generated).
 - Fresh cold-boot first-enrollment and Goodix tests remain the open follow-ups.

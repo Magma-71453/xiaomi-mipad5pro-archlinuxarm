@@ -2194,6 +2194,29 @@ upload issue.
   `TMPDIR=/tmp bash tests/run.sh` pass; the follow-up `publish-pacman` run is
   recorded here once complete.
 
+### B-217 — ESP boot menu cluttered with cross-panel and fingerprint duplicate entries (2026-12-20)
+
+**Status:** fixed in the generator and tests; remote full-image rebuild
+pending; live device `/boot` sync pending (device offline at the boot menu at
+change time).
+
+- Symptom: the CSOT ESP showed 12 systemd-boot entries (CSOT/BOE x Goodix/FPC x
+  standard/debug/fallback) after the fingerprint port; the user requested only
+  the original three entries (standard, fallback, debug).
+- Fix: `scripts/make-esp-image.sh` now writes only the current panel image's
+  three original entries (`arch-elish-<panel>.conf`, `-debug.conf`,
+  `-fallback.conf`) with FPC as the default fingerprint DTB;
+  `--fp-variant goodix` switches those same three entries. The generator no
+  longer emits cross-panel or `-fpc` duplicate entries while the kernel package
+  keeps all four DTBs. `scripts/verify-boot-payload.sh` rejects extra entries
+  and enforces the panel default; `tests/test-esp-and-initcpio.sh` asserts the
+  three entries, forbidden extras and FPC device tree. Docs and READMEs updated.
+- Verification: `tests/test-esp-and-initcpio.sh` 147 checks passed and
+  `tests/test-boot-payload.sh` 25 checks passed, both using real
+  dosfstools/mtools ESP images; full `tests/run.sh` 9 steps / 0 failed; device
+  SSH was unreachable while the tablet sat in the boot menu, so the live
+  `/boot` sync and new full-image build remain to be completed.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |

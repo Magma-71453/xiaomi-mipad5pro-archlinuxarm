@@ -15,7 +15,7 @@ boot_b      mainline U-Boot v2026.10   (no kernel, no initramfs)
    │  EFI loader
    ▼
 esp         4K-sector FAT32, mounted /boot, 384 MiB image, systemd-boot
-   │  loader/entries/arch-elish-{csot,boe}{,-fpc}.conf → vmlinuz-linux-elish + initramfs
+   │  loader/entries/arch-elish-{csot,boe}{,-debug,-fallback}.conf → vmlinuz-linux-elish + initramfs
    ▼
 mkinitcpio  hooks elish-firmware → elish-f2fs-resize → block → filesystems
    │  fsck gate → resize.f2fs → switch_root  (B-173 contract)

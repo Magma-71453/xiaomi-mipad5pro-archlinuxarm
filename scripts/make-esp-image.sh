@@ -4,7 +4,7 @@
 #
 # The image is written to the FAT partition boot_b/Linux ESP and holds only what
 # systemd-boot needs: EFI/BOOT/BOOTAA64.EFI, loader.conf, normal/debug/fallback
-# entries per panel variant and the kernel payload it boots.
+# entries for the panel image and the kernel payload it boots.
 #
 # Rootless: mkfs.fat on a plain file + mtools (mmd/mcopy/mdir). If dosfstools or
 # mtools is missing on the host, the x86_64 Arch packages are fetched into
@@ -22,8 +22,9 @@
 #             the loader entries point at those files, so an ESP built without
 #             them cannot boot.
 # --efi       systemd-boot aarch64 binary (BOOTAA64.EFI)
-# --fp-variant  default fingerprint DT/entry: fpc (default) or goodix; both
-#               variants and both panels are always included in the image
+# --fp-variant  fingerprint DT used by the panel entries: fpc (default) or
+#               goodix; each ESP image carries only its own panel's three
+#               entries (normal, debug, fallback)
 # =============================================================================
 set -euo pipefail
 
@@ -62,8 +63,9 @@ usage: make-esp-image.sh --boot-dir <dir> --efi <file> --out-dir <dir>
                needs >= 320: 256 MiB leaves fewer than 65525 clusters and the
                BPB check rejects it)
   --panel      both (default), csot or boe
-  --fp-variant fpc (default) or goodix: which fingerprint DT the panel's
-               daily/default entry boots; both variants are always shipped
+  --fp-variant fpc (default) or goodix: fingerprint DT used by all three
+               panel entries (normal/debug/fallback); only one variant's
+               entries are written to each esp-<panel>.img
   --cmdline    kernel command line for the loader entries
   --help       this text
 
@@ -238,7 +240,12 @@ write_entry() { # $1=dest $2=title $3=initrd basename $4=panel [$5=options]
 }
 
 verify_image() { # $1=image
-  local img="$1" size
+  local img="$1" size image_panel
+  case "${img##*/}" in
+    esp-csot.img) image_panel=csot ;;
+    esp-boe.img) image_panel=boe ;;
+    *) die "$img: expected esp-csot.img or esp-boe.img" ;;
+  esac
   size="$(stat -c%s "$img")"
   [ "$size" -eq $((SIZE_MIB * 1024 * 1024)) ] ||
     die "$img is $size bytes, expected $((SIZE_MIB * 1024 * 1024))"
@@ -303,14 +310,9 @@ PY
   local must=(/EFI/BOOT/BOOTAA64.EFI /loader/loader.conf /vmlinuz-linux-elish
               /dtbs/qcom/sm8250-xiaomi-elish-csot.dtb /dtbs/qcom/sm8250-xiaomi-elish-boe.dtb
               /dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb /dtbs/qcom/sm8250-xiaomi-elish-boe-fpc.dtb
-              /loader/entries/arch-elish-csot.conf /loader/entries/arch-elish-csot-debug.conf
-              /loader/entries/arch-elish-csot-fallback.conf
-              /loader/entries/arch-elish-csot-fpc.conf /loader/entries/arch-elish-csot-fpc-debug.conf
-              /loader/entries/arch-elish-csot-fpc-fallback.conf
-              /loader/entries/arch-elish-boe.conf /loader/entries/arch-elish-boe-debug.conf
-              /loader/entries/arch-elish-boe-fallback.conf
-              /loader/entries/arch-elish-boe-fpc.conf /loader/entries/arch-elish-boe-fpc-debug.conf
-              /loader/entries/arch-elish-boe-fpc-fallback.conf)
+              "/loader/entries/arch-elish-$image_panel.conf"
+              "/loader/entries/arch-elish-$image_panel-debug.conf"
+              "/loader/entries/arch-elish-$image_panel-fallback.conf")
   local f
   for f in "${must[@]}"; do
     mdir -i "$img" </dev/null "::${f}" >/dev/null 2>&1 ||
@@ -341,29 +343,19 @@ build_one() { # $1=panel
   [ -n "$INITRD_FB" ] && cp -- "$INITRD_FB" "$work/initramfs-linux-elish-fallback.img"
   cp -- "${DTBS[@]}" "$work/dtbs/qcom/"
 
-  if [ "$FP_VARIANT" = fpc ]; then
-    def="arch-elish-$panel-fpc.conf"
-  else
-    def="arch-elish-$panel.conf"
-  fi
+  local dtb_suffix=""
+  [ "$FP_VARIANT" = fpc ] && dtb_suffix="-fpc"
+  def="arch-elish-$panel.conf"
   write_loader_conf "$work/loader/loader.conf" "$def"
   local daily_opts debug_opts
   daily_opts="$(build_daily_cmdline)"
   debug_opts="$(build_debug_cmdline)"
-  for p in csot boe; do
-    write_entry "$work/loader/entries/arch-elish-$p.conf" \
-      "Arch Linux elish ($p panel)" "/initramfs-linux-elish.img" "$p" "$daily_opts"
-    write_entry "$work/loader/entries/arch-elish-$p-debug.conf" \
-      "Arch Linux elish ($p panel, debug mode)" "/initramfs-linux-elish.img" "$p" "$debug_opts"
-    write_entry "$work/loader/entries/arch-elish-$p-fallback.conf" \
-      "Arch Linux elish ($p panel, fallback initramfs)" "/initramfs-linux-elish-fallback.img" "$p" "$daily_opts"
-    write_entry "$work/loader/entries/arch-elish-$p-fpc.conf" \
-      "Arch Linux elish ($p panel, FPC fingerprint)" "/initramfs-linux-elish.img" "$p-fpc" "$daily_opts"
-    write_entry "$work/loader/entries/arch-elish-$p-fpc-debug.conf" \
-      "Arch Linux elish ($p panel, FPC fingerprint, debug mode)" "/initramfs-linux-elish.img" "$p-fpc" "$debug_opts"
-    write_entry "$work/loader/entries/arch-elish-$p-fpc-fallback.conf" \
-      "Arch Linux elish ($p panel, FPC fingerprint, fallback initramfs)" "/initramfs-linux-elish-fallback.img" "$p-fpc" "$daily_opts"
-  done
+  write_entry "$work/loader/entries/arch-elish-$panel.conf" \
+    "Arch Linux elish ($panel panel)" "/initramfs-linux-elish.img" "$panel$dtb_suffix" "$daily_opts"
+  write_entry "$work/loader/entries/arch-elish-$panel-debug.conf" \
+    "Arch Linux elish ($panel panel, debug mode)" "/initramfs-linux-elish.img" "$panel$dtb_suffix" "$debug_opts"
+  write_entry "$work/loader/entries/arch-elish-$panel-fallback.conf" \
+    "Arch Linux elish ($panel panel, fallback initramfs)" "/initramfs-linux-elish-fallback.img" "$panel$dtb_suffix" "$daily_opts"
 
   # mtools ignores the geometry checks a 4K-sector FAT trips over; the actual
   # filesystem was already validated by fsck.fat and the BPB check below.

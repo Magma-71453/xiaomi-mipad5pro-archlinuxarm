@@ -969,7 +969,8 @@ Live-device install (no reboot):
   (`arch-elish-{csot,boe}-fpc{-debug,-fallback}.conf`) with matching
   options/initrds; `loader.conf` default is now
   `arch-elish-csot-fpc.conf`. Backups: `/root/elish-backup-20261220/` on the
-  device and `.build/device-backup/20261220/` on the host.
+  device and `.build/device-backup/20261220/` on the host. (Superseded by the
+  three-entry menu in the FPC bring-up section below.)
 - The running kernel stayed the pre-reboot 7.3.8 `#20`; the device was not
   rebooted. Device verification of fingerprint enrollment/GDM unlock, audio,
   volume curve and suspend/resume is **pending**.
@@ -1058,6 +1059,15 @@ Host gates after the fixes (2026-12-20):
   namcap OK; `linux-elish`/headers 7.3.8-15 namcap OK earlier; local package
   cache 10 checked, 0 need rebuild.
 - Regression: `TMPDIR=/tmp bash tests/run.sh` -> `9 step(s), 0 failed`.
+
+Boot-menu follow-up: the user requested removing the extra fingerprint/cross-panel
+entries after FPC was confirmed working. `scripts/make-esp-image.sh` now writes
+only each panel image's original three entries (standard, debug, fallback;
+`arch-elish-<panel>{,-debug,-fallback}.conf`) with the panel's FPC DTB by
+default; `scripts/verify-boot-payload.sh` rejects extra entries and the tests
+cover the 3-entry layout. The device was at the boot menu and unreachable over
+SSH at the time of this change, so the live `/boot` menu sync remains pending;
+the next full-image build carries the updated ESP images.
 
 Final device state: `fprintd`, `qsee-supplicant` and
 `qsee-app-loader@fpcenu.service` active (no `fpcmenu` unit); packages
