@@ -2144,7 +2144,10 @@ mitigated and noted below.
 
 ### B-215 — publish-pacman quality gate fails on undeclared libssc Python dependencies (2026-12-20)
 
-**Status:** fixed in `libssc 0.4.4-4`; local `--require-namcap` check passed; CI rerun pending.
+**Status:** fixed in `libssc 0.4.4-4`; local `--require-namcap` check passed and
+`publish-pacman` run `50632309950` passed “Check local package quality and stage
+packages” plus signed-repository verification before hitting the separate B-216
+upload issue.
 
 - Symptom: `publish-pacman` run `50629373353` built kernel and local packages
   successfully, then failed in “Check local package quality and stage packages”
@@ -2161,8 +2164,35 @@ mitigated and noted below.
   `pkgrel` to 4 (so the repository publishes a new asset), update the
   `REPO-INFO` example, and add a `tests/run.sh` guard for the dependency line.
 - Verification: local `tests/run.sh` passes; `libssc 0.4.4-4` rebuilt and
-  `check-package-quality.sh --require-namcap` passes; the follow-up
-  `publish-pacman` run will be recorded here once complete.
+  `check-package-quality.sh --require-namcap` passes; `publish-pacman` run
+  `50632309950` passed the local-package quality gate and signed-repository
+  verification (later stopped at upload by B-216).
+
+### B-216 — epoch package filename colon rejected by GitHub artifacts/releases (2026-12-20)
+
+**Status:** fixed; local and regression tests passed; CI rerun pending.
+
+- Symptom: `publish-pacman` run `50632309950` built kernel and local packages,
+  passed the quality gate and signed/verified the repository, then failed at
+  “Upload a rollback copy of the repository tree” with
+  `The path for one of the files in artifact is not valid:
+  /pipewire-pulse-1:1.6.12-4-aarch64.pkg.tar.zst. Contains the following
+  character: Colon :`. GitHub Release assets likewise rewrite `:` to `.`, so
+  the asset name would no longer match the `%FILENAME%` stored in `elish.db`.
+- Root cause: `pipewire-pulse` uses `epoch=1`, so makepkg and `repo-add` keep
+  `1:` in the archive filename; GitHub Actions artifacts reject it and Release
+  assets sanitize it.
+- Fix: `scripts/publish-pacman-repo.sh` normalizes `:` to `.` in published
+  package filenames before signing, `repo-add` and `REPO-INFO`; `.PKGINFO` and
+  the database keep the real epoch version (`1:1.6.12-4`). A local Docker
+  pacman test confirmed that pacman installs the normalized filename and
+  reports the epoch version. `publish-pacman.yml` reuses assets using the
+  normalized prefix, and `tests/test-pacman-repo.sh` now publishes an epoch
+  fixture and checks the database version, `%FILENAME%`, signature and absence
+  of the colon filename.
+- Verification: `TMPDIR=/tmp bash tests/test-pacman-repo.sh` and
+  `TMPDIR=/tmp bash tests/run.sh` pass; the follow-up `publish-pacman` run is
+  recorded here once complete.
 
 ## Closed records kept for traceability
 

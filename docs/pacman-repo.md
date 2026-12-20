@@ -31,6 +31,13 @@ The repository publishes thirteen packages:
 repository `vulkan-freedreno` package, while the published repository contains
 `mesa-turnip-git` for devices that explicitly switch to Turnip.
 
+GitHub Releases and Actions artifacts reject or rewrite `:` in asset names. A pacman epoch puts `:` into makepkg's archive
+filename (for example `pipewire-pulse-1:1.6.12-4-aarch64.pkg.tar.zst`).
+`publish-pacman-repo.sh` publishes such packages with `:` replaced by `.`
+(`pipewire-pulse-1.1.6.12-4-aarch64.pkg.tar.zst`); `.PKGINFO` and
+`elish.db.tar.gz` keep the epoch version `1:1.6.12-4` and pacman
+installs the normalized filename (B-216).
+
 ### Local-package packaging rules
 
 - `scripts/build-local-pkgs.sh` copies every file under a package directory
@@ -113,7 +120,7 @@ package=<sha256> elish-charge-control-1.0.0-2-aarch64.pkg.tar.zst
 package=<sha256> qsee-supplicant-0.1.1-1-aarch64.pkg.tar.zst
 package=<sha256> libfprint-1.94.100-18-aarch64.pkg.tar.zst
 package=<sha256> elish-speaker-compressor-0.1.0-1-aarch64.pkg.tar.zst
-package=<sha256> pipewire-pulse-1:1.6.12-4-aarch64.pkg.tar.zst
+package=<sha256> pipewire-pulse-1.1.6.12-4-aarch64.pkg.tar.zst
 package=<sha256> wireplumber-0.5.21-3-aarch64.pkg.tar.zst
 package=<sha256> libpulse-17.0+r134+g77d25a1e6-5-aarch64.pkg.tar.zst
 package=<sha256> mesa-turnip-git-27.0.0devel.42859b98-1-aarch64.pkg.tar.zst
@@ -126,7 +133,7 @@ package_sig=<sha256> elish-charge-control-1.0.0-2-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> qsee-supplicant-0.1.1-1-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> libfprint-1.94.100-18-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> elish-speaker-compressor-0.1.0-1-aarch64.pkg.tar.zst.sig
-package_sig=<sha256> pipewire-pulse-1:1.6.12-4-aarch64.pkg.tar.zst.sig
+package_sig=<sha256> pipewire-pulse-1.1.6.12-4-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> wireplumber-0.5.21-3-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> libpulse-17.0+r134+g77d25a1e6-5-aarch64.pkg.tar.zst.sig
 package_sig=<sha256> mesa-turnip-git-27.0.0devel.42859b98-1-aarch64.pkg.tar.zst.sig

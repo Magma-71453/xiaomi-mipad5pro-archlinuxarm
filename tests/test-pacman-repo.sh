@@ -128,6 +128,39 @@ assert_eq "REPO-INFO package_sig line count" "2" "$(grep -c '^package_sig=' "$IN
 assert_contains "printed pacman.conf uses flat Server" "Server = $FLAT_SERVER" "$WORK/t2.log"
 assert_not_contains "flat Server is not given /aarch64" "Server = $FLAT_SERVER/aarch64" "$WORK/t2.log"
 
+# ------------------------------------------- epoch filename normalization
+emit "epoch package filenames are normalized for GitHub assets"
+EPOCH_PKGS="$WORK/pkgs-epoch"
+mkdir -p "$EPOCH_PKGS"
+make_pkg "$EPOCH_PKGS" testpkg-epoch 1:2.0-1
+if bash "$PUB" --pkgdir "$EPOCH_PKGS" --out "$WORK/out-epoch" \
+    --sign-key "$FPR" --require-signed > "$WORK/t2-epoch.log" 2>&1; then
+    pass "epoch package publish succeeded"
+else
+    bad "epoch package publish failed: $(tail -5 "$WORK/t2-epoch.log" | tr '\n' ' ')"
+fi
+RE="$WORK/out-epoch/aarch64"
+assert_file_absent "colon filename not published" \
+    "$RE/testpkg-epoch-1:2.0-1-aarch64.pkg.tar.zst"
+if [ -s "$RE/testpkg-epoch-1.2.0-1-aarch64.pkg.tar.zst" ] \
+    && [ -s "$RE/testpkg-epoch-1.2.0-1-aarch64.pkg.tar.zst.sig" ]; then
+    pass "normalized epoch package and signature published"
+else
+    bad "missing normalized epoch package or signature"
+fi
+if gpg --batch --verify "$RE/testpkg-epoch-1.2.0-1-aarch64.pkg.tar.zst.sig" \
+    "$RE/testpkg-epoch-1.2.0-1-aarch64.pkg.tar.zst" >/dev/null 2>&1; then
+    pass "normalized epoch package signature verifies"
+else
+    bad "normalized epoch package signature failed verification"
+fi
+assert_contains "REPO-INFO records normalized epoch package" \
+    "testpkg-epoch-1.2.0-1-aarch64.pkg.tar.zst" "$RE/REPO-INFO"
+bsdtar -xOf "$RE/elish.db.tar.gz" 'testpkg-epoch-1:2.0-1/desc' > "$WORK/epoch-desc"
+assert_contains "epoch version preserved in repository database" "1:2.0-1" "$WORK/epoch-desc"
+assert_contains "database FILENAME uses normalized filename" \
+    "testpkg-epoch-1.2.0-1-aarch64.pkg.tar.zst" "$WORK/epoch-desc"
+
 # ------------------------------------------- republishing cleans stale files
 emit "republish into a reused output tree removes stale package files"
 STALE_OUT="$WORK/out-stale"

@@ -412,6 +412,9 @@ jobs:
                   else
                     want_prefix="${name}-${pv}-${pr}-"
                   fi
+                  # publish-pacman-repo.sh normalizes ':' to '.' for GitHub
+                  # assets (B-216), so match that form when reusing.
+                  want_prefix="${want_prefix//:/.}"
                 fi
               fi
               if [ -n "$want_prefix" ]; then

@@ -8,6 +8,9 @@
 #   <repo>.db.sig / <repo>.files.sig         symlinks to the database .sig files
 #   *.pkg.tar.zst                            packages copied from --pkgdir
 #   *.sig                                    detached package signatures
+#                                            (a ':' from a pkgver epoch is
+#                                            normalized to '.' for GitHub; the
+#                                            epoch stays in .PKGINFO and the DB)
 #   REPO-INFO                                audit text: repo, UTC date, packages,
 #                                            signed state, sign key, package hashes
 #
@@ -140,16 +143,32 @@ if [ "$pkgdir_real" != "$dest_real" ]; then
   fi
 fi
 names=()
+declare -A seen_names=()
 for pkg in "${pkgs[@]}"; do
   base=${pkg##*/}
-  names+=("$base")
+  # GitHub Actions artifacts reject ':' and GitHub Releases rewrite it, while
+  # pacman epoch versions put ':' into makepkg's archive filename. Publish the
+  # package under the GitHub-safe '.' form; .PKGINFO, the database VERSION and
+  # pacman's install logic keep the real epoch (B-216).
+  safe_base=${base//:/.}
+  if [ -n "${seen_names[$safe_base]+x}" ]; then
+    die "package filename collision after normalizing ':': $safe_base"
+  fi
+  seen_names[$safe_base]=1
+  if [ "$base" != "$safe_base" ]; then
+    say "normalized package filename for GitHub assets: $base -> $safe_base"
+  fi
+  names+=("$safe_base")
   src=$(realpath -- "$pkg")
-  dst=$(realpath -m -- "$dest/$base")
+  dst=$(realpath -m -- "$dest/$safe_base")
   if [ "$src" != "$dst" ]; then
-    cp -p -- "$pkg" "$dest/$base"
+    cp -p -- "$pkg" "$dest/$safe_base"
   fi
   if [ -f "$pkg.sig" ]; then
-    cp -p -- "$pkg.sig" "$dest/$base.sig"
+    cp -p -- "$pkg.sig" "$dest/$safe_base.sig"
+  fi
+  if [ "$base" != "$safe_base" ] && [ "$pkgdir_real" = "$dest_real" ]; then
+    rm -f -- "$pkg" "$pkg.sig"
   fi
 done
 
