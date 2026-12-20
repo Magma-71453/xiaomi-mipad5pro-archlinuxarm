@@ -2144,10 +2144,10 @@ mitigated and noted below.
 
 ### B-215 — publish-pacman quality gate fails on undeclared libssc Python dependencies (2026-12-20)
 
-**Status:** fixed in `libssc 0.4.4-4`; local `--require-namcap` check passed and
-`publish-pacman` run `50632309950` passed “Check local package quality and stage
-packages” plus signed-repository verification before hitting the separate B-216
-upload issue.
+**Status:** fixed in `libssc 0.4.4-4`; local `--require-namcap` check passed;
+`publish-pacman` run `50636900682` succeeded and published
+`libssc-0.4.4-4-aarch64.pkg.tar.zst` to `pacman-latest` (the earlier run
+`50632309950` passed the quality gate before hitting B-216).
 
 - Symptom: `publish-pacman` run `50629373353` built kernel and local packages
   successfully, then failed in “Check local package quality and stage packages”
@@ -2165,12 +2165,15 @@ upload issue.
   `REPO-INFO` example, and add a `tests/run.sh` guard for the dependency line.
 - Verification: local `tests/run.sh` passes; `libssc 0.4.4-4` rebuilt and
   `check-package-quality.sh --require-namcap` passes; `publish-pacman` run
-  `50632309950` passed the local-package quality gate and signed-repository
-  verification (later stopped at upload by B-216).
+  `50636900682` succeeded and published `libssc-0.4.4-4` (the earlier run
+  `50632309950` passed the quality gate and signature verification before
+  the B-216 upload failure).
 
 ### B-216 — epoch package filename colon rejected by GitHub artifacts/releases (2026-12-20)
 
-**Status:** fixed; local and regression tests passed; CI rerun pending.
+**Status:** fixed and verified 2026-12-20 in `publish-pacman` run
+`50636900682` (success; signed `pacman-latest` repository with 13 packages,
+including normalized `pipewire-pulse-1.1.6.12-4-aarch64.pkg.tar.zst`).
 
 - Symptom: `publish-pacman` run `50632309950` built kernel and local packages,
   passed the quality gate and signed/verified the repository, then failed at
@@ -2190,15 +2193,18 @@ upload issue.
   normalized prefix, and `tests/test-pacman-repo.sh` now publishes an epoch
   fixture and checks the database version, `%FILENAME%`, signature and absence
   of the colon filename.
-- Verification: `TMPDIR=/tmp bash tests/test-pacman-repo.sh` and
-  `TMPDIR=/tmp bash tests/run.sh` pass; the follow-up `publish-pacman` run is
-  recorded here once complete.
+- Verification: `TMPDIR=/tmp bash tests/test-pacman-repo.sh` (75 checks) and
+  `TMPDIR=/tmp bash tests/run.sh` (9 steps, 0 failed) pass;
+  `publish-pacman` run `50636900682` succeeded (42m06s), uploading the
+  signed 13-package repository to `pacman-latest` with
+  `REPO-INFO` `signed=yes` and the sanitized epoch asset.
 
 ### B-217 — ESP boot menu cluttered with cross-panel and fingerprint duplicate entries (2026-12-20)
 
-**Status:** fixed in the generator and tests; remote full-image rebuild
-pending; live device `/boot` sync pending (device offline at the boot menu at
-change time).
+**Status:** fixed and verified in the generator and tests; remote
+`build-full-image` run `50637815270` succeeded on commit `19fd7b7` with
+three-entry ESP images; live device `/boot` sync pending (device offline at the
+boot menu at change time).
 
 - Symptom: the CSOT ESP showed 12 systemd-boot entries (CSOT/BOE x Goodix/FPC x
   standard/debug/fallback) after the fingerprint port; the user requested only
@@ -2213,9 +2219,12 @@ change time).
   three entries, forbidden extras and FPC device tree. Docs and READMEs updated.
 - Verification: `tests/test-esp-and-initcpio.sh` 147 checks passed and
   `tests/test-boot-payload.sh` 25 checks passed, both using real
-  dosfstools/mtools ESP images; full `tests/run.sh` 9 steps / 0 failed; device
+  dosfstools/mtools ESP images; full `tests/run.sh` 9 steps / 0 failed;
+  `build-full-image` run `50637815270` (commit `19fd7b7`) passed both
+  jobs and uploaded `elish-flashable-boot-20261220`/
+  `elish-flashable-rootfs-20261220` with the three-entry ESP menu. The device
   SSH was unreachable while the tablet sat in the boot menu, so the live
-  `/boot` sync and new full-image build remain to be completed.
+  `/boot` sync remains pending.
 
 ## Closed records kept for traceability
 

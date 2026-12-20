@@ -428,7 +428,15 @@ fresh full-flash test ([decisions.md](decisions.md), D-023).
 
 On 2026-12-20 the local pipeline was extended to the thirteen-package set
 (kernel 7.3.8-15 with four DTBs, plus the fingerprint and audio volume-curve
-local packages) and the host checks, local package builds and package-quality
-checks were run locally; the kernel and FPC packages were then installed on the
-device (FPC enrollment + verify verified 2026-12-20), while a new signed
-publication remains pending.
+local packages) and the kernel and FPC packages were installed on the device
+(FPC enrollment + verify verified 2026-12-20). Live publication then succeeded
+in `publish-pacman` run `50636900682` (42m06s; signed `REPO-INFO`
+with 13 packages): `linux-elish`/headers `7.3.8-15`, `libssc 0.4.4-4`,
+`libfprint 1.94.100-18`, `pipewire-pulse-1.1.6.12-4` (epoch colon normalized
+to `.` for GitHub assets, B-216), `qsee-supplicant 0.1.1-1`,
+`elish-speaker-compressor 0.1.0-1` and the remaining local packages. `ci`
+run `50637797119` passed; `build-full-image` run `50637815270` (commit
+`19fd7b7`) passed both jobs and uploaded `elish-flashable-boot-20261220` and
+`elish-flashable-rootfs-20261220` with the three-entry ESP menu (B-217). An
+on-device `pacman -Sy`/install from the published Release has not been
+executed; device updates used `pacman -U`.

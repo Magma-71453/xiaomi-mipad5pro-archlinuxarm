@@ -1067,7 +1067,10 @@ only each panel image's original three entries (standard, debug, fallback;
 default; `scripts/verify-boot-payload.sh` rejects extra entries and the tests
 cover the 3-entry layout. The device was at the boot menu and unreachable over
 SSH at the time of this change, so the live `/boot` menu sync remains pending;
-the next full-image build carries the updated ESP images.
+`build-full-image` run `50637815270` (commit `19fd7b7`) passed both jobs
+and uploaded `elish-flashable-boot-20261220` / `elish-flashable-rootfs-20261220`
+with the three-entry ESP menu; live `/boot` sync on the tablet remains pending
+while it is unreachable at the boot menu.
 
 Final device state: `fprintd`, `qsee-supplicant` and
 `qsee-app-loader@fpcenu.service` active (no `fpcmenu` unit); packages
