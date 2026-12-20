@@ -16,7 +16,7 @@ current pipeline are kept here.
 | D-021 | Boot critical path: BT address/autoconnect units are timer-triggered, systemd-boot menu timeout is 3 s for manual Debug Mode selection (amended 2026-12-18; originally 1 s), U-Boot `BOOTDELAY=0`, and `alsa-restore`/`archlinux-keyring-wkd-sync` are masked | `elish-bt-*.timer`, `scripts/make-esp-image.sh`, `configs/uboot/elish.config`, `scripts/build-rootfs.sh` |
 | D-022 | Kernel basis moves to `elish-7.3.8` (mainline v7.3.8 + fork sm8250-7.3.0 delta); HDR helper uses the atomic commit passed to `atomic_begin` | `scripts/build-kernel.sh`, `packages/local/linux-elish/PKGBUILD`, `configs/kernel/patches/0006` |
 | D-023 | SM8250 compile profile (`configs/makepkg/90-elish.conf`, ThinLTO fragment, `KCFLAGS=-mtune=cortex-a77`) and the GPG-signed thirteen-package `[elish]` pacman repository on `pacman-latest` | `configs/makepkg/90-elish.conf`, `configs/kernel/fragments/95-elish-thinlto.config`, `scripts/build-kernel.sh`, `.github/workflows/publish-pacman.yml`, `scripts/publish-pacman-repo.sh` |
-| D-024 | Airoha AG3335 GNSS on QUP0 SE5 with a panel-independent DT, `drivers/misc` power driver, GeoClue NMEA Unix socket and nonvolatile-write confirmation gate | `configs/kernel/patches/0026`–`0027`, `packages/local/elish-airoha-gnss`, `configs/rootfs/etc/geoclue/conf.d/50-airoha-gps.conf`, `docs/gps.md` |
+| D-024 | Airoha AG3335 GNSS on QUP0 SE5 with a panel-independent DT, `drivers/misc` power driver, packaged firmware, GeoClue NMEA Unix socket and automatic BROM provisioning | `configs/kernel/patches/0026`–`0027`, `packages/local/elish-airoha-gnss`, `docs/gps.md` |
 
 ## D-009: a single gated `erase dtbo_b`, and a strict flash whitelist
 
@@ -371,7 +371,8 @@ was not performed in the 2026-12-19 verification.
 **Status:** implemented, host-verified and device-verified 2026-12-21 on
 `linux-elish 7.3.8-18` (PM8150 GPIO3 clock applied automatically, daemon and
 NMEA socket active at boot; GeoClue consumes the socket when GNOME Location
-Services are enabled).
+Services are enabled). Package 1.0.0-2 adds the pinned vendor firmware,
+GeoClue drop-in, service enablement and automatic BROM provisioning.
 
 **Context.** The Wi-Fi elish has no MPSS baseband or SDX55 modem. LineageOS
 device files and downstream DTS identify an Airoha AG3335 on QUP0 SE5
@@ -404,14 +405,19 @@ supports `[network-nmea] nmea-socket` and `/etc/geoclue/conf.d/`.
   `--provision` requires `--confirm-write` before any nonvolatile GNSS
   flash write. Configure GeoClue's `[network-nmea]` drop-in and enable the
   service with a suspend/resume hook.
-- Never commit Airoha firmware or vendor blobs. Stage them from the user's own
-  Android vendor partition or an ignored local mirror under
-  `/usr/lib/firmware/airoha/`; the tests and CI do not fetch or publish
-  proprietary GNSS firmware.
+- Never commit Airoha firmware or vendor blobs to git. The package build
+  fetches the five AG3335 images from the pinned public vendor mirror
+  (`web1n/proprietary_vendor_xiaomi_elish` commit
+  `c4163907a263f4568b62ba1412f719b501cf7dab`) with SHA-256 verification in
+  PKGBUILD and installs them under `/usr/lib/firmware/airoha/`; the package
+  also owns the GeoClue drop-in and enables the unit. `--ensure-firmware`
+  auto-provisions only a receiver confirmed in BROM, while manual
+  `--provision` keeps the explicit `--confirm-write` gate.
 
 **Consequences.** GPS becomes panel- and fingerprint-independent for all elish
-variants, Bluetooth on `ttyHS0` is untouched, and an unprogrammed AG3335
-degrades to a visible service error rather than blocking GNOME. A nonvolatile
-GNSS flash write stays an explicit, user-approved maintenance action; the
-current device's `super` partition is LVM-backed so `vendor_a` cannot be
-used as a firmware source (local test blobs came from the ignored build tree).
+variants, Bluetooth on `ttyHS0` is untouched, and fresh images or a
+`pacman -S elish-airoha-gnss` install carry the firmware, GeoClue drop-in and
+service enablement without manual steps. The current device's `super`
+partition is LVM-backed so `vendor_a` cannot be used as a firmware source;
+the package fetches the pinned mirror instead and the blobs remain untracked
+in git.

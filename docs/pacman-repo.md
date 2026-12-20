@@ -25,7 +25,7 @@ The repository publishes fourteen packages:
 | `pipewire-pulse` | `packages/local/pipewire-pulse` | `1:1.6.12-4` pulse protocol/tunnel modules with the piecewise quadratic volume mapping |
 | `wireplumber` | `packages/local/wireplumber` | `0.5.21-3` mixer-api module with the piecewise quadratic volume mapping |
 | `libpulse` | `packages/local/libpulse` | `17.0+r134+g77d25a1e6-5` client library with the piecewise quadratic volume mapping |
-| `elish-airoha-gnss` | `packages/local/elish-airoha-gnss` | `1.0.0-1` Airoha AG3335 GNSS power/firmware helper and NMEA service for GeoClue; installs `/usr/bin/elish-airoha-gnss`, systemd unit and sleep hook |
+| `elish-airoha-gnss` | `packages/local/elish-airoha-gnss` | `1.0.0-2` Airoha AG3335 GNSS power/firmware helper, firmware images, GeoClue drop-in and NMEA service; installs `/usr/bin/elish-airoha-gnss`, `/usr/lib/firmware/airoha/`, `/etc/geoclue/conf.d/50-airoha-gps.conf`, systemd unit plus auto-provision pre-start, sleep hook and install enable hook |
 | `mesa-turnip-git` | `packages/local/mesa-turnip-git` | opt-in Turnip snapshot; `provides=('vulkan-freedreno')`, `conflicts=('vulkan-freedreno')` ([gpu-turnip.md](gpu-turnip.md)) |
 
 `mesa-turnip-git` carries `.opt-in`: the default image still ships the

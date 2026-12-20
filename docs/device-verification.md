@@ -1099,6 +1099,11 @@ Host gates:
 - `tests/test-gps-airoha.sh` passes all PTY/static checks;
   `tests/run.sh` passes `9 step(s), 0 failed`. `elish-airoha-gnss 1.0.0-1`
   built in the aarch64 chroot; local package cache and provenance checks pass.
+  After user authorisation to package the vendor firmware, `1.0.0-2` adds the
+  five pinned AG3335 images (build-fetched, SHA-256 verified, untracked in
+  git), the GeoClue drop-in, install-time service enablement and the
+  `--ensure-firmware` pre-start; PTY tests cover both the no-write fast path
+  and BROM auto-provisioning (including 4 KiB image padding and checksums).
 
 Device observations (CSOT unit):
 
@@ -1148,7 +1153,6 @@ Device observations (CSOT unit):
   `pinctrl-0` reference on `airoha-gps`; `linux-elish` and headers
   `7.3.8-18` were built and installed (`/boot/vmlinuz-linux-elish` sha256
   `42a537e1…`, CSOT FPC DTB sha256 `4231468d…`).
-
 Post-reboot verification on 7.3.8-18 (2026-12-21):
 
 - Device booted `linux-elish 7.3.8-18` / `linux-elish-headers 7.3.8-18` with
@@ -1185,6 +1189,29 @@ Post-reboot verification on 7.3.8-18 (2026-12-21):
   Image is byte-identical to 7.3.8-17 (`42a537e1…`, only the DTBs changed).
   Audio playback was not re-exercised in this pass. Outdoor fix acquisition
   and GNSS suspend/resume remain to be tested.
+
+Packaged firmware and automatic configuration (after the 7.3.8-18 reboot):
+
+- `elish-airoha-gnss 1.0.0-2` was built in the aarch64 chroot and installed on
+  the CSOT unit: the package carries `/usr/lib/firmware/airoha/` (five files),
+  `/etc/geoclue/conf.d/50-airoha-gps.conf`, the service-enable install hook
+  and `ExecStartPre=-/usr/bin/elish-airoha-gnss --ensure-firmware`.
+  Restarting the service ran the pre-start and logged `GNSS firmware already
+  running; no flash write needed` (no rewrite of the already-provisioned
+  chip), then started the daemon and returned `NMEA_OK` from
+  `/run/elish-airoha-gnss/nmea.sock`. The BROM auto-provision branch is
+  covered by `tests/test-gps-airoha.sh` (PTY BROM/DA emulation); a real BROM
+  erase/write was not repeated on this already-provisioned unit.
+- Fresh images now include `elish-airoha-gnss 1.0.0-2` through the default
+  local-package inventory and are therefore self-contained for GNSS firmware
+  and GeoClue configuration; GNOME Location Services still default off
+  (`gsettings` switch must be enabled for applications to receive locations).
+- Indoor GNSS-only capture (2026-12-21, after the reboot): a 60-second
+  `/run/elish-airoha-gnss/nmea.sock` sample and a direct serial probe saw
+  zero satellites in view across GP/GL/GA/GB (`$GNGGA,...,0,0,,; $GNRMC,...,V`).
+  `$PAIR067,1,1,1,1,1,0`, elevation mask 5° and minimum SNR 9 dB-Hz were
+  confirmed, so no fix could be computed; outdoor/window fix acquisition is
+  still pending.
 
 ## Still uncovered
 

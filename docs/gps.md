@@ -67,10 +67,15 @@ it does carry an Airoha AG3335 GNSS receiver on QUP0 SE5:
 
 ### Userspace package and GeoClue
 
-`packages/local/elish-airoha-gnss` (1.0.0-1) installs
-`/usr/bin/elish-airoha-gnss`, `elish-airoha-gnss.service` and the
-`systemd-sleep` hook `/usr/lib/systemd/system-sleep/elish-airoha-gnss`.
-The tool has these modes:
+`packages/local/elish-airoha-gnss` (1.0.0-2) installs
+`/usr/bin/elish-airoha-gnss`, `elish-airoha-gnss.service`, the
+`systemd-sleep` hook `/usr/lib/systemd/system-sleep/elish-airoha-gnss`, the
+GeoClue drop-in `/etc/geoclue/conf.d/50-airoha-gps.conf`, the five AG3335
+firmware images under `/usr/lib/firmware/airoha/`, and an install scriptlet
+that enables `elish-airoha-gnss.service`. The service unit runs
+`elish-airoha-gnss --ensure-firmware` as `ExecStartPre` so an unprogrammed
+receiver is provisioned automatically on first start. The tool has these
+modes:
 
 - `--daemon` (default): powers the receiver through `/dev/airoha_gps`, opens
   `/dev/ttyHS1` at **921600** 8N1, sends `$PAIR382,1*2E` until it receives
@@ -98,18 +103,29 @@ The tool has these modes:
   `--format` is a separate opt-in that erases the GNSS chip's 4 MiB flash
   before writing; `--bootloader-only` writes only the partition table and
   bootloader.
+- `--ensure-firmware`: checks for a running application at 921600 first and
+  leaves the flash untouched when the receiver answers `$PAIR382`. If the
+  receiver does not answer, it resets once and requires a BROM `0x5f`
+  response at 115200 before automatically running the equivalent of
+  `--provision --format --confirm-write` with the packaged firmware. This is
+  what the service runs as `ExecStartPre`; a receiver that is neither at
+  921600 nor in BROM is never written to.
 - `--power-on` / `--power-off`: direct control for diagnostics and the
   service stop hook.
 
-`configs/rootfs/etc/geoclue/conf.d/50-airoha-gps.conf` enables GeoClue's
+`packages/local/elish-airoha-gnss/50-airoha-gps.conf` installs
+`/etc/geoclue/conf.d/50-airoha-gps.conf`, enabling GeoClue's
 `[network-nmea]` source with `nmea-socket=/run/elish-airoha-gnss/nmea.sock`;
 GeoClue 2.8.2 on the device has the `nmea-socket` option and loads
-`/etc/geoclue/conf.d/`. The service is enabled in `scripts/build-rootfs.sh`.
+`/etc/geoclue/conf.d/`. Fresh images also enable the service in
+`scripts/build-rootfs.sh`; on existing installations the package's
+`post_install`/`post_upgrade` runs `systemctl enable` so the next boot starts
+it automatically.
 
 ## Firmware handling
 
-Proprietary AG3335 firmware is never committed. The helper expects these files
-under `/usr/lib/firmware/airoha/`:
+The package carries these proprietary AG3335 images under
+`/usr/lib/firmware/airoha/`:
 
 - `slave_da_UART.bin` (RAM download agent used for provisioning)
 - `partition_table.bin` (flash layout at 0x08000000)
@@ -117,30 +133,33 @@ under `/usr/lib/firmware/airoha/`:
 - `gnss_demo.bin` (GNSS firmware, 0x08013000)
 - `gnss_config.bin` (configuration, 0x083ff000)
 
-They are read from the device's Android `vendor` partition into the ignored
-`.build/firmware/elish-rootfs/usr/lib/firmware/airoha/` tree and staged with
-`build-rootfs.sh --firmware`. On this test unit the `super` partition is now an
-LVM physical volume for Waydroid; `lpdump` still lists `vendor_a` extents but
-samples of that extent read as zero, so local test firmware was fetched into the
-ignored build tree from the public `web1n/proprietary_vendor_xiaomi_elish`
-mirror instead. Do not add those blobs to git. `scripts/build-rootfs.sh` warns
-when the Airoha directory is missing rather than failing builds that only need
-the documented probes.
+The blobs are never tracked in git (AGENTS.md hard constraint 3 and
+`tests/test-gps-airoha.sh` enforce this). `scripts/build-local-pkgs.sh`
+downloads them during the package build from the pinned public vendor mirror
+`web1n/proprietary_vendor_xiaomi_elish` at commit
+`c4163907a263f4568b62ba1412f719b501cf7dab`; `makepkg` verifies the SHA-256
+sums recorded in the package `PKGBUILD` before installing them into the
+package. This was explicitly authorised for the Airoha images so a fresh
+image or `pacman -S elish-airoha-gnss` no longer depends on manually copying
+vendor files. `NOTICE` records their proprietary provenance.
 
-On the test unit the untouched GNSS flash reported empty/unbootable behaviour:
-the receiver powered into BROM on every power-on. After explicit user approval
-`--provision --format --confirm-write` erased the GNSS chip's own 4 MiB SPI
-flash and wrote the five images. `--no-write` then reported:
-
-```
-manufacturer=00ef device=0060/0016 mount=00000000 base=08000000 size=00400000
-```
-
-The bootloader now logs at 921600 (`set CP10 and CP11 Full Access`,
-`hal_clock_set_pll_dcm_init`, `hal_emi_configure`, `rising freq to 384m`,
-`hal_flash_init`, `Jump to addr 0x8013000`) and the GNSS firmware identifies
-itself as `AG3335M_V1.3.0.tms_1_20210628`. The tablet's `/usr/lib/firmware`
-ships no Airoha blobs in this repository.
+On startup, `elish-airoha-gnss.service` runs
+`elish-airoha-gnss --ensure-firmware` (with failure ignored so the daemon
+still reports its own diagnostic): it first tries the running firmware at
+921600 and exits without writing when `$PAIR382` is acknowledged. Only when
+that fails and the receiver answers the BROM handshake at 115200 does it run
+automatic `--provision --format --confirm-write` from the packaged files;
+this makes a blank AG3335 flash usable out of the box. If the receiver is
+neither at 921600 nor in BROM, no flash write happens. Manual `--provision`
+still requires `--confirm-write` and `--no-write` remains available for a
+read-only report. On the test unit the untouched flash was provisioned
+manually before this automation existed; `--no-write` reported
+`manufacturer=00ef device=0060/0016 mount=00000000 base=08000000
+size=00400000`, after which the bootloader logged at 921600
+(`set CP10 and CP11 Full Access`, `hal_clock_set_pll_dcm_init`,
+`hal_emi_configure`, `rising freq to 384m`, `hal_flash_init`,
+`Jump to addr 0x8013000`) and the GNSS firmware identified itself as
+`AG3335M_V1.3.0.tms_1_20210628`.
 
 ## Operation and verification
 
@@ -154,7 +173,9 @@ elish-airoha-gnss --probe --verbose
 systemctl start elish-airoha-gnss.service
 # BROM/DA report only (no flash write)
 elish-airoha-gnss --no-write
-# only after reviewing the report and with explicit approval:
+# automatic path used by the service: only writes when BROM is confirmed
+elish-airoha-gnss --ensure-firmware --verbose
+# manual provisioning (still requires explicit confirmation):
 elish-airoha-gnss --provision --format --confirm-write --verbose
 systemctl status elish-airoha-gnss.service
 journalctl -b -u elish-airoha-gnss.service --no-pager
@@ -197,6 +218,15 @@ The 2026-12-21 bring-up on the CSOT unit:
   high and the NMEA stream). `--probe` with the service stopped reports NMEA
   at 921600 and exits 0. Bluetooth `hci0`/`bluetooth`, NetworkManager and GDM
   remain active with zero failed systemd units.
+- `elish-airoha-gnss 1.0.0-2` (packaged firmware, GeoClue drop-in, install
+  enable hook and `ExecStartPre --ensure-firmware`) was installed on the CSOT
+  unit; restarting the service logged `GNSS firmware already running; no
+  flash write needed` and returned to an active NMEA stream (`NMEA_OK`).
+- An indoor GPS-only capture (60 s socket + direct 20 s serial probe) found
+  zero visible satellites across GPS/GLONASS/Galileo/BeiDou and no fix;
+  search mode `$PAIR067,1,1,1,1,1,0`, elevation mask 5° and min SNR 9 dB-Hz
+  were confirmed. Outdoor fix acquisition is still pending (see
+  `docs/device-verification.md`).
 - GeoClue consumes the socket when GNOME Location Services are enabled:
   `gsettings set org.gnome.system.location enabled true` is required because
   the shipped GNOME default is `false` (`where-am-i` otherwise fails with
@@ -208,27 +238,32 @@ The 2026-12-21 bring-up on the CSOT unit:
 
 Host verification is covered by `tests/test-gps-airoha.sh` (PTY emulation of
 the daemon wake/power-on protocol, NMEA filtering, BROM/DA sync and
-provisioning, plus static kernel/service/GeoClue checks),
+provisioning, `--ensure-firmware` fast-path and BROM auto-provision paths,
+plus static kernel/service/GeoClue checks),
 `scripts/check-kernel-quality.sh` (checkpatch, dt-binding, dtbs_check),
 `scripts/check-kernel-config.sh`, and the package/cache quality gates. Device
 verification is recorded in `docs/device-verification.md`.
 
 ## Risks and boundaries
 
-- The AG3335 may ship with empty or non-bootable flash; only the BROM/DA path
-  can recover it, and a nonvolatile flash write needs explicit user approval
-  after `--no-write` evidence.
+- The AG3335 may ship with empty or non-bootable flash; the service's
+  `ExecStartPre --ensure-firmware` now handles a confirmed BROM receiver
+  automatically from the packaged images. Manual `--provision` still requires
+  explicit `--confirm-write`; a receiver that does not answer at 921600 or in
+  BROM is never written to.
 - GPIO polarity/sequence follows the downstream Airoha driver (GPIO46 and
   GPIO158 active-high); the PMIC GPIO3 clock state is mandatory for firmware
   boot. Never probe unrelated GPIOs or buses.
 - GPS applies to all elish DTBs; CSOT/BOE remain separate ESP images and the
   three-entry panel-specific boot menus. BOE users flash `esp-boe.img` (the
   kernel package always carries all four DTBs).
-- The daemon never auto-writes flash and exits with a diagnostic preview when
-  NMEA is absent, so a failed bring-up does not block GNSS startup or other
-  location sources. GNOME Location Services default to off; enable them in
-  Settings → Privacy → Location Services (or `gsettings set
-  org.gnome.system.location enabled true`) for apps to receive locations.
+- Automatic provisioning happens only inside the service's
+  `--ensure-firmware` pre-start and only after a BROM response; the daemon
+  exits with a diagnostic preview when NMEA is absent, so a failed bring-up
+  does not block GNSS startup or other location sources. GNOME Location
+  Services default to off; enable them in Settings → Privacy → Location
+  Services (or `gsettings set org.gnome.system.location enabled true`) for
+  apps to receive locations.
 - `--probe` power-cycles the receiver and reopens `/dev/ttyHS1`; stop
   `elish-airoha-gnss.service` before running it, then start the service
   again.

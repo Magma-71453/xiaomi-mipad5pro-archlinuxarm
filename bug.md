@@ -2248,9 +2248,11 @@ on 2026-12-20 (backup `/root/boot-loader-backup-20261220-232409`; no reboot).
   `0027-elish-airoha-gps-dts.patch` (`uart5`/`qup_uart5_default`,
   `serial1 = &uart5`, `airoha-gps` node, PM8150 GPIO3 `gps_clk_default`),
   fragment `96-gps-airoha.config`, local package `elish-airoha-gnss`
-  1.0.0-1 (daemon/probe/no-write/provision with explicit `--confirm-write`
-  and 921600-baud PAIR382/PAIR002 initialization, systemd unit and sleep
-  hook), GeoClue `[network-nmea]` socket drop-in, rootfs/CI package lists,
+  (1.0.0-2: daemon/probe/no-write/provision/ensure-firmware, packaged AG3335
+  firmware fetched from the pinned public vendor mirror with SHA-256 checks,
+  GeoClue `[network-nmea]` drop-in, install-time service enable and
+  `ExecStartPre` automatic BROM provisioning; 921600-baud PAIR382/PAIR002
+  initialization, systemd unit and sleep hook), rootfs/CI package lists,
   tests and docs/gps.md.
 - Verification: `tests/test-gps-airoha.sh` passes (daemon wake/power-on
   handshake, standard-NMEA forwarding and proprietary-line drop, timeout
@@ -2271,6 +2273,13 @@ on 2026-12-20 (backup `/root/boot-loader-backup-20261220-232409`; no reboot).
   clock state was supplied live (B-220). With that clock, `$PAIR382,1*2E`
   + `$PAIR002*38` produced a clean `$GNGGA`/`$GNRMC`/... no-fix stream on
   `/run/elish-airoha-gnss/nmea.sock` while the service stayed active.
+  Package `elish-airoha-gnss 1.0.0-2` was then installed on the device with
+  `/usr/lib/firmware/airoha/*`, `/etc/geoclue/conf.d/50-airoha-gps.conf` and
+  the unit's `ExecStartPre=... --ensure-firmware`; restarting the service
+  logged `GNSS firmware already running; no flash write needed`, then
+  `NMEA stream started ($GNGG)` and the socket returned `$GNGGA` again. Host
+  tests cover both the no-write fast path and BROM auto-provisioning via
+  `serve_brom_provision`.
   `linux-elish` 7.3.8-18 with permanent `gps_clk_default` then passed the
   post-reboot check (2026-12-21): PM8150 `gpio3` reads back
   `out low func1 vin-0 no pull` automatically; the enabled service is active
