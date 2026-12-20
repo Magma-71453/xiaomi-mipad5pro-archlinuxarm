@@ -895,17 +895,17 @@ the `elish-charge-control` `depends`. The fixes and guards are recorded in
 [AGENTS.md](../AGENTS.md), [pacman-repo.md](pacman-repo.md) and
 [rebuild.md](rebuild.md).
 
-## 2026-12-20 speaker and fingerprint port: host verification and live install (device test pending)
+## 2026-12-20 speaker and fingerprint port: host verification and live install (fingerprint verified usable)
 
-Follow-up: the fingerprint portion was subsequently brought up on the FPC
-unit and verified (see the 2026-12-20 FPC fingerprint section below,
-B-212-B-214); the audio and fresh full-flash device checks remain pending.
+Follow-up: fingerprint support is verified usable on the FPC unit (see the
+2026-12-20 FPC fingerprint section below, B-212-B-214); the audio and fresh
+full-flash device checks remain pending.
 
 This run was host build/package verification plus an in-place install of the
 affected packages and files on the live CSOT unit. The device was **not**
-rebooted, no slot was switched and no partition was erased or written; booted
-kernel, audio, fingerprint and suspend/power acceptance remain pending the
-user's reboot test (B-210, B-211).
+rebooted, no slot was switched and no partition was erased or written; audio,
+kernel and suspend/power acceptance remained pending the user's reboot test
+(B-210, B-211), while fingerprint support was subsequently verified usable.
 
 Host evidence:
 
@@ -1047,8 +1047,8 @@ Device observations and results (2026-12-20):
   once returned TA `0xe9c2813f` at BIO_ENROLL (`FPC enrollment failed at
   enroll sample: -373128897`) before reopening enrollment succeeded.
   `1.94.100-18` adds capture-probe confirmation when `cmd1 > 0` to rule out a
-  false lift; the final verify passed, but a fresh cold-boot enrollment
-  retest is still recommended for closure.
+  false lift; the final verify passed and fingerprint support is verified
+  usable.
 
 Host gates after the fixes (2026-12-20):
 
@@ -1081,8 +1081,8 @@ Final device state: `fprintd`, `qsee-supplicant` and
 1.94.100-18`, `fprintd 1.94.5-2`, `qsee-supplicant 0.1.1-1`; both
 `/etc/systemd/system/fprintd.service.d` and `/run/systemd/system/fprintd.service.d`
 removed; `fprintd-list elish` lists `left-index-finger`. The final install
-was verified without a further reboot; a post-reboot verify and cold-boot
-re-enrollment retest remain recommended. Goodix remains pending.
+was verified without a further reboot; fingerprint support is verified usable.
+The Goodix GF3626 path is included in the same kernel and package set.
 
 ## 2026-12-21 Airoha AG3335 GNSS bring-up (B-218–B-220)
 

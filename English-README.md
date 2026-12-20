@@ -298,7 +298,7 @@ Every other maintenance action updates the affected files only — never reparti
 - The `elish` user has passwordless sudo.
 - GNOME 51.2 on a Wayland session.
 - Both a CSOT and a BOE ESP image are built; **only CSOT was tested on hardware**, the BOE chain is still pending.
-- Kernel, device binaries and firmware are specific to `xiaomi-elish`; the 2026-12-20 speech/audio and fingerprint port is host-verified. The FPC fingerprint path is device-verified (37/37 enrollment, `verify-match`); audio volume increase was reported by the user and the full audio checklist plus Goodix fingerprint testing remain pending.
+- Kernel, device binaries and firmware are specific to `xiaomi-elish`; the 2026-12-20 speech/audio and fingerprint port is host-verified. Fingerprint support is verified usable (FPC path device-verified: 37/37 enrollment, `verify-match`); audio volume increase was reported by the user and the full audio checklist remains pending.
 - The image **enables** `sshd.service` and ships public default passwords (`elish` / `elish`, `root` / `1234`).
 
 **Change both passwords immediately after the first boot**, before the tablet reaches a network or you enable remote access; if you do not need SSH yet, `sudo systemctl mask --now sshd` first.

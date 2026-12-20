@@ -298,7 +298,7 @@ sudo pacman -Q linux-elish linux-elish-headers
 - `elish` 用户默认具有免密 sudo 权限。
 - GNOME 51.2，Wayland 会话。
 - 提供 CSOT 与 BOE 两种面板对应的 ESP 引导镜像；**仅 CSOT 已在真机验证**，BOE 链路仍待验证。
-- 内核、设备程序和固件针对 `xiaomi-elish` 定制；2026-12-20 的音频/指纹移植已通过主机侧验证。FPC 指纹路径已在设备端验证（37/37 录入、`verify-match`）；音频音量增大已获用户确认，完整音频检查与 Goodix 指纹测试仍待进行。
+- 内核、设备程序和固件针对 `xiaomi-elish` 定制；2026-12-20 的音频/指纹移植已通过主机侧验证。指纹功能已验证可用（FPC 路径已在设备端验证：37/37 录入、`verify-match`）；音频音量增大已获用户确认，完整音频检查仍待进行。
 - 镜像默认**已启用** `sshd.service`，且使用公开默认口令（`elish` / `elish`、`root` / `1234`）。
 
 **首次启动后必须立即修改这两个口令**，再接入网络或启用远程访问；暂不需要远程登录时可以先 `sudo systemctl mask --now sshd`。

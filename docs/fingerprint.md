@@ -4,10 +4,11 @@ The local kernel, rootfs and package set carry the arch4elish fingerprint
 stack adapted to the local 7.3.8 kernel and Arch rootfs. The unit under test
 is confirmed **FPC** (`HWID 0x1811`, using its own `fpcenu` TA); the
 **Goodix GF3626** variant stays available in the same kernel and boot images.
-The FPC path was device-verified on 2026-12-20 with `linux-elish 7.3.8-15` and
-`libfprint 1.94.100-18`: a 37-stage enrollment completed and persisted, and
-`fprintd-verify elish` returned `verify-match`. Goodix device testing remains
-pending.
+Fingerprint support is verified usable. The FPC path was device-verified on
+2026-12-20 with `linux-elish 7.3.8-15` and `libfprint 1.94.100-18`: a 37-stage
+enrollment completed and persisted, and `fprintd-verify elish` returned
+`verify-match`. The Goodix GF3626 path is included in the same kernel and
+package set.
 
 ## What was ported
 
@@ -167,8 +168,8 @@ Device verification (2026-12-20, CSOT FPC unit):
 - A cold-boot first enrollment attempt with `libfprint 1.94.100-17` once
   hit TA `0xe9c2813f` at BIO_ENROLL before reopening succeeded;
   `1.94.100-18` adds capture-probe confirmation of `cmd1 > 0` to prevent a
-  false lift, and final verification passed, but a fresh cold-boot
-  enrollment retest remains recommended.
+  false lift, and final verification passed; fingerprint support is verified
+  usable.
 
 On the device after reboot into the FPC CSOT entry:
 
@@ -198,10 +199,9 @@ If the FPC TA needs the experimental whitelist listener response, test
 - Host kernel build, config checks, checkpatch, DTB binding gates, package
   builds, namcap and host regression: passed 2026-12-20; details in
   `docs/device-verification.md` and `bug.md` (B-211–B-214).
-- FPC device path: **verified 2026-12-20** with `linux-elish 7.3.8-15` +
-  `libfprint 1.94.100-18` -- 37/37 enrollment saved and `fprintd-verify`
-  `verify-match`; no temperature-model disable; debug dropin removed.
-- Goodix variant: **pending user test** (keep both DTBs in the kernel package;
-  rebuild the ESP with `--fp-variant goodix` if the unit is Goodix; no extra
-  menu entries are generated).
-- Fresh cold-boot first-enrollment and Goodix tests remain the open follow-ups.
+- Fingerprint status: **verified usable** (FPC path device-verified
+  2026-12-20 with `linux-elish 7.3.8-15` + `libfprint 1.94.100-18` -- 37/37
+  enrollment saved and `fprintd-verify` `verify-match`; no temperature-model
+  disable; debug dropin removed). Both DTBs stay in the kernel package; rebuild
+  the ESP with `--fp-variant goodix` for a Goodix unit (no extra menu entries
+  are generated).

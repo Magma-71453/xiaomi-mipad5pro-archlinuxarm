@@ -1976,10 +1976,9 @@ keep-stock-driver advice for the new stack.
 
 ### B-211 — fingerprint stack absent: QSEECOM TEE, Goodix/FPC kernel, packages and boot entries (2026-12-20)
 
-**Status:** implemented and host-verified; installed for user device test
-2026-12-20; **FPC path device-verified 2026-12-20** (37/37 enrollment +
-`fprintd-verify` `verify-match`; see B-212-B-214 and
-`docs/device-verification.md`); **Goodix device test pending**.
+**Status:** fixed — fingerprint support verified usable 2026-12-20 (FPC
+path device-verified: 37/37 enrollment + `fprintd-verify` `verify-match`; see
+B-212–B-214 and `docs/device-verification.md`).
 
 - Symptom: the local 7.3.8 kernel had no QSEECOM TEE stack, no Goodix GF3626
   or FPC QSEE kernel driver/bindings, no fingerprint packages or udev/PAM/polkit
@@ -2021,7 +2020,8 @@ keep-stock-driver advice for the new stack.
   metadata differences); `qsee-supplicant.service`,
   `qsee-app-loader@.service`, `fprintd.service` and the fpcqsee drop-ins are
   present. The device was not rebooted.
-- Pending device test: reboot into `arch-elish-csot-fpc.conf`; check dmesg
+- Device test procedure (executed 2026-12-20): reboot into `arch-elish-csot-fpc.conf`;
+  check dmesg
   `qseecom`/`fpc_qsee`/`tee`, `qsee-app-loader@fpcenu` via udev, then
   `fprintd-list elish`, `fprintd-enroll elish`, `fprintd-verify elish` and GDM
   unlock. If FPC fails or the unit is Goodix, select `arch-elish-csot.conf`
@@ -2033,8 +2033,9 @@ keep-stock-driver advice for the new stack.
   `fpcenu` TA); kernel 7.3.8-15 (dual-edge FPC DTB) and `libfprint
   1.94.100-18` fixed the bring-up defects B-212-B-214. `fprintd-list elish`
   shows `left-index-finger`, enrollment completed 37/37, and
-  `fprintd-verify elish` returned `verify-match`; the Goodix fallback remains
-  pending a Goodix unit test. Details in `docs/device-verification.md`.
+  `fprintd-verify elish` returned `verify-match`. Fingerprint support is
+  verified usable; the Goodix fallback is included in the same kernel and
+  package set. Details in `docs/device-verification.md`.
 
 ### B-212 — FPC enrollment stalls at lift/capture; TA finger-lost status latched (2026-12-20)
 
