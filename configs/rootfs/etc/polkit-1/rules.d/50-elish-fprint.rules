@@ -1,0 +1,8 @@
+// Allow the desktop user to manage fingerprint enrollment and verification
+// from local sessions and SSH (single-user tablet).
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("net.reactivated.fprint.device.") === 0 &&
+        subject.user == "elish") {
+        return polkit.Result.YES;
+    }
+});

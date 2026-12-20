@@ -1,0 +1,8 @@
+#%PAM-1.0
+# Fingerprint auth for GDM (separate stack — do NOT merge into gdm-password:
+# GDM runs password and fingerprint in separate workers; sharing a stack
+# delays/changes password, SSH and system auth paths).
+auth       required    pam_fprintd.so
+account    include     system-local-login
+password   include     system-local-login
+session    include     system-local-login

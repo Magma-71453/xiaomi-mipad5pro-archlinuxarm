@@ -18,3 +18,4 @@ Dependency make detected and not included|the caller invokes make; Arch does not
 Dependency dtc detected and not included|only scripts/make_fit.py in the exported tree imports libfdt; not used for module builds
 build/scripts/dtc/include-prefixes/|headers-only package omits arch/*/boot/dts, so the cross-arch dtc include-prefix symlinks dangle by construction
 build/scripts/kernel-doc) points to non-existing|the kernel-doc wrapper points at tools/docs, which the headers package does not ship
+Symlink (usr/bin/pipewire-pulse) points to non-existing|pipewire-pulse is a split package; /usr/bin/pipewire is shipped by its separately installed pipewire dependency

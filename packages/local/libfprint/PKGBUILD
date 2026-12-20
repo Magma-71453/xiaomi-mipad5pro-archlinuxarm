@@ -1,0 +1,88 @@
+# libfprint rebuilt with the arch4elish Goodix GF3626 + FPC QSEE backends.
+# Named libfprint so it replaces the drzee package in place (same SONAME and
+# device policy drop-ins); pkgrel is above the repository 1.94.100-2 build.
+pkgname=libfprint
+pkgver=1.94.100
+pkgrel=18
+pkgdesc="Fingerprint library with Goodix GF3626 and elish FPC QSEE backends"
+arch=('aarch64')
+url="https://github.com/wrobelda/libfprint"
+license=('LGPL-2.1-or-later' 'Apache-2.0' 'BSD-3-Clause' 'MIT')
+depends=('glib2' 'glibc' 'libgcc' 'libgudev' 'libgusb' 'openssl' 'pixman')
+makedepends=('meson' 'ninja' 'glib2-devel' 'gobject-introspection' 'python-gobject' 'libgudev' 'libgusb' 'openssl' 'pixman')
+provides=("libfprint=$pkgver" 'libfprint-2.so=2-64')
+_commit=430e24e538ba137b6edcfe2e1b3b8cc29c66fa6a
+_srcdir=libfprint-$_commit
+source=("libfprint-$_commit.tar.gz"
+        '0001-udev-platform-discovery.patch'
+        '0002-fpcqsee-qcbor.patch'
+        '0003-fpcqsee-driver.patch'
+        '0004-goodix-qsee-transport-include-proto.patch'
+        '0005-fpcqsee-wait-hardening.patch'
+        '0006-fpcqsee-always-on.patch'
+        'fpcqsee-fprintd'
+        'fpcqsee.conf'
+        'device-policy.conf')
+sha256sums=('60ed43e7567bd63b2fb0d5aa0df1412540fc8859dd056aa8e2cd41ad956613cd'
+            'd4abec6ceb42c4e97af0ed6fcbc33742d56511d9acc0165f6d2f87a444474788'
+            '44137662d539e8a1b95c3eaac7461dbbbab87ac50ce111c5f5daded9f38d74e1'
+            '1b2b371fd28d9977452a696c78ddf35910955445163667e0e39a0d3fee67f23b'
+            'ffbfefab92b7c37ae8165eed287a84f41fc9b1377608d550c0ffc5dc96ad377b'
+            'b851220e5bfc1b0f28f0fae18f5f34b1dbecca61e6d1593b76c891d9350aeb90'
+            '9ca2885ec0c66da40ca2ece23d12a15d9664ab77a1481f55f7559b297e0dd0d5'
+            '19779866aa66d4f049aaa0b307fda664fec9e9bf966b16bc7b9e20df8a2e44f1'
+            '46d501116e367a290c556afff0dc2252a3d8ea60bee5e635225e2a880bfb73b0'
+            '9a65318b8a5781865461e7e384ad3c88c51b9c708bf570c7f92c10f86f5cd335')
+
+prepare() {
+  cd "$srcdir/$_srcdir"
+  patch -Np1 -i "$srcdir/0001-udev-platform-discovery.patch"
+  patch -Np1 -i "$srcdir/0002-fpcqsee-qcbor.patch"
+  patch -Np1 -i "$srcdir/0003-fpcqsee-driver.patch"
+  patch -Np1 -i "$srcdir/0004-goodix-qsee-transport-include-proto.patch"
+  patch -Np1 -i "$srcdir/0005-fpcqsee-wait-hardening.patch"
+  patch -Np1 -i "$srcdir/0006-fpcqsee-always-on.patch"
+}
+
+build() {
+  cd "$srcdir/$_srcdir"
+  # The selftests intercept TA calls with ld --wrap; GCC -flto=auto from the
+  # shared 90-elish profile internalizes those calls before the linker can
+  # wrap them, making the hardware-free finalization test hit the real TA
+  # path. Build this package without LTO; the library ABI is unchanged.
+  CFLAGS="${CFLAGS//-flto=auto/}"
+  CXXFLAGS="${CXXFLAGS//-flto=auto/}"
+  LDFLAGS="${LDFLAGS//-flto=auto/}"
+  export CFLAGS CXXFLAGS LDFLAGS
+  meson setup build \
+    --prefix=/usr \
+    --libdir=/usr/lib \
+    --buildtype=release \
+    -Dudev_rules=disabled \
+    -Dinstalled-tests=false \
+    -Ddoc=false \
+    -Dgtk-examples=false
+  meson compile -C build
+}
+
+check() {
+  cd "$srcdir/$_srcdir"
+  meson test -C build --print-errorlogs \
+    fpc-qsee-discovery fpc-qsee-finalization goodix-qsee-proto \
+    fpi-device fpi-ssm fpi-assembling
+}
+
+package() {
+  cd "$srcdir/$_srcdir"
+  DESTDIR="$pkgdir" meson install -C build --no-rebuild
+  install -Dm644 libfprint/drivers/fpcqsee/LICENSES/Apache-2.0.txt \
+    "$pkgdir/usr/share/licenses/$pkgname/Apache-2.0.txt"
+  install -Dm644 libfprint/drivers/fpcqsee/LICENSES/QCBOR-BSD-3-Clause.txt \
+    "$pkgdir/usr/share/licenses/$pkgname/QCBOR-BSD-3-Clause.txt"
+  install -Dm755 "$srcdir/fpcqsee-fprintd" \
+    "$pkgdir/usr/libexec/fpcqsee-fprintd"
+  install -Dm644 "$srcdir/fpcqsee.conf" \
+    "$pkgdir/usr/lib/systemd/system/fprintd.service.d/fpcqsee.conf"
+  install -Dm644 "$srcdir/device-policy.conf" \
+    "$pkgdir/usr/lib/systemd/system/fprintd.service.d/device-policy.conf"
+}

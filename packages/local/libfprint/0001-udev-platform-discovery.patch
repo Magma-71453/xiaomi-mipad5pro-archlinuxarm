@@ -1,0 +1,259 @@
+diff --git a/libfprint/fp-context.c b/libfprint/fp-context.c
+index 89e31ea..a1f6026 100644
+--- a/libfprint/fp-context.c
++++ b/libfprint/fp-context.c
+@@ -30,6 +30,29 @@
+ #ifdef HAVE_UDEV
+ #include <gudev/gudev.h>
+ 
++static gboolean
++udev_platform_matches (GUdevDevice *device, const FpIdEntry *entry)
++{
++  gint count;
++
++  if (!entry->platform_driver || !entry->platform_compatible ||
++      g_strcmp0 (g_udev_device_get_driver (device), entry->platform_driver))
++    return FALSE;
++
++  /* Match this bound device's complete OF string, not a parent or a
++   * substring of MODALIAS.  Do not claim an unrelated platform device. */
++  count = MAX (1, g_udev_device_get_property_as_int (device, "OF_COMPATIBLE_N"));
++  for (gint i = 0; i < count; i++)
++    {
++      g_autofree gchar *key = g_strdup_printf ("OF_COMPATIBLE_%d", i);
++
++      if (g_strcmp0 (g_udev_device_get_property (device, key),
++                     entry->platform_compatible) == 0)
++        return TRUE;
++    }
++  return FALSE;
++}
++
+ static gboolean
+ udev_device_has_compatible (GUdevDevice *device, const gchar *compatible)
+ {
+@@ -503,6 +526,7 @@ fp_context_enumerate (FpContext *context)
+     g_autoptr(GList) spidev_devices = g_udev_client_query_by_subsystem (udev_client, "spidev");
+     g_autoptr(GList) hidraw_devices = g_udev_client_query_by_subsystem (udev_client, "hidraw");
+     g_autoptr(GList) misc_devices = g_udev_client_query_by_subsystem (udev_client, "misc");
++    g_autoptr(GList) platform_devices = g_udev_client_query_by_subsystem (udev_client, "platform");
+ 
+     /* for each potential driver, try to match all requested resources. */
+     for (i = 0; i < priv->drivers->len; i++)
+@@ -517,6 +541,7 @@ fp_context_enumerate (FpContext *context)
+         for (entry = cls->id_table; entry->udev_types; entry++)
+           {
+             GList *matched_spidev = NULL, *matched_hidraw = NULL, *matched_misc = NULL;
++            GList *matched_platform = NULL;
+ 
+             if (entry->udev_types & FPI_DEVICE_UDEV_SUBTYPE_SPIDEV)
+               {
+@@ -568,6 +593,18 @@ fp_context_enumerate (FpContext *context)
+                 if (matched_misc == NULL)
+                   continue;
+               }
++            if (entry->udev_types & FPI_DEVICE_UDEV_SUBTYPE_PLATFORM)
++              {
++                for (matched_platform = platform_devices; matched_platform; matched_platform = matched_platform->next)
++                  {
++                    GUdevDevice *platform = matched_platform->data;
++
++                    if (udev_platform_matches (platform, entry))
++                      break;
++                  }
++                if (matched_platform == NULL)
++                  continue;
++              }
+             priv->pending_devices++;
+             g_async_initable_new_async (driver,
+                                         G_PRIORITY_LOW,
+@@ -579,6 +616,7 @@ fp_context_enumerate (FpContext *context)
+                                         "fpi-udev-data-hidraw", (matched_hidraw ? g_udev_device_get_device_file (matched_hidraw->data) : NULL),
+                                         "fpi-udev-data-misc", (matched_misc ? g_udev_device_get_device_file (matched_misc->data) : NULL),
+                                         "fpi-udev-data-misc-sysfs", (matched_misc ? g_udev_device_get_sysfs_path (matched_misc->data) : NULL),
++                                        "fpi-udev-data-platform-sysfs", (matched_platform ? g_udev_device_get_sysfs_path (matched_platform->data) : NULL),
+                                         NULL);
+             /* remove entries from list to avoid conflicts */
+             if (matched_spidev)
+@@ -596,6 +634,11 @@ fp_context_enumerate (FpContext *context)
+                 g_object_unref (matched_misc->data);
+                 misc_devices = g_list_delete_link (misc_devices, matched_misc);
+               }
++            if (matched_platform)
++              {
++                g_object_unref (matched_platform->data);
++                platform_devices = g_list_delete_link (platform_devices, matched_platform);
++              }
+           }
+       }
+ 
+@@ -603,6 +646,7 @@ fp_context_enumerate (FpContext *context)
+     g_list_foreach (spidev_devices, (GFunc) g_object_unref, NULL);
+     g_list_foreach (hidraw_devices, (GFunc) g_object_unref, NULL);
+     g_list_foreach (misc_devices, (GFunc) g_object_unref, NULL);
++    g_list_foreach (platform_devices, (GFunc) g_object_unref, NULL);
+   }
+ #endif
+ 
+diff --git a/libfprint/fp-device-private.h b/libfprint/fp-device-private.h
+index 6de0dc9..e43ab25 100644
+--- a/libfprint/fp-device-private.h
++++ b/libfprint/fp-device-private.h
+@@ -51,6 +51,7 @@ typedef struct
+     gchar *hidraw_path;
+     gchar *misc_path;
+     gchar *misc_sysfs_path;
++    gchar *platform_sysfs_path;
+   } udev_data;
+ 
+   gboolean        is_removed;
+diff --git a/libfprint/fp-device.c b/libfprint/fp-device.c
+index d0b15ee..5745f4a 100644
+--- a/libfprint/fp-device.c
++++ b/libfprint/fp-device.c
+@@ -55,6 +55,7 @@ enum {
+   PROP_FPI_UDEV_DATA_HIDRAW,
+   PROP_FPI_UDEV_DATA_MISC,
+   PROP_FPI_UDEV_DATA_MISC_SYSFS,
++  PROP_FPI_UDEV_DATA_PLATFORM_SYSFS,
+   PROP_FPI_DRIVER_DATA,
+   N_PROPS
+ };
+@@ -241,6 +242,7 @@ fp_device_finalize (GObject *object)
+   g_clear_pointer (&priv->udev_data.hidraw_path, g_free);
+   g_clear_pointer (&priv->udev_data.misc_path, g_free);
+   g_clear_pointer (&priv->udev_data.misc_sysfs_path, g_free);
++  g_clear_pointer (&priv->udev_data.platform_sysfs_path, g_free);
+ 
+   G_OBJECT_CLASS (fp_device_parent_class)->finalize (object);
+ }
+@@ -325,6 +327,10 @@ fp_device_get_property (GObject    *object,
+         g_value_set_string (value, NULL);
+       break;
+ 
++    case PROP_FPI_UDEV_DATA_PLATFORM_SYSFS:
++      g_value_set_string (value, priv->udev_data.platform_sysfs_path);
++      break;
++
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+     }
+@@ -389,6 +395,13 @@ fp_device_set_property (GObject      *object,
+       priv->driver_data = g_value_get_uint64 (value);
+       break;
+ 
++    case PROP_FPI_UDEV_DATA_PLATFORM_SYSFS:
++      if (cls->type == FP_DEVICE_TYPE_UDEV)
++        priv->udev_data.platform_sysfs_path = g_value_dup_string (value);
++      else
++        g_assert (g_value_get_string (value) == NULL);
++      break;
++
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+     }
+@@ -630,6 +643,13 @@ fp_device_class_init (FpDeviceClass *klass)
+                          NULL,
+                          G_PARAM_STATIC_STRINGS | G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY);
+ 
++  properties[PROP_FPI_UDEV_DATA_PLATFORM_SYSFS] =
++    g_param_spec_string ("fpi-udev-data-platform-sysfs",
++                         "Udev data: platform sysfs path",
++                         "Private: The sysfs path of a bound platform device",
++                         NULL,
++                         G_PARAM_STATIC_STRINGS | G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY);
++
+   /**
+    * FpDevice::fpi-driver-data: (skip)
+    *
+diff --git a/libfprint/fpi-device.c b/libfprint/fpi-device.c
+index 068df9f..54ebd54 100644
+--- a/libfprint/fpi-device.c
++++ b/libfprint/fpi-device.c
+@@ -524,6 +524,10 @@ fpi_device_get_udev_data (FpDevice *device, FpiDeviceUdevSubtypeFlags subtype)
+     case FPI_DEVICE_UDEV_SUBTYPE_MISC:
+       return priv->udev_data.misc_path;
+ 
++    case FPI_DEVICE_UDEV_SUBTYPE_PLATFORM:
++      /* A platform sensor has sysfs attributes, but no character node. */
++      return NULL;
++
+     default:
+       g_return_val_if_reached (NULL);
+       return NULL;
+@@ -537,8 +541,18 @@ fpi_device_get_udev_sysfs_path (FpDevice *device, FpiDeviceUdevSubtypeFlags subt
+ 
+   g_return_val_if_fail (FP_IS_DEVICE (device), NULL);
+   g_return_val_if_fail (priv->type == FP_DEVICE_TYPE_UDEV, NULL);
+-  g_return_val_if_fail (subtype == FPI_DEVICE_UDEV_SUBTYPE_MISC, NULL);
+-  return priv->udev_data.misc_sysfs_path;
++  switch (subtype)
++    {
++    case FPI_DEVICE_UDEV_SUBTYPE_MISC:
++      return priv->udev_data.misc_sysfs_path;
++    case FPI_DEVICE_UDEV_SUBTYPE_PLATFORM:
++      return priv->udev_data.platform_sysfs_path;
++    case FPI_DEVICE_UDEV_SUBTYPE_SPIDEV:
++    case FPI_DEVICE_UDEV_SUBTYPE_HIDRAW:
++      g_return_val_if_reached (NULL);
++    default:
++      g_return_val_if_reached (NULL);
++    }
+ }
+ 
+ /**
+diff --git a/libfprint/fpi-device.h b/libfprint/fpi-device.h
+index d2023e8..79b89a4 100644
+--- a/libfprint/fpi-device.h
++++ b/libfprint/fpi-device.h
+@@ -29,6 +29,7 @@
+  * @FPI_DEVICE_UDEV_SUBTYPE_SPIDEV: The device requires an spidev node
+  * @FPI_DEVICE_UDEV_SUBTYPE_HIDRAW: The device requires a hidraw node
+  * @FPI_DEVICE_UDEV_SUBTYPE_MISC: The device requires a named misc node
++ * @FPI_DEVICE_UDEV_SUBTYPE_PLATFORM: The device requires a bound platform device
+  *
+  * Bitfield of required hardware resources for a udev-backed device.
+  */
+@@ -36,6 +37,7 @@ typedef enum {
+   FPI_DEVICE_UDEV_SUBTYPE_SPIDEV = 1 << 0,
+   FPI_DEVICE_UDEV_SUBTYPE_HIDRAW = 1 << 1,
+   FPI_DEVICE_UDEV_SUBTYPE_MISC = 1 << 2,
++  FPI_DEVICE_UDEV_SUBTYPE_PLATFORM = 1 << 3,
+ } FpiDeviceUdevSubtypeFlags;
+ 
+ /**
+@@ -75,6 +77,8 @@ struct _FpIdEntry
+       } hid_id;
+       const gchar *misc_name;
+       const gchar *misc_compatible;
++      const gchar *platform_driver;
++      const gchar *platform_compatible;
+     };
+   };
+   guint64 driver_data;
+diff --git a/libfprint/fprint-list-supported-devices.c b/libfprint/fprint-list-supported-devices.c
+index 5382c1a..699545c 100644
+--- a/libfprint/fprint-list-supported-devices.c
++++ b/libfprint/fprint-list-supported-devices.c
+@@ -84,6 +84,21 @@ insert_drivers (GList **usb_list, GList **spi_list, GList **misc_list)
+                     g_free (key);
+                 }
+ 
++              if (entry->udev_types & FPI_DEVICE_UDEV_SUBTYPE_PLATFORM)
++                {
++                  key = g_strdup_printf ("PLATFORM:%s:%s", entry->platform_driver,
++                                         entry->platform_compatible);
++                  if (g_hash_table_lookup (printed, key) == NULL)
++                    {
++                      g_hash_table_insert (printed, key, GINT_TO_POINTER (1));
++                      *misc_list = g_list_prepend (*misc_list,
++                          g_strdup_printf ("%s | %s | %s\n", entry->platform_driver,
++                                           entry->platform_compatible, cls->full_name));
++                    }
++                  else
++                    g_free (key);
++                }
++
+               /* Need SPI device */
+               if ((entry->udev_types & FPI_DEVICE_UDEV_SUBTYPE_SPIDEV) == 0)
+                 continue;

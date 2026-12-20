@@ -1,0 +1,2 @@
+# Match add for boot coldplug (driver already bound) and bind for late loads.
+ACTION=="add|bind", SUBSYSTEM=="platform", DRIVER=="fpc_qsee_hw", ATTR{firmware_name}=="fpcenu", TAG+="systemd", ENV{SYSTEMD_WANTS}+="qsee-app-loader@fpcenu.service"

@@ -1,0 +1,36 @@
+# QSEE trusted-application loader and listener supplicant, from the arch4elish
+# fingerprint stack.  Builds upstream v0.1.1 with the RPMB/Gatekeeper listener
+# patch used by the elish FPC TA (fpcenu).
+pkgname=qsee-supplicant
+pkgver=0.1.1
+pkgrel=1
+pkgdesc="QSEE trusted-application loader and listener supplicant for elish fingerprint"
+arch=('aarch64')
+url="https://github.com/wrobelda/qsee-supplicant"
+license=('BSD-2-Clause')
+depends=('glibc' 'gcc-libs')
+makedepends=('base-devel')
+source=("qsee-supplicant-$pkgver.tar.gz"
+        "qsee-supplicant-rpmb-gatekeeper.patch"
+        "LICENSE")
+sha256sums=('4d7c802ca7e1d3d70c178236697cd96396d09715d1b97ce4d8ef8e754d3eeaee'
+            'b604b50e0b841b926cf3381d0325f3edaf424f90799a5e0470bdf706fe851f44'
+            'eddda1de97176616f08c9edb0cbc4fbbe0fa0c4a78a367895b1d6228c7d10cd2')
+
+prepare() {
+  cd "$srcdir/qsee-supplicant-$pkgver"
+  patch -Np1 -i "$srcdir/qsee-supplicant-rpmb-gatekeeper.patch"
+}
+
+build() {
+  make -C "$srcdir/qsee-supplicant-$pkgver" all check
+}
+
+package() {
+  make -C "$srcdir/qsee-supplicant-$pkgver" install-systemd install-bin \
+    DESTDIR="$pkgdir" PREFIX=/usr SBINDIR=/usr/bin UNITDIR=/usr/lib/systemd/system
+  install -Dm644 "$srcdir/qsee-supplicant-$pkgver/README.md" \
+    "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 "$srcdir/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

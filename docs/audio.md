@@ -1,120 +1,159 @@
 # Audio
 
-Speakers and microphone both work on the device (listening confirmed by the
-maintainer; acoustic metrics are not quantified). The hardware contract is the
-kernel patch set plus UCM2 — never override it with generic desktop settings.
+The tablet's speaker and microphone contracts are the kernel patch series,
+UCM2 and the local PipeWire/WirePlumber packages; generic desktop settings
+must not override them. The arch4elish speaker stack (kernel fixes,
+LADSPA compressor/limiter and quadratic volume mapping) was ported on
+2026-12-20; **device audio retest is pending** (see the checklist below).
+Earlier device passes (B-034/B-036/B-059/B-131/B-132/B-174/B-176) remain
+historical evidence for the older stack.
 
 | Issue | Root cause | Fix | Source of truth |
 |---|---|---|---|
 | Left channel only (B-034 / B-159 / B-168) | RX selector is not a slot index; the fix once sat in the unexecuted PRIMARY branch | loop inside `TERTIARY_TDM_RX_0`, left group slot 0, right group slot 2 | `configs/kernel/patches/0001-sm8250-per-codec-tdm-slots.patch` |
 | Volume too low (B-036) | amplifier gain initialised too low and reset when a stream started | `Analog=20` (+20.5 dB ceiling) carries loudness, DSP preload + DRE | `configs/rootfs/usr/share/alsa/ucm2/Xiaomi/elish/HiFi.conf` |
-| Hiss at high volume (B-174) | digital stage at the +12 dB ceiling, clipping in front of the DAC above ~63% slider | eight amps `Digital=865` (+6 dB), `Analog=20` unchanged | same |
-| Silent speakers (B-176) | CS35L41 PLL reference frequency never programmed, so `PUP_DONE` never arrived | component sysclk with `TDM_BCLK_RATE` in the TDM loop | `0001` patch, `TERTIARY_TDM_RX_0` |
+| CS35L41 `Enable(0) failed: -110`, missing `PUP_DONE` | `0001` already fixes the component sysclk/PLL root cause (B-176); a `PDN_DONE` timeout is still treated as fatal and the reference drop-GLOBAL_EN retry is forbidden | log PUP-timeout registers (`0017`); tolerate `PDN_DONE` timeout on elish (`0019`) | `0017-cs35l41-pup-timeout-diag.patch`, `0019-cs35l41-ignore-pdn-done-timeout.patch` |
+| CS35L41 `Wake failed, re-enter hibernate: -42` | runtime hibernate wake handshake is unreliable on elish | default `no_hibernate=true` (runtime param restores upstream behaviour) (`0018`) | `0018-cs35l41-disable-runtime-hibernate.patch` |
+| Low/distorted speaker PCM on S24/S32 | FE/BE bitwidth mismatch and QDSP ASM expects the high 24 bits of a 32-bit word | derive ASP width from `params_physical_width`; expose `S32_LE` FE and map it to `S24_LE` BE (`0020`, `0021`) | `0020-sm8250-cs35l41-fix-fe-be-bitwidth.patch`, `0021-sm8250-q6asm-expose-s32le-for-msb24.patch` |
+| Hiss/clipping at high volume (historical B-174) | old `Digital=865` (+6 dB) left no headroom for the software slider and peaks | fixed UCM `Digital=800` (−2.125 dB) / `Analog=20`, with stereo-linked compressor/limiter and quadratic slider curve | `HiFi.conf`; `elish-speaker-compressor`; `pipewire-pulse`, `wireplumber`, `libpulse` local rebuilds |
 | Recording all zeros (B-131) | ADC1/ADC4 never powered, shared front-end conflict | ADC switches + independent MultiMedia2, PCM device 1 | `HiFi.conf`; `0002-sm8250-xiaomi-elish-wcd938x-capture.patch` |
 | Microphone noise floor (B-132) | default sample format does not suit this capture device | force S16LE for the mic source only | `etc/wireplumber/wireplumber.conf.d/61-elish-mic-format.conf` |
 | Regression after rebuild (B-059) | repository/device drift | UCM, modprobe and kernel fixes are all assembled from the repository | `etc/modprobe.d/50-snd-soc-sm8250.conf` |
 
-All eight CS35L41 amps (TLH/TLL/TRH/TRL/BLH/BLL/BRH/BRL) are set identically to
-`865/20` with `PCM Source = DSP`. Do not bypass the protection path and do not
-raise gain "to be safe".
+All eight CS35L41 amps (TLH/TLL/TRH/TRL/BLH/BLL/BRH/BRL) use the same
+UCM values: `Digital PCM Volume = 800`, `Analog PCM Volume = 20`, `DSP1
+Preload Switch = 1`, `DRE Switch = 1`, `PCM Source = DSP`. The K81
+calibration firmware and B-036 protection stay enabled. Do not bypass the
+protection path and do not raise the fixed UCM gain "to be safe".
 
 ## The kernel patch series
 
-`0001`–`0012` apply in filename order with `-p1` (`0003`/`0004`/`0008`–`0011`
-cover camera, `0005`–`0007` cover display/HDR, and `0012` fixes fastrpc CMA/XPU
-and warm reboot (B-208/B-205); all are built in the same pass).
-Audio-relevant ones:
+`scripts/build-kernel.sh` applies `0001`–`0025` in filename order with
+`-p1 --fuzz=0` to a fresh 7.3.8 extraction (current patchset digest
+`c4b7c91ab085921dd9a4999100e9aa0bd483a47670e807b0d94386211ec7cd7f`).
+`0003`/`0004`/`0008`–`0011` cover camera, `0005`–`0007` display/HDR,
+`0012`–`0016` fastrpc/charging, `0017`–`0021` the speaker fixes below, and
+`0022`–`0025` fingerprint support (see [fingerprint.md](fingerprint.md)).
 
 | Patch | Purpose |
 |---|---|
 | `0001-sm8250-per-codec-tdm-slots.patch` | TDM per-codec slots, `right_slot=2` default, channel map **and** CS35L41 component sysclk in one `for_each_rtd_codec_dais` loop inside `TERTIARY_TDM_RX_0` |
 | `0002-sm8250-xiaomi-elish-wcd938x-capture.patch` | WCD938x analogue capture on an independent MultiMedia2 front-end |
-| `0006-drm-msm-dpu-tone-map-pq-for-bt2020.patch` | display tone mapping, unrelated to audio but built in the same pass |
+| `0017-cs35l41-pup-timeout-diag.patch` | log `PWR_CTRL1`, `IRQ1_STATUS1`, `PLL_CLK_CTRL` and `SP_FORMAT` if the PUP handshake times out; no retry and no `drop_global_en` (B-176 already fixed the sysclk root cause and forbids that retry) |
+| `0018-cs35l41-disable-runtime-hibernate.patch` | skip the broken runtime hibernate wake cycle by default (`no_hibernate` module parameter) |
+| `0019-cs35l41-ignore-pdn-done-timeout.patch` | treat the elish `PDN_DONE` timeout as non-fatal during power-down |
+| `0020-sm8250-cs35l41-fix-fe-be-bitwidth.patch` | derive ASP physical width from `params_physical_width` so TDM slots are programmed correctly |
+| `0021-sm8250-q6asm-expose-s32le-for-msb24.patch` | expose `S32_LE` on the FE and map it to the `S24_LE` BE; the DSP interprets the high 24 bits |
 
-`0001` is one loop on purpose: two loops in the same branch is what allowed the
-channel map and the sysclk call to drift into `PRIMARY_TDM_RX_0` (B-159, B-168).
-`build-kernel.sh` asserts after patching that the call lives in
-`TERTIARY_TDM_RX_0` and that exactly one loop exists there.
+`0001` stays a single loop on purpose: two loops in the same branch is
+what allowed the channel map and the sysclk call to drift into
+`PRIMARY_TDM_RX_0` (B-159, B-168). `build-kernel.sh` asserts after patching
+that the call lives in `TERTIARY_TDM_RX_0`, that exactly one loop exists
+there, and that the new speaker/fingerprint structural anchors are present.
 
-## Numbering: control value versus register
+## UCM mapping and fixed gain
 
-`AMP_VOL_PCM` has two numbering schemes, and mixing them wastes hours:
+`conf.d/sm8250/sm8250.conf` is the mandatory mapping for the hardware card
+and falls back to `/Xiaomi/elish/HiFi.conf` by card name/driver. Do not add
+`conf.virt.d/Pro.conf`: the virtual branch only produces a dummy sink.
 
-| ALSA control value | Meaning | Register `0x6000` readback |
+The fixed UCM speaker gain was changed from the historical B-174 value
+`865` (+6.00 dB) to the arch4elish speaker-stack value:
+
+| Control | Value | Meaning |
 |---|---|---|
-| 817 | neutral, 0.00 dB | `0x8004` |
-| 865 | +6.00 dB (current default) | `0x8184` |
-| 913 | +12.00 dB, the ceiling used historically | `0x8304` |
+| ALSA neutral point | `817` | 0.00 dB; chip register `0x6000` reads `0x8004` |
+| `Digital PCM Volume` (current UCM) | `800` | −2.125 dB, 17 steps of 0.125 dB below neutral; leaves headroom for the compressor ceiling |
+| `Digital PCM Volume` (historical B-174) | `865` | +6.00 dB, register readback `0x8184`; superseded by B-210 |
+| `Digital PCM Volume` (maximum) | `913` | +12.00 dB, register readback `0x8304`; never use |
+| `Analog PCM Volume` | `20` | +20.5 dB ceiling, unchanged |
 
-The register field is the control value minus 817, shifted left 3 bits. `865` is
-a control value, not `0x361`.
+The register field is the control value minus 817, shifted left 3 bits;
+`865` is an ALSA control value, not `0x361`. Do not mix the two schemes.
+The exact `0x6000` readback for 800 is pending the device retest.
 
 Desktop volume is **software** volume: UCM uses bare `PlaybackVolume` /
-`PlaybackMixerElem` names without the amp prefix, so `amixer` cannot find them
-and the slider never touches the digital stage. PipeWire's curve is cubic
-(`gain ≈ 60·log10(slider)`), which is why the old 913 setting began clipping at
-roughly 63% of the slider and 865 clips only at full scale above ~79%.
+`PlaybackMixerElem` names without the amp prefix, so `amixer` cannot find
+them and the slider never touches the amp digital stage. The local
+`pipewire-pulse`, `wireplumber` and `libpulse` rebuilds replace the old
+cubic curve with the piecewise mapping:
 
-Expected side effect when retesting: material with peaks below −12 dBFS is 6 dB
-quieter than with 913 and no longer clips. That is the intended trade-off, not a
-regression. Returning to 817 gives zero clipping at 100% but is audibly too quiet
-for this device.
+- 0–25 % of the slider: `gain = 0.5 * p^1.5`
+- 25–100 %: `gain = p^2`
+- 10 % ≈ −36 dB, 25 % ≈ −24 dB, 50 % = −12 dB, 100 % = 0 dB
 
-## UCM mapping
+The pulse tunnel keeps cubic conversion for standard remote PulseAudio
+servers; the local server-side and client-side mappings are quadratic.
+Package versions in the local repository: `pipewire-pulse 1:1.6.12-4`,
+`wireplumber 0.5.21-3`, `libpulse 17.0+r134+g77d25a1e6-5`. They are published in
+the signed `[elish]` repository and pinned in rootfs `IgnorePkg` so an image
+without `[elish]` enabled cannot have its volume curve overwritten by an
+upstream sysupgrade.
 
-`conf.d/sm8250/sm8250.conf` is the mandatory mapping for the hardware card and
-falls back to `/Xiaomi/elish/HiFi.conf` by card name/driver. Do not add
-`conf.virt.d/Pro.conf`: the virtual branch only produces a dummy sink.
+## Speaker compressor / limiter
+
+`elish-speaker-compressor` builds `/usr/lib/ladspa/elish-speaker-compressor.so`
+and installs `/etc/wireplumber/wireplumber.conf.d/99-elish-speaker-compressor.conf`.
+The filter graph is attached only to the real hardware sink name
+`alsa_output.platform-sound.HiFi__Speaker__sink` (not the microphone or
+headphone paths). Its fixed parameters from arch4elish are: stereo-linked
+compressor threshold −15 dB, ratio 4.0, attack 5 ms, release 150 ms, knee
+6 dB, makeup 0 dB; lookahead limiter ceiling −2 dB with 120 ms release at
+48 kHz. The plugin does not replace UCM's fixed gain; both act in sequence.
 
 ## Verification
 
-Run inside the `elish` GNOME session; read `-l` first for the card number. Record
-to device `/tmp` only.
+Run inside the `elish` GNOME session; read `aplay -l` first for the card
+number. Record to device `/tmp` only.
 
 ```sh
 aplay -l
 arecord -l
 wpctl status
 systemctl --user status wireplumber pipewire
+# fixed UCM gain: expect 8x Digital 800, 8x Analog 20
+amixer -c0 controls | grep -E 'Digital PCM Volume|Analog PCM Volume'
+# compressor filter and quadratic volume mapping
+wpctl inspect @DEFAULT_AUDIO_SINK@ | grep -E 'node.name|filter'
+pactl get-sink-volume @DEFAULT_AUDIO_SINK@
+pactl set-sink-volume @DEFAULT_AUDIO_SINK@ 25% && pactl get-sink-volume @DEFAULT_AUDIO_SINK@
 speaker-test -c 2 -t wav
 arecord -f S16_LE -r 48000 -c 2 -d 5 /tmp/elish-mic.wav && aplay /tmp/elish-mic.wav
 ```
 
 | Check | Criterion | State |
 |---|---|---|
-| Channels | after 2 s of stereo, i2c1 amps read `00000102`, i2c3 amps `00000100` | device pass 2026-12-05 |
-| Audible output | speakers and microphone usable | maintainer confirmed |
-| PLL/amp state | 8 × `0x2c04 = 0x00000670`, 8 × `0x6000 = 0x00008184`, playback `0x2014 = 1` | device pass 2026-12-12 (playback frame not sampled) |
-| Gain | start at low volume; no clipping, popping or unusual heat | not quantified |
-| Full duplex | playback and recording together, no `q6asm error 0x9` | not separately verified |
+| Kernel build | 25 patches apply at fuzz 0; 4 DTBs; 23 config requirements; 2 pre-existing warnings in untouched upstream `qcom_fg.c` (0 in patched files / W=1 gate) | host pass 2026-12-20 |
+| Live install | packages 7.3.8-15 (FPC dual-edge DTB follow-up; audio patches unchanged), compressor 0.1.0-1, pipewire-pulse 1:1.6.12-4, wireplumber 0.5.21-3, libpulse -5, UCM/compressor rule synced; hashes/modes verified | installed 2026-12-20; user reported louder volume; full audio checklist pending |
+| UCM fixed gain | 8 × `Digital=800`, 8 × `Analog=20`, DSP preload/DRE on, source DSP | host test pass; device readback pending |
+| dmesg speaker path | no `Enable(0) failed: -110` and no `Wake failed, re-enter hibernate: -42` at boot/play; PUP/PLL state healthy | pending device |
+| Compressor loaded | WirePlumber filter graph attached to `HiFi__Speaker__sink`; no filter on mic | pending device |
+| Slider curve | 25 % ≈ −24 dB, 50 % ≈ −12 dB, 100 % = 0 dB; raise to 100 % without old clipping | pending device |
+| Playback/record | `speaker-test` audible both channels; mic recording usable | pending device |
+| Suspend/resume | audio survives `systemctl suspend` and resume with `no_hibernate=true`; no wake failure | pending device (power draw retest) |
 
-Before touching the driver, confirm which `reg` case the DTS actually uses: a
-merged patch is not an executed branch, which is the B-159/B-168 lesson. With
-`snd_soc_sm8250=m` a fix only changes the module, so an unchanged `Image.gz` hash
-does not prove the change is missing.
+Before touching the driver, confirm which `reg` case the DTS actually uses:
+a merged patch is not an executed branch, which is the B-159/B-168 lesson.
+With `snd_soc_sm8250=m` a fix only changes the module, so an unchanged
+`Image.gz` hash does not prove the change is missing.
 
-## Residual CS35L41 log noise (`B-175`)
+## Historical residual log noise (B-175) and its fix
 
-`dmesg` still occasionally records two non-fatal CS35L41 messages on boots with
-working audio (tracked in `bug.md` `B-175`):
+The earlier stack occasionally logged `Enable(0) failed: -110`
+(`-ETIMEDOUT` on `PDN_DONE`/`PUP_DONE`) and `Wake failed, re-enter hibernate:
+-42` (`-ENOMSG` on the runtime wake handshake) while audio still worked
+after the driver's internal retries. Those messages were observed on the
+device before this port. Patch `0017` only logs the PUP-timeout registers;
+it deliberately does **not** port the reference arch4elish drop-GLOBAL_EN
+retry, which B-176 found left every amp powered down and `tests/run.sh`
+rejects. Patch `0018` defaults to skipping runtime hibernate and `0019`
+tolerates `PDN_DONE` timeout; the previous advice to keep the stock driver
+because of idle-power risk is superseded by B-210 and must be rechecked for
+power draw during the device retest.
 
-- `Enable(0) failed: -110` (`-ETIMEDOUT`): elish configures all 8 amps with
-  `cirrus,boost-type = <0>` (`CS35L41_INT_BOOST`). During DAPM `POST_PMD`,
-  `cs35l41_global_enable(..., enable=0, ...)` (`sound/soc/codecs/cs35l41-lib.c`)
-  clears `GLOBAL_EN` and polls `CS35L41_IRQ1_STATUS1` for `CS35L41_PDN_DONE_MASK`
-  (100 ms timeout). Because the CS35L41 PLL takes its reference from QDSP6
-  `TERTIARY_TDM_RX_0` BCLK (12.288 MHz), if `q6afe-dai` stops the TDM clock
-  before `POST_PMD` finishes soft ramp-down (e.g. on WirePlumber restart or
-  stream teardown), `PDN_DONE` never asserts within 100 ms.
-- `Wake failed, re-enter hibernate: -42` (`-ENOMSG`): on runtime resume,
-  `cs35l41_exit_hibernate()` sends `CSPL_MBOX_CMD_OUT_OF_HIBERNATE` and polls
-  `CS35L41_DSP_MBOX_2` for `CSPL_MBOX_STS_PAUSED`. If the Halo DSP misses the
-  initial wake pulse across the 8 shared-I2C amps, `cs35l41_set_cspl_mbox_cmd()`
-  returns `-ENOMSG`, the outer 5-cycle retry loop re-arms `WAKESRC_CTL` +
-  `PWRMGT_CTL=0x3`, and the next cycle succeeds (no `"Timed out waking device"`
-  escalation).
+## Acoustic status
 
-**Trade-off:** bypassing `cs35l41_enter_hibernate()` (a workaround sometimes
-suggested on SM8250 / HDA laptops) risks higher idle power draw and regressions
-on the already device-verified suspend/resume path, so keep the stock driver
-until power/suspend re-testing is scheduled.
+All acoustic and volume-curve results are pending a user listening test on
+the device. Host verification (kernel build, unit tests, package metadata
+and exact binary hashes) is not a substitute for the device retest and
+does not claim measured loudness or THD.

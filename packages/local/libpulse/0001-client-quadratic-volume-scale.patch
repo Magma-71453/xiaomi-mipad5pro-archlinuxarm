@@ -1,0 +1,39 @@
+--- pulseaudio-src/src/pulse/volume.c	2026-09-02 03:09:07.000000000 +0800
++++ work-pa/src/pulse/volume.c	2026-12-20 12:43:32.121575463 +0800
+@@ -263,16 +263,19 @@
+         return PA_VOLUME_MUTED;
+ 
+     /*
+-     * We use a cubic mapping here, as suggested and discussed here:
+-     *
+-     * http://www.robotplanet.dk/audio/audio_gui_design/
+-     * http://lists.linuxaudio.org/pipermail/linux-audio-dev/2009-May/thread.html#23151
++     * elish: quadratic percentage scale with a boosted low segment:
++     * 0..25% maps to 0.5*p^1.5 (10% -> ~-36 dB), 25%..100% maps to p^2.
++     * This matches the PipeWire/WirePlumber mapping and keeps 25%, 50%
++     * and 100% anchored at -24 dB, -12 dB and 0 dB.
+      *
+      * We make sure that the conversion to linear and back yields the
+      * same volume value! That's why we need the lround() below!
+      */
+ 
+-    return (pa_volume_t) PA_CLAMP_VOLUME((uint64_t) lround(cbrt(v) * PA_VOLUME_NORM));
++    if (v <= 0.0625)
++        return (pa_volume_t) PA_CLAMP_VOLUME((uint64_t) lround(pow(2.0 * v, 2.0 / 3.0) * PA_VOLUME_NORM));
++
++    return (pa_volume_t) PA_CLAMP_VOLUME((uint64_t) lround(sqrt(v) * PA_VOLUME_NORM));
+ }
+ 
+ double pa_sw_volume_to_linear(pa_volume_t v) {
+@@ -288,7 +291,10 @@
+ 
+     f = ((double) v / PA_VOLUME_NORM);
+ 
+-    return f*f*f;
++    /* elish: boosted low segment below 25%, quadratic above */
++    if (f <= 0.25)
++        return 0.5 * f * sqrt(f);
++    return f*f;
+ }
+ 
+ char *pa_cvolume_snprint(char *s, size_t l, const pa_cvolume *c) {

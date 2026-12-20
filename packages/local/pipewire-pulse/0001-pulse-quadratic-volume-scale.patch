@@ -1,0 +1,27 @@
+--- pipewire-1.6.12/src/modules/module-protocol-pulse/message.c	2026-11-26 18:06:48.000000000 +0800
++++ work-pw/src/modules/module-protocol-pulse/message.c	2026-12-20 12:43:32.121457544 +0800
+@@ -36,16 +36,21 @@
+ 	uint32_t v;
+ 	if (vol <= 0.0f)
+ 		v = VOLUME_MUTED;
+-	else
+-		v = SPA_CLAMP((uint64_t) lround(cbrt(vol) * VOLUME_NORM),
++	else {
++		/* elish: quadratic percentage scale with a boosted low segment:
++		 * 0..25% maps to 0.5*p^1.5 (10% -> ~-36 dB), 25%..100% maps to p^2. */
++		double p = vol <= 0.0625f ? pow(2.0 * vol, 2.0 / 3.0) : sqrt((double) vol);
++		v = SPA_CLAMP((uint64_t) lround(p * VOLUME_NORM),
+ 				VOLUME_MUTED, VOLUME_MAX);
++	}
+ 	return v;
+ }
+ 
+ static inline float volume_to_linear(uint32_t vol)
+ {
+ 	float v = ((float)vol) / VOLUME_NORM;
+-	return v * v * v;
++	/* elish: boosted low segment below 25%, quadratic above */
++	return v <= 0.25f ? 0.5f * v * sqrtf(v) : v * v;
+ }
+ 
+ static int read_u8(struct message *m, uint8_t *val)

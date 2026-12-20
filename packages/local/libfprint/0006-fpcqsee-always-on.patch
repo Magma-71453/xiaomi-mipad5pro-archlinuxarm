@@ -1,0 +1,15 @@
+diff --git a/libfprint/drivers/fpcqsee/fpc-qsee.c b/libfprint/drivers/fpcqsee/fpc-qsee.c
+--- a/libfprint/drivers/fpcqsee/fpc-qsee.c
++++ b/libfprint/drivers/fpcqsee/fpc-qsee.c
+@@ -1525,6 +1525,11 @@
+   dev_class->verify = fpc1553_verify;
+   dev_class->identify = fpc1553_identify;
+   dev_class->cancel = fpc1553_cancel;
++  /* Keep the generic libfprint temperature model off for this low-power
++   * FPC sensor, matching the upstream fpcmoc/goodixmoc/goodixqsee classes.
++   * The default model would otherwise cancel a 37-stage enrollment after
++   * about three minutes and report a false overheating disconnect. */
++  dev_class->temp_hot_seconds = -1;
+   fpi_device_class_auto_initialize_features (dev_class);
+   dev_class->features |= FP_DEVICE_FEATURE_DUPLICATES_CHECK;
+ }

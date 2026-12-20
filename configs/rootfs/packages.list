@@ -93,6 +93,8 @@ kitty
 flatpak
 fuse2
 gnome-software
+# Fingerprint auth (fprintd + local libfprint with Goodix GF3626 / FPC QSEE backends).
+fprintd
 appstream
 dkms
 libcamera

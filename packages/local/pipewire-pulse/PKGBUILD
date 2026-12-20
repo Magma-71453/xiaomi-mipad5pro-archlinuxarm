@@ -1,0 +1,173 @@
+# Local rebuild of Arch Linux ARM pipewire-pulse 1:1.6.12-1 with the elish
+# piecewise volume mapping (10% -> 0.5*0.1^1.5 ~= -36 dB, 25% -> 0.0625 = -24 dB,
+# 50% -> 0.25 = -12 dB, 100% -> 1 = 0 dB).
+#
+# The official package is kept as a base so the installed file list and
+# metadata stay identical; libpipewire-module-protocol-pulse.so and
+# libpipewire-module-pulse-tunnel.so are rebuilt from the pinned upstream
+# source. The base package archive is a local build input excluded from Git.
+
+_mode=host
+pkgname=pipewire-pulse
+pkgver=1.6.12
+pkgrel=4
+epoch=1
+pkgdesc="Low-latency audio/video router and processor - PulseAudio replacement (elish quadratic volume scale)"
+url="https://pipewire.org"
+arch=(aarch64)
+license=(MIT)
+conflicts=(pulseaudio)
+provides=(pulse-native-provider)
+depends=(
+    'libpipewire=1:1.6.12-1'
+    'libpipewire-0.3.so=0-64'
+    'pipewire-audio=1:1.6.12-1'
+    'pipewire=1:1.6.12-1'
+    avahi
+    'libavahi-client.so=3-64'
+    'libavahi-common.so=3-64'
+    dbus
+    'libdbus-1.so=3-64'
+    dconf
+    glib2
+    'libglib-2.0.so=0-64'
+    'libgobject-2.0.so=0-64'
+    'libgio-2.0.so=0-64'
+    glibc
+    libgcc
+    libpulse
+    'libpulse.so=0-64'
+    pipewire-session-manager
+)
+makedepends=(
+    meson
+    ninja
+    glib2-devel
+    dbus
+    avahi
+    libpulse
+    patchelf
+)
+install=pipewire-pulse.install
+source=(
+    "pipewire-$pkgver.tar.gz"
+    "0001-pulse-quadratic-volume-scale.patch"
+    "0002-pulse-tunnel-keep-cubic-volume.patch"
+    "pipewire-pulse-$pkgver-1-base.pkg"
+)
+noextract=(
+    "pipewire-pulse-$pkgver-1-base.pkg"
+)
+sha256sums=(
+    '73dd5d5c7e67993d33de0930df5189bd5cb8883d8e3c81ab7866b1370f029eb3'
+    '1bc3863f71773409091b7cd32bbd07545c473b0fa56ea1938181b86f45630d46'
+    '470b6af7dbc2f7f233034797d724c47bfd69864f9ef3dbb9e6b52649a9cf5354'
+    '1858e36178dfc04473684e4682eaefda7e2a2368eb0491b6058eee13adc52802'
+)
+
+prepare() {
+    cd "pipewire-$pkgver"
+    patch -Np1 -i "$srcdir/0001-pulse-quadratic-volume-scale.patch"
+    patch -Np1 -i "$srcdir/0002-pulse-tunnel-keep-cubic-volume.patch"
+}
+
+build() {
+    cd "pipewire-$pkgver"
+
+    # Build the PulseAudio protocol module and the pulse-tunnel module. Keep
+    # the same feature set as the Arch package for the parts compiled into the
+    # protocol module (dbus, avahi, gsettings/gio and glib2/flatpak support);
+    # libpulse is enabled only to build the tunnel with local cubic conversion
+    # for standard remote PulseAudio servers. Disable everything unrelated.
+    meson setup build \
+        --prefix=/usr \
+        --libdir=/usr/lib \
+        --buildtype=plain \
+        -D auto_features=disabled \
+        -D docs=disabled \
+        -D man=disabled \
+        -D tests=disabled \
+        -D examples=disabled \
+        -D session-managers=[] \
+        -D systemd-system-service=disabled \
+        -D systemd-user-service=disabled \
+        -D libsystemd=disabled \
+        -D logind=disabled \
+        -D selinux=disabled \
+        -D snap=disabled \
+        -D spa-plugins=enabled \
+        -D audioconvert=enabled \
+        -D pipewire-alsa=disabled \
+        -D pipewire-jack=disabled \
+        -D pipewire-v4l2=disabled \
+        -D jack=disabled \
+        -D bluez5=disabled \
+        -D alsa=disabled \
+        -D udev=disabled \
+        -D audiomixer=disabled \
+        -D control=disabled \
+        -D audiotestsrc=disabled \
+        -D support=disabled \
+        -D test=disabled \
+        -D volume=disabled \
+        -D videoconvert=disabled \
+        -D videotestsrc=disabled \
+        -D v4l2=disabled \
+        -D libcamera=disabled \
+        -D vulkan=disabled \
+        -D avb=disabled \
+        -D ffmpeg=disabled \
+        -D pw-cat=disabled \
+        -D pw-cat-ffmpeg=disabled \
+        -D sdl2=disabled \
+        -D x11=disabled \
+        -D x11-xfixes=disabled \
+        -D libcanberra=disabled \
+        -D opus=disabled \
+        -D sndfile=disabled \
+        -D libmysofa=disabled \
+        -D roc=disabled \
+        -D libusb=disabled \
+        -D echo-cancel-webrtc=disabled \
+        -D fftw=disabled \
+        -D ebur128=disabled \
+        -D onnxruntime=disabled \
+        -D libffado=disabled \
+        -D libpulse=enabled \
+        -D dbus=enabled \
+        -D avahi=enabled \
+        -D gsettings=enabled \
+        -D flatpak=enabled \
+        -D gsettings-pulse-schema=disabled
+
+    ninja -C build \
+        src/modules/libpipewire-module-protocol-pulse.so \
+        src/modules/libpipewire-module-pulse-tunnel.so
+}
+
+package() {
+    tar -xf "$srcdir/pipewire-pulse-$pkgver-1-base.pkg" \
+        -C "$pkgdir" \
+        --exclude='.PKGINFO' \
+        --exclude='.BUILDINFO' \
+        --exclude='.MTREE' \
+        --exclude='.INSTALL'
+
+    install -Dm755 \
+        "$srcdir/pipewire-$pkgver/build/src/modules/libpipewire-module-protocol-pulse.so" \
+        "$pkgdir/usr/lib/pipewire-0.3/libpipewire-module-protocol-pulse.so"
+
+    install -Dm755 \
+        "$srcdir/pipewire-$pkgver/build/src/modules/libpipewire-module-pulse-tunnel.so" \
+        "$pkgdir/usr/lib/pipewire-0.3/libpipewire-module-pulse-tunnel.so"
+
+    # Meson pads the build-tree RUNPATH with Xs when modules are copied out of
+    # the build directory without `meson install`; restore the stock package's
+    # absolute RUNPATH so namcap accepts the ELF.
+    local module
+    for module in libpipewire-module-protocol-pulse.so \
+                  libpipewire-module-pulse-tunnel.so; do
+        patchelf --set-rpath /usr/lib/pipewire-0.3 \
+            "$pkgdir/usr/lib/pipewire-0.3/$module"
+    done
+}

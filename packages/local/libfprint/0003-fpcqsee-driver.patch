@@ -1,0 +1,5690 @@
+diff --git a/libfprint/drivers/fpcqsee/LICENSES/Apache-2.0.txt b/libfprint/drivers/fpcqsee/LICENSES/Apache-2.0.txt
+new file mode 100644
+index 0000000..d645695
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/LICENSES/Apache-2.0.txt
+@@ -0,0 +1,202 @@
++
++                                 Apache License
++                           Version 2.0, January 2004
++                        http://www.apache.org/licenses/
++
++   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
++
++   1. Definitions.
++
++      "License" shall mean the terms and conditions for use, reproduction,
++      and distribution as defined by Sections 1 through 9 of this document.
++
++      "Licensor" shall mean the copyright owner or entity authorized by
++      the copyright owner that is granting the License.
++
++      "Legal Entity" shall mean the union of the acting entity and all
++      other entities that control, are controlled by, or are under common
++      control with that entity. For the purposes of this definition,
++      "control" means (i) the power, direct or indirect, to cause the
++      direction or management of such entity, whether by contract or
++      otherwise, or (ii) ownership of fifty percent (50%) or more of the
++      outstanding shares, or (iii) beneficial ownership of such entity.
++
++      "You" (or "Your") shall mean an individual or Legal Entity
++      exercising permissions granted by this License.
++
++      "Source" form shall mean the preferred form for making modifications,
++      including but not limited to software source code, documentation
++      source, and configuration files.
++
++      "Object" form shall mean any form resulting from mechanical
++      transformation or translation of a Source form, including but
++      not limited to compiled object code, generated documentation,
++      and conversions to other media types.
++
++      "Work" shall mean the work of authorship, whether in Source or
++      Object form, made available under the License, as indicated by a
++      copyright notice that is included in or attached to the work
++      (an example is provided in the Appendix below).
++
++      "Derivative Works" shall mean any work, whether in Source or Object
++      form, that is based on (or derived from) the Work and for which the
++      editorial revisions, annotations, elaborations, or other modifications
++      represent, as a whole, an original work of authorship. For the purposes
++      of this License, Derivative Works shall not include works that remain
++      separable from, or merely link (or bind by name) to the interfaces of,
++      the Work and Derivative Works thereof.
++
++      "Contribution" shall mean any work of authorship, including
++      the original version of the Work and any modifications or additions
++      to that Work or Derivative Works thereof, that is intentionally
++      submitted to Licensor for inclusion in the Work by the copyright owner
++      or by an individual or Legal Entity authorized to submit on behalf of
++      the copyright owner. For the purposes of this definition, "submitted"
++      means any form of electronic, verbal, or written communication sent
++      to the Licensor or its representatives, including but not limited to
++      communication on electronic mailing lists, source code control systems,
++      and issue tracking systems that are managed by, or on behalf of, the
++      Licensor for the purpose of discussing and improving the Work, but
++      excluding communication that is conspicuously marked or otherwise
++      designated in writing by the copyright owner as "Not a Contribution."
++
++      "Contributor" shall mean Licensor and any individual or Legal Entity
++      on behalf of whom a Contribution has been received by Licensor and
++      subsequently incorporated within the Work.
++
++   2. Grant of Copyright License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      copyright license to reproduce, prepare Derivative Works of,
++      publicly display, publicly perform, sublicense, and distribute the
++      Work and such Derivative Works in Source or Object form.
++
++   3. Grant of Patent License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      (except as stated in this section) patent license to make, have made,
++      use, offer to sell, sell, import, and otherwise transfer the Work,
++      where such license applies only to those patent claims licensable
++      by such Contributor that are necessarily infringed by their
++      Contribution(s) alone or by combination of their Contribution(s)
++      with the Work to which such Contribution(s) was submitted. If You
++      institute patent litigation against any entity (including a
++      cross-claim or counterclaim in a lawsuit) alleging that the Work
++      or a Contribution incorporated within the Work constitutes direct
++      or contributory patent infringement, then any patent licenses
++      granted to You under this License for that Work shall terminate
++      as of the date such litigation is filed.
++
++   4. Redistribution. You may reproduce and distribute copies of the
++      Work or Derivative Works thereof in any medium, with or without
++      modifications, and in Source or Object form, provided that You
++      meet the following conditions:
++
++      (a) You must give any other recipients of the Work or
++          Derivative Works a copy of this License; and
++
++      (b) You must cause any modified files to carry prominent notices
++          stating that You changed the files; and
++
++      (c) You must retain, in the Source form of any Derivative Works
++          that You distribute, all copyright, patent, trademark, and
++          attribution notices from the Source form of the Work,
++          excluding those notices that do not pertain to any part of
++          the Derivative Works; and
++
++      (d) If the Work includes a "NOTICE" text file as part of its
++          distribution, then any Derivative Works that You distribute must
++          include a readable copy of the attribution notices contained
++          within such NOTICE file, excluding those notices that do not
++          pertain to any part of the Derivative Works, in at least one
++          of the following places: within a NOTICE text file distributed
++          as part of the Derivative Works; within the Source form or
++          documentation, if provided along with the Derivative Works; or,
++          within a display generated by the Derivative Works, if and
++          wherever such third-party notices normally appear. The contents
++          of the NOTICE file are for informational purposes only and
++          do not modify the License. You may add Your own attribution
++          notices within Derivative Works that You distribute, alongside
++          or as an addendum to the NOTICE text from the Work, provided
++          that such additional attribution notices cannot be construed
++          as modifying the License.
++
++      You may add Your own copyright statement to Your modifications and
++      may provide additional or different license terms and conditions
++      for use, reproduction, or distribution of Your modifications, or
++      for any such Derivative Works as a whole, provided Your use,
++      reproduction, and distribution of the Work otherwise complies with
++      the conditions stated in this License.
++
++   5. Submission of Contributions. Unless You explicitly state otherwise,
++      any Contribution intentionally submitted for inclusion in the Work
++      by You to the Licensor shall be under the terms and conditions of
++      this License, without any additional terms or conditions.
++      Notwithstanding the above, nothing herein shall supersede or modify
++      the terms of any separate license agreement you may have executed
++      with Licensor regarding such Contributions.
++
++   6. Trademarks. This License does not grant permission to use the trade
++      names, trademarks, service marks, or product names of the Licensor,
++      except as required for reasonable and customary use in describing the
++      origin of the Work and reproducing the content of the NOTICE file.
++
++   7. Disclaimer of Warranty. Unless required by applicable law or
++      agreed to in writing, Licensor provides the Work (and each
++      Contributor provides its Contributions) on an "AS IS" BASIS,
++      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
++      implied, including, without limitation, any warranties or conditions
++      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
++      PARTICULAR PURPOSE. You are solely responsible for determining the
++      appropriateness of using or redistributing the Work and assume any
++      risks associated with Your exercise of permissions under this License.
++
++   8. Limitation of Liability. In no event and under no legal theory,
++      whether in tort (including negligence), contract, or otherwise,
++      unless required by applicable law (such as deliberate and grossly
++      negligent acts) or agreed to in writing, shall any Contributor be
++      liable to You for damages, including any direct, indirect, special,
++      incidental, or consequential damages of any character arising as a
++      result of this License or out of the use or inability to use the
++      Work (including but not limited to damages for loss of goodwill,
++      work stoppage, computer failure or malfunction, or any and all
++      other commercial damages or losses), even if such Contributor
++      has been advised of the possibility of such damages.
++
++   9. Accepting Warranty or Additional Liability. While redistributing
++      the Work or Derivative Works thereof, You may choose to offer,
++      and charge a fee for, acceptance of support, warranty, indemnity,
++      or other liability obligations and/or rights consistent with this
++      License. However, in accepting such obligations, You may act only
++      on Your own behalf and on Your sole responsibility, not on behalf
++      of any other Contributor, and only if You agree to indemnify,
++      defend, and hold each Contributor harmless for any liability
++      incurred by, or claims asserted against, such Contributor by reason
++      of your accepting any such warranty or additional liability.
++
++   END OF TERMS AND CONDITIONS
++
++   APPENDIX: How to apply the Apache License to your work.
++
++      To apply the Apache License to your work, attach the following
++      boilerplate notice, with the fields enclosed by brackets "[]"
++      replaced with your own identifying information. (Don't include
++      the brackets!)  The text should be enclosed in the appropriate
++      comment syntax for the file format. We also recommend that a
++      file or class name and description of purpose be included on the
++      same "printed page" as the copyright notice for easier
++      identification within third-party archives.
++
++   Copyright [yyyy] [name of copyright owner]
++
++   Licensed under the Apache License, Version 2.0 (the "License");
++   you may not use this file except in compliance with the License.
++   You may obtain a copy of the License at
++
++       http://www.apache.org/licenses/LICENSE-2.0
++
++   Unless required by applicable law or agreed to in writing, software
++   distributed under the License is distributed on an "AS IS" BASIS,
++   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++   See the License for the specific language governing permissions and
++   limitations under the License.
+diff --git a/libfprint/drivers/fpcqsee/LICENSES/QCBOR-BSD-3-Clause.txt b/libfprint/drivers/fpcqsee/LICENSES/QCBOR-BSD-3-Clause.txt
+new file mode 100644
+index 0000000..6dc0157
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/LICENSES/QCBOR-BSD-3-Clause.txt
+@@ -0,0 +1,37 @@
++QCBOR is available under what is essentially the 3-Clause BSD License.
++
++Files created inside Qualcomm and open-sourced through CAF (The Code
++Aurora Forum) have a slightly modified 3-Clause BSD License. The
++modification additionally disclaims NON-INFRINGEMENT.
++
++Files created after release to CAF use the standard 3-Clause BSD
++License with no modification. These files have the SPDX license
++identifier, "SPDX-License-Identifier: BSD-3-Clause" in them.
++
++
++BSD 3-Clause License
++
++Redistribution and use in source and binary forms, with or without
++modification, are permitted provided that the following conditions are met:
++
++1. Redistributions of source code must retain the above copyright notice, this
++   list of conditions and the following disclaimer.
++
++2. Redistributions in binary form must reproduce the above copyright notice,
++   this list of conditions and the following disclaimer in the documentation
++   and/or other materials provided with the distribution.
++
++3. Neither the name of the copyright holder nor the names of its
++   contributors may be used to endorse or promote products derived from
++   this software without specific prior written permission.
++
++THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
++AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
++DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
++FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+diff --git a/libfprint/drivers/fpcqsee/fpc-qsee-client.c b/libfprint/drivers/fpcqsee/fpc-qsee-client.c
+new file mode 100644
+index 0000000..c8b57e3
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/fpc-qsee-client.c
+@@ -0,0 +1,1462 @@
++/* SPDX-License-Identifier: MIT */
++/* Minimal client for the elish fpcenu TA over the generic QSEECOM TEE ABI. */
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++#include "fpc-qsee-client.h"
++#include "gatekeeper_client.h"
++#include "gatekeeper_protocol.h"
++
++#include <endian.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <linux/tee.h>
++#include <limits.h>
++#include <poll.h>
++#include <stdatomic.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <time.h>
++#include <unistd.h>
++
++enum {
++    QSEECOM_IMPL_ID = 5,
++    KEYMASTER_GET_VERSION = 0x200U,
++    KEYMASTER_GET_AUTH_TOKEN_KEY = 0x205U,
++    KEYMASTER_SET_VERSION = 0x207U,
++    KEYMASTER_SHARED_SIZE = 0xa000U,
++};
++
++struct shared_memory {
++    void *data;
++    size_t size;
++    int id;
++};
++
++struct fpc_qsee {
++    int fd;
++    uint32_t session;
++    int session_open;
++    struct shared_memory name;
++    struct shared_memory message;
++    struct shared_memory bulk;
++    /* keymaster64 session, allocated lazily on first Gatekeeper use. */
++    uint32_t km_session;
++    int km_session_open;
++    struct shared_memory km_name;
++    struct shared_memory km_req;
++    struct shared_memory km_rsp;
++    atomic_bool cancelled;
++};
++
++static void secure_clear(void *data, size_t size)
++{
++    volatile uint8_t *bytes = data;
++    while (size--)
++        *bytes++ = 0;
++}
++
++static int allocate_shared(int fd, size_t size, struct shared_memory *shm)
++{
++    struct tee_ioctl_shm_alloc_data arg = { .size = size };
++    int memfd = ioctl(fd, TEE_IOC_SHM_ALLOC, &arg);
++    if (memfd < 0)
++        return -errno;
++    void *p = mmap(NULL, arg.size, PROT_READ | PROT_WRITE, MAP_SHARED,
++                   memfd, 0);
++    int saved = errno;
++    close(memfd);
++    if (p == MAP_FAILED)
++        return -saved;
++    memset(p, 0, arg.size);
++    *shm = (struct shared_memory){
++        .data = p,
++        .size = arg.size,
++        .id = arg.id,
++    };
++    return 0;
++}
++
++static void release_shared(struct shared_memory *shm)
++{
++    if (shm->data)
++        munmap(shm->data, shm->size);
++    *shm = (struct shared_memory){ 0 };
++}
++
++static void put32(void *base, size_t offset, uint32_t value)
++{
++    value = htole32(value);
++    memcpy((char *)base + offset, &value, sizeof(value));
++}
++
++static void put64(void *base, size_t offset, uint64_t value)
++{
++    value = htole64(value);
++    memcpy((char *)base + offset, &value, sizeof(value));
++}
++
++static uint32_t get32(const void *base, size_t offset)
++{
++    uint32_t value;
++    memcpy(&value, (const char *)base + offset, sizeof(value));
++    return le32toh(value);
++}
++
++static uint64_t get64(const void *base, size_t offset)
++{
++    uint64_t value;
++    memcpy(&value, (const char *)base + offset, sizeof(value));
++    return le64toh(value);
++}
++
++int fpc_qsee_open(const char *device, const char *ta_name,
++                  struct fpc_qsee **out)
++{
++    if (!device || !ta_name || !out)
++        return -EINVAL;
++    *out = NULL;
++    size_t ta_name_len = strlen(ta_name) + 1;
++    if (ta_name_len > FPC_QSEE_MESSAGE_SIZE)
++        return -ENAMETOOLONG;
++
++    struct fpc_qsee *ctx = calloc(1, sizeof(*ctx));
++    if (!ctx)
++        return -ENOMEM;
++    ctx->fd = open(device, O_RDWR | O_CLOEXEC);
++    if (ctx->fd < 0) {
++        int ret = -errno;
++        free(ctx);
++        return ret;
++    }
++
++    int ret = 0;
++    struct tee_ioctl_version_data version = { 0 };
++    if (ioctl(ctx->fd, TEE_IOC_VERSION, &version) < 0) {
++        ret = -errno;
++        goto fail;
++    }
++    if (version.impl_id != QSEECOM_IMPL_ID) {
++        ret = -ENODEV;
++        goto fail;
++    }
++
++    ret = allocate_shared(ctx->fd, FPC_QSEE_MESSAGE_SIZE, &ctx->name);
++    if (ret)
++        goto fail;
++    ret = allocate_shared(ctx->fd, FPC_QSEE_BULK_SIZE, &ctx->message);
++    if (ret)
++        goto fail;
++    ret = allocate_shared(ctx->fd, FPC_QSEE_BULK_SIZE, &ctx->bulk);
++    if (ret)
++        goto fail;
++    memcpy(ctx->name.data, ta_name, ta_name_len);
++
++    struct {
++        struct tee_ioctl_open_session_arg arg;
++        struct tee_ioctl_param param[1];
++    } open_req = { 0 };
++    open_req.arg.num_params = 1;
++    open_req.param[0] = (struct tee_ioctl_param){
++        .attr = TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INPUT,
++        .b = ta_name_len,
++        .c = (uint32_t)ctx->name.id,
++    };
++    struct tee_ioctl_buf_data buf = {
++        .buf_ptr = (uintptr_t)&open_req,
++        .buf_len = sizeof(open_req),
++    };
++    if (ioctl(ctx->fd, TEE_IOC_OPEN_SESSION, &buf) < 0) {
++        ret = -errno;
++        goto fail;
++    }
++    if (open_req.arg.ret) {
++        ret = -EIO;
++        goto fail;
++    }
++    ctx->session = open_req.arg.session;
++    ctx->session_open = 1;
++    atomic_init(&ctx->cancelled, false);
++    *out = ctx;
++    return 0;
++
++fail:
++    release_shared(&ctx->bulk);
++    release_shared(&ctx->message);
++    release_shared(&ctx->name);
++    close(ctx->fd);
++    free(ctx);
++    return ret;
++}
++
++int fpc_qsee_close(struct fpc_qsee *ctx)
++{
++    if (!ctx)
++        return 0;
++    int ret = 0;
++    if (ctx->km_session_open) {
++        struct tee_ioctl_close_session_arg arg = { .session = ctx->km_session };
++        if (ioctl(ctx->fd, TEE_IOC_CLOSE_SESSION, &arg) < 0 && !ret)
++            ret = -errno;
++        ctx->km_session_open = 0;
++    }
++    release_shared(&ctx->km_rsp);
++    release_shared(&ctx->km_req);
++    release_shared(&ctx->km_name);
++    if (ctx->session_open) {
++        struct tee_ioctl_close_session_arg arg = { .session = ctx->session };
++        if (ioctl(ctx->fd, TEE_IOC_CLOSE_SESSION, &arg) < 0 && !ret)
++            ret = -errno;
++    }
++    release_shared(&ctx->bulk);
++    release_shared(&ctx->message);
++    release_shared(&ctx->name);
++    close(ctx->fd);
++    free(ctx);
++    return ret;
++}
++
++/* Send a two-memref request to an already-open TEE session. */
++static int invoke_memref(int fd, uint32_t session,
++                         const struct shared_memory *request, size_t request_len,
++                         const struct shared_memory *response, size_t response_len)
++{
++    if (!request || !response || request_len > request->size ||
++        response_len > response->size)
++        return -EINVAL;
++    struct {
++        struct tee_ioctl_invoke_arg arg;
++        struct tee_ioctl_param param[2];
++    } invoke_req = { 0 };
++    invoke_req.arg.session = session;
++    invoke_req.arg.num_params = 2;
++    invoke_req.param[0] = (struct tee_ioctl_param){
++        .attr = TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INPUT,
++        .b = request_len,
++        .c = (uint32_t)request->id,
++    };
++    invoke_req.param[1] = (struct tee_ioctl_param){
++        .attr = TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_OUTPUT,
++        .b = response_len,
++        .c = (uint32_t)response->id,
++    };
++    struct tee_ioctl_buf_data buf = {
++        .buf_ptr = (uintptr_t)&invoke_req,
++        .buf_len = sizeof(invoke_req),
++    };
++    if (ioctl(fd, TEE_IOC_INVOKE, &buf) < 0)
++        return -errno;
++    if (invoke_req.arg.ret)
++        return -EIO;
++    return 0;
++}
++
++static void keymaster_close_locked(struct fpc_qsee *ctx)
++{
++    if (ctx->km_session_open) {
++        struct tee_ioctl_close_session_arg arg = { .session = ctx->km_session };
++        (void)ioctl(ctx->fd, TEE_IOC_CLOSE_SESSION, &arg);
++        ctx->km_session_open = 0;
++    }
++    release_shared(&ctx->km_rsp);
++    release_shared(&ctx->km_req);
++    release_shared(&ctx->km_name);
++}
++
++static int keymaster_invoke_locked(struct fpc_qsee *ctx,
++                                   const void *request, size_t request_len,
++                                   size_t response_len)
++{
++    if (!ctx || !request || !request_len ||
++        request_len > ctx->km_req.size ||
++        response_len > ctx->km_rsp.size)
++        return -EINVAL;
++    memset(ctx->km_req.data, 0, ctx->km_req.size);
++    memset(ctx->km_rsp.data, 0, ctx->km_rsp.size);
++    memcpy(ctx->km_req.data, request, request_len);
++    return invoke_memref(ctx->fd, ctx->km_session, &ctx->km_req, request_len,
++                         &ctx->km_rsp, response_len);
++}
++
++static int keymaster_check_status(struct fpc_qsee *ctx)
++{
++    int32_t status = (int32_t)get32(ctx->km_rsp.data, 0);
++    if (!status)
++        return 0;
++    return status < 0 ? status : -EIO;
++}
++
++int fpc_qsee_keymaster_open(struct fpc_qsee *ctx)
++{
++    if (!ctx)
++        return -EINVAL;
++    if (ctx->km_session_open)
++        return 0;
++
++    int ret = allocate_shared(ctx->fd, 64, &ctx->km_name);
++    if (ret)
++        goto fail;
++    ret = allocate_shared(ctx->fd, KEYMASTER_SHARED_SIZE, &ctx->km_req);
++    if (ret)
++        goto fail;
++    ret = allocate_shared(ctx->fd, KEYMASTER_SHARED_SIZE, &ctx->km_rsp);
++    if (ret)
++        goto fail;
++    memcpy(ctx->km_name.data, "keymaster64", sizeof("keymaster64"));
++
++    struct {
++        struct tee_ioctl_open_session_arg arg;
++        struct tee_ioctl_param param[1];
++    } open_req = { 0 };
++    open_req.arg.num_params = 1;
++    open_req.param[0] = (struct tee_ioctl_param){
++        .attr = TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INPUT,
++        .b = sizeof("keymaster64"),
++        .c = (uint32_t)ctx->km_name.id,
++    };
++    struct tee_ioctl_buf_data buf = {
++        .buf_ptr = (uintptr_t)&open_req,
++        .buf_len = sizeof(open_req),
++    };
++    if (ioctl(ctx->fd, TEE_IOC_OPEN_SESSION, &buf) < 0) {
++        ret = -errno;
++        goto fail;
++    }
++    if (open_req.arg.ret) {
++        ret = -EIO;
++        goto fail;
++    }
++    ctx->km_session = open_req.arg.session;
++    ctx->km_session_open = 1;
++
++    /* KeymasterUtils requires GET_VERSION followed by SET_VERSION {4,5}. */
++    uint8_t request[24] = { 0 };
++    put32(request, 0, KEYMASTER_GET_VERSION);
++    ret = keymaster_invoke_locked(ctx, request, 4, 0x100);
++    if (!ret)
++        ret = keymaster_check_status(ctx);
++    if (ret)
++        goto fail;
++    memset(request, 0, sizeof(request));
++    put32(request, 0, KEYMASTER_SET_VERSION);
++    put32(request, 4, 4);
++    put32(request, 8, 5);
++    put32(request, 12, 4);
++    put32(request, 16, 5);
++    put32(request, 20, 0);
++    ret = keymaster_invoke_locked(ctx, request, sizeof(request), 0x100);
++    if (!ret)
++        ret = keymaster_check_status(ctx);
++    secure_clear(request, sizeof(request));
++    if (!ret)
++        return 0;
++
++fail:
++    keymaster_close_locked(ctx);
++    return ret;
++}
++
++static int keymaster_send(void *context,
++                          const void *request, size_t request_size,
++                          void *response, size_t response_size,
++                          size_t *response_out)
++{
++    struct fpc_qsee *ctx = context;
++    if (!ctx || !request || !request_size || !response || !response_size ||
++        !response_out)
++        return -EINVAL;
++    int ret = fpc_qsee_keymaster_open(ctx);
++    if (ret)
++        return ret;
++    if (request_size > ctx->km_req.size || response_size > ctx->km_rsp.size)
++        return -E2BIG;
++    ret = keymaster_invoke_locked(ctx, request, request_size, response_size);
++    if (!ret) {
++        memcpy(response, ctx->km_rsp.data, response_size);
++        *response_out = response_size;
++    }
++    return ret;
++}
++
++int fpc_qsee_keymaster_get_auth_token_key(struct fpc_qsee *ctx,
++                                          void **blob, size_t *blob_size)
++{
++    if (!ctx || !blob || !blob_size)
++        return -EINVAL;
++    *blob = NULL;
++    *blob_size = 0;
++    int ret = fpc_qsee_keymaster_open(ctx);
++    if (ret)
++        return ret;
++    uint8_t request[0x40] = { 0 };
++    put32(request, 0, KEYMASTER_GET_AUTH_TOKEN_KEY);
++    put32(request, 4, 2);
++    ret = keymaster_invoke_locked(ctx, request, sizeof(request), 0x400);
++    secure_clear(request, sizeof(request));
++    if (ret)
++        goto out;
++    int32_t status = (int32_t)get32(ctx->km_rsp.data, 0);
++    uint32_t offset = get32(ctx->km_rsp.data, 4);
++    uint32_t size = get32(ctx->km_rsp.data, 8);
++    if (status) {
++        ret = status < 0 ? status : -EIO;
++        goto out;
++    }
++    if (!size || offset > 0x400 || size > 0x400 - offset) {
++        ret = -EBADMSG;
++        goto out;
++    }
++    void *copy = malloc(size);
++    if (!copy) {
++        ret = -ENOMEM;
++        goto out;
++    }
++    memcpy(copy, (const char *)ctx->km_rsp.data + offset, size);
++    *blob = copy;
++    *blob_size = size;
++    ret = 0;
++out:
++    secure_clear(ctx->km_rsp.data, ctx->km_rsp.size);
++    return ret;
++}
++
++int fpc_qsee_gatekeeper_enroll(struct fpc_qsee *ctx, uint32_t user_id,
++                               const void *current_handle,
++                               size_t current_handle_size,
++                               const void *current_password,
++                               size_t current_password_size,
++                               const void *desired_password,
++                               size_t desired_password_size,
++                               void **new_handle, size_t *new_handle_size,
++                               uint32_t *retry_timeout_ms)
++{
++    if (!ctx)
++        return -EINVAL;
++    struct gatekeeper_client gatekeeper = {
++        .send = keymaster_send,
++        .context = ctx,
++    };
++    return gatekeeper_client_enroll(&gatekeeper, user_id,
++                                    current_handle, current_handle_size,
++                                    current_password, current_password_size,
++                                    desired_password, desired_password_size,
++                                    new_handle, new_handle_size,
++                                    retry_timeout_ms);
++}
++
++int fpc_qsee_gatekeeper_verify(struct fpc_qsee *ctx, uint32_t user_id,
++                               uint64_t challenge,
++                               const void *enrolled_handle,
++                               size_t enrolled_handle_size,
++                               const void *password, size_t password_size,
++                               struct gatekeeper_hw_auth_token *token,
++                               uint32_t *retry_timeout_ms)
++{
++    if (!ctx)
++        return -EINVAL;
++    struct gatekeeper_client gatekeeper = {
++        .send = keymaster_send,
++        .context = ctx,
++    };
++    return gatekeeper_client_verify(&gatekeeper, user_id, challenge,
++                                    enrolled_handle, enrolled_handle_size,
++                                    password, password_size, token,
++                                    retry_timeout_ms);
++}
++
++int fpc_qsee_invoke(struct fpc_qsee *ctx, uint32_t route, uint32_t command,
++                    const void *request, size_t request_len,
++                    void *response, size_t response_len,
++                    int32_t *ta_status)
++{
++    if (!ctx || (request_len && !request) ||
++        (response_len && !response) ||
++        request_len > FPC_QSEE_MAX_PAYLOAD ||
++        response_len > FPC_QSEE_MAX_PAYLOAD)
++        return -EINVAL;
++    if (ta_status)
++        *ta_status = 0;
++
++    memset(ctx->bulk.data, 0, ctx->bulk.size);
++    put32(ctx->bulk.data, 0, route);
++    put32(ctx->bulk.data, 4, command);
++    if (request_len)
++        memcpy((char *)ctx->bulk.data + FPC_QSEE_PAYLOAD_OFFSET,
++               request, request_len);
++
++    memset(ctx->message.data, 0, ctx->message.size);
++    put32(ctx->message.data, 0, FPC_QSEE_BULK_SIZE);
++
++    struct {
++        struct tee_ioctl_invoke_arg arg;
++        struct tee_ioctl_param param[4];
++    } invoke_req = { 0 };
++    invoke_req.arg.session = ctx->session;
++    invoke_req.arg.num_params = 4;
++    invoke_req.param[0] = (struct tee_ioctl_param){
++        .attr = TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INPUT,
++        .b = FPC_QSEE_MESSAGE_SIZE,
++        .c = (uint32_t)ctx->message.id,
++    };
++    invoke_req.param[1] = (struct tee_ioctl_param){
++        .attr = TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_OUTPUT,
++        .a = FPC_QSEE_MESSAGE_SIZE,
++        .b = FPC_QSEE_MESSAGE_SIZE,
++        .c = (uint32_t)ctx->message.id,
++    };
++    invoke_req.param[2] = (struct tee_ioctl_param){
++        .attr = TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT,
++        .a = 4,
++        .b = 4,
++    };
++    invoke_req.param[3] = (struct tee_ioctl_param){
++        .attr = TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INOUT,
++        .b = FPC_QSEE_BULK_SIZE,
++        .c = (uint32_t)ctx->bulk.id,
++    };
++    struct tee_ioctl_buf_data buf = {
++        .buf_ptr = (uintptr_t)&invoke_req,
++        .buf_len = sizeof(invoke_req),
++    };
++    if (ioctl(ctx->fd, TEE_IOC_INVOKE, &buf) < 0)
++        return -errno;
++    if (invoke_req.arg.ret)
++        return -EIO;
++
++    int32_t status = (int32_t)get32(ctx->message.data, FPC_QSEE_MESSAGE_SIZE);
++    if (status < 0)
++        fprintf(stderr, "FPC TA error: route=%u command=%u status=0x%08x\n",
++                route, command, (uint32_t)status);
++    if (ta_status)
++        *ta_status = status;
++    if (response_len)
++        memcpy(response,
++               (const char *)ctx->bulk.data + FPC_QSEE_PAYLOAD_OFFSET,
++               response_len);
++    return 0;
++}
++
++int fpc_qsee_sensor_init(struct fpc_qsee *ctx, int32_t *ta_status)
++{
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_SENSOR, FPC_SENSOR_INIT,
++                           NULL, 0, NULL, 0, ta_status);
++}
++
++int fpc_qsee_sensor_command(struct fpc_qsee *ctx, uint32_t command,
++                            int32_t *ta_status)
++{
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_SENSOR, command,
++                           NULL, 0, NULL, 0, ta_status);
++}
++
++int fpc_qsee_sensor_wakeup_setup(struct fpc_qsee *ctx, int finger_lost,
++                                 int32_t *ta_status)
++{
++    return fpc_qsee_sensor_command(ctx, finger_lost ?
++                                   FPC_SENSOR_FINGER_LOST_WAKEUP_SETUP :
++                                   FPC_SENSOR_WAKEUP_SETUP, ta_status);
++}
++
++int fpc_qsee_sensor_check_finger_lost(struct fpc_qsee *ctx,
++                                      int32_t *ta_status)
++{
++    return fpc_qsee_sensor_command(ctx, FPC_SENSOR_CHECK_FINGER_LOST,
++                                   ta_status);
++}
++
++int fpc_qsee_sensor_otp_info(struct fpc_qsee *ctx, uint16_t *hardware_id,
++                             int32_t *ta_status)
++{
++    if (!hardware_id)
++        return -EINVAL;
++    uint8_t response[2] = { 0 };
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_SENSOR, FPC_SENSOR_OTP_INFO,
++                              NULL, 0, response, sizeof(response),
++                              ta_status);
++    if (!ret) {
++        uint16_t value;
++        memcpy(&value, response, sizeof(value));
++        *hardware_id = le16toh(value);
++    }
++    return ret;
++}
++
++int fpc_qsee_sensor_capture(struct fpc_qsee *ctx, uint8_t wait_for_finger,
++                            uint32_t factory_mode, uint32_t factory_arg,
++                            uint32_t *capture_detail, int32_t *ta_status)
++{
++    if (!ctx)
++        return -EINVAL;
++    uint8_t request[16] = { 0 };
++    uint8_t response[12] = { 0 };
++    request[0] = wait_for_finger ? 1U : 0U;
++    put32(request, 4, factory_mode);
++    put32(request, 12, factory_arg);
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_SENSOR, FPC_SENSOR_CAPTURE,
++                              request, sizeof(request), response,
++                              sizeof(response), ta_status);
++    if (!ret && capture_detail)
++        *capture_detail = get32(response, 8);
++    return ret;
++}
++
++int fpc_qsee_sensor_deep_sleep(struct fpc_qsee *ctx, int32_t *ta_status)
++{
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_SENSOR, FPC_SENSOR_DEEP_SLEEP,
++                           NULL, 0, NULL, 0, ta_status);
++}
++
++void fpc_qsee_cancel(struct fpc_qsee *ctx)
++{
++    if (ctx)
++        atomic_store_explicit(&ctx->cancelled, true, memory_order_relaxed);
++}
++
++void fpc_qsee_clear_cancel(struct fpc_qsee *ctx)
++{
++    if (ctx)
++        atomic_store_explicit(&ctx->cancelled, false, memory_order_relaxed);
++}
++
++static int read_irq_count_fd(int fd, uint64_t *count)
++{
++    char buf[32];
++    if (lseek(fd, 0, SEEK_SET) < 0)
++        return -errno;
++    ssize_t size = read(fd, buf, sizeof(buf) - 1);
++    if (size < 0)
++        return -errno;
++    if (size == 0)
++        return -EIO;
++    buf[size] = '\0';
++    size_t i = 0;
++    while (i < (size_t)size &&
++           (buf[i] == ' ' || buf[i] == '\t' || buf[i] == '\n'))
++        i++;
++    if (i == (size_t)size || buf[i] < '0' || buf[i] > '9')
++        return -EIO;
++    uint64_t value = 0;
++    while (i < (size_t)size && buf[i] >= '0' && buf[i] <= '9') {
++        unsigned digit = (unsigned)(buf[i] - '0');
++        if (value > (UINT64_MAX - digit) / 10U)
++            return -EOVERFLOW;
++        value = value * 10U + digit;
++        i++;
++    }
++    while (i < (size_t)size &&
++           (buf[i] == ' ' || buf[i] == '\t' ||
++            buf[i] == '\n' || buf[i] == '\r'))
++        i++;
++    if (i != (size_t)size)
++        return -EIO;
++    *count = value;
++    return 0;
++}
++
++static int irq_count_path(const char *sysfs_node, char *path, size_t path_size)
++{
++    if (!sysfs_node || !sysfs_node[0] || !path || !path_size)
++        return -EINVAL;
++    int length = snprintf(path, path_size, "%s/irq_count", sysfs_node);
++    if (length < 0)
++        return -EIO;
++    if ((size_t)length >= path_size)
++        return -ENAMETOOLONG;
++    return 0;
++}
++
++int fpc_qsee_sysfs_read_irq_count(const char *sysfs_node, uint64_t *count)
++{
++    if (!count)
++        return -EINVAL;
++    char path[PATH_MAX];
++    int ret = irq_count_path(sysfs_node, path, sizeof(path));
++    if (ret)
++        return ret;
++    int fd = open(path, O_RDONLY | O_CLOEXEC);
++    if (fd < 0)
++        return -errno;
++    ret = read_irq_count_fd(fd, count);
++    int saved = errno;
++    close(fd);
++    (void)saved;
++    return ret;
++}
++
++static uint64_t monotonic_ms(void)
++{
++    struct timespec ts;
++    if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0)
++        return 0;
++    return (uint64_t)ts.tv_sec * 1000U +
++           (uint64_t)ts.tv_nsec / 1000000U;
++}
++
++int fpc_qsee_sysfs_wait_irq(struct fpc_qsee *ctx, const char *sysfs_node,
++                            uint64_t *count, int timeout_ms)
++{
++    if (!ctx || !count)
++        return -EINVAL;
++    if (atomic_load_explicit(&ctx->cancelled, memory_order_relaxed))
++        return -ECANCELED;
++    char path[PATH_MAX];
++    int ret = irq_count_path(sysfs_node, path, sizeof(path));
++    if (ret)
++        return ret;
++    int fd = open(path, O_RDONLY | O_CLOEXEC);
++    if (fd < 0)
++        return -errno;
++
++    uint64_t baseline = *count;
++    uint64_t current = 0;
++    ret = read_irq_count_fd(fd, &current);
++    if (ret)
++        goto out;
++    if (current != baseline) {
++        *count = current;
++        ret = 0;
++        goto out;
++    }
++
++    uint64_t deadline = 0;
++    if (timeout_ms >= 0)
++        deadline = monotonic_ms() + (uint64_t)timeout_ms;
++    for (;;) {
++        if (atomic_load_explicit(&ctx->cancelled, memory_order_relaxed)) {
++            ret = -ECANCELED;
++            break;
++        }
++        int slice = 100;
++        if (timeout_ms >= 0) {
++            uint64_t now = monotonic_ms();
++            if (now >= deadline) {
++                ret = -ETIMEDOUT;
++                break;
++            }
++            uint64_t remaining = deadline - now;
++            if (remaining < (uint64_t)slice)
++                slice = (int)remaining;
++        }
++        struct pollfd pfd = {
++            .fd = fd,
++            .events = POLLPRI | POLLERR,
++        };
++        int poll_ret = poll(&pfd, 1, slice);
++        if (poll_ret < 0) {
++            if (errno == EINTR)
++                continue;
++            ret = -errno;
++            break;
++        }
++        if (poll_ret == 0)
++            continue;
++        ret = read_irq_count_fd(fd, &current);
++        if (ret)
++            break;
++        if (current != baseline) {
++            *count = current;
++            ret = 0;
++            break;
++        }
++    }
++
++out:
++    close(fd);
++    return ret;
++}
++
++static int sensor_timeout_remaining(int timeout_ms, uint64_t deadline)
++{
++    if (timeout_ms < 0)
++        return -1;
++    uint64_t now = monotonic_ms();
++    if (now >= deadline)
++        return 0;
++    uint64_t remaining = deadline - now;
++    return remaining > (uint64_t)INT_MAX ? INT_MAX : (int)remaining;
++}
++
++static int sensor_send_status(struct fpc_qsee *ctx, uint32_t operation,
++                              int32_t *ta_status)
++{
++    int ret = fpc_qsee_sensor_command(ctx, operation, ta_status);
++    if (ret)
++        return ret;
++    if (*ta_status < 0)
++        return *ta_status;
++    return 0;
++}
++
++int fpc_qsee_sensor_wait_finger_lost(struct fpc_qsee *ctx,
++                                     const char *sysfs_node, int timeout_ms)
++{
++    if (!ctx || !sysfs_node || !sysfs_node[0])
++        return -EINVAL;
++    uint64_t count = 0;
++    int ret = fpc_qsee_sysfs_read_irq_count(sysfs_node, &count);
++    if (ret)
++        return ret;
++    uint64_t deadline = timeout_ms >= 0 ?
++        monotonic_ms() + (uint64_t)timeout_ms : 0;
++
++    for (;;) {
++        int32_t status = 0;
++        if (atomic_load_explicit(&ctx->cancelled, memory_order_relaxed))
++            return -ECANCELED;
++        ret = sensor_send_status(ctx, FPC_SENSOR_FINGER_LOST_WAKEUP_SETUP,
++                                 &status);
++        if (ret)
++            return ret;
++        ret = fpc_qsee_sensor_check_finger_lost(ctx, &status);
++        if (ret)
++            return ret;
++        if (status < 0)
++            return status;
++        /* fpcenu reports a positive status when the finger is truly gone;
++         * zero means a finger is still present on the sensor. */
++        if (status > 0)
++            return 0;
++        int timeout = sensor_timeout_remaining(timeout_ms, deadline);
++        if (timeout == 0 && timeout_ms >= 0)
++            return -ETIMEDOUT;
++        ret = fpc_qsee_sysfs_wait_irq(ctx, sysfs_node, &count, timeout);
++        if (ret)
++            return ret;
++    }
++}
++
++int fpc_qsee_sensor_wait_finger_lost_wet(struct fpc_qsee *ctx,
++                                         const char *sysfs_node,
++                                         int timeout_ms)
++{
++    /* fpcenu has no separate IRQ qualification or zone-count command; the
++     * finger-lost check itself is the wet/dry qualification result. */
++    return fpc_qsee_sensor_wait_finger_lost(ctx, sysfs_node, timeout_ms);
++}
++
++int fpc_qsee_sensor_wait_finger_down(struct fpc_qsee *ctx,
++                                     const char *sysfs_node, int timeout_ms)
++{
++    if (!ctx || !sysfs_node || !sysfs_node[0])
++        return -EINVAL;
++    uint64_t count = 0;
++    int ret = fpc_qsee_sysfs_read_irq_count(sysfs_node, &count);
++    if (ret)
++        return ret;
++    int32_t status = 0;
++    ret = sensor_send_status(ctx, FPC_SENSOR_WAKEUP_SETUP, &status);
++    if (ret)
++        return ret;
++    return fpc_qsee_sysfs_wait_irq(ctx, sysfs_node, &count, timeout_ms);
++}
++
++int fpc_qsee_sensor_capture_sequence(struct fpc_qsee *ctx,
++                                     const char *sysfs_node,
++                                     int wait_for_finger, int timeout_ms,
++                                     uint32_t *capture_detail)
++{
++    if (!ctx || !capture_detail ||
++        (wait_for_finger && (!sysfs_node || !sysfs_node[0])))
++        return -EINVAL;
++    if (atomic_load_explicit(&ctx->cancelled, memory_order_relaxed))
++        return -ECANCELED;
++    *capture_detail = 0;
++    int32_t status = 0;
++    int ret;
++
++    if (!wait_for_finger) {
++        ret = fpc_qsee_sensor_capture(ctx, 0, 0, 0, capture_detail,
++                                      &status);
++        int32_t sleep_status = 0;
++        (void)fpc_qsee_sensor_deep_sleep(ctx, &sleep_status);
++        if (ret)
++            return ret;
++        return status;
++    }
++
++    uint64_t deadline = timeout_ms >= 0 ?
++        monotonic_ms() + (uint64_t)timeout_ms : 0;
++    int initial_timeout = sensor_timeout_remaining(timeout_ms, deadline);
++    ret = fpc_qsee_sensor_wait_finger_lost_wet(ctx, sysfs_node,
++                                               initial_timeout);
++    if (ret)
++        goto restore;
++
++    status = 1;
++    for (;;) {
++        if (atomic_load_explicit(&ctx->cancelled, memory_order_relaxed)) {
++            ret = -ECANCELED;
++            break;
++        }
++        int timeout = sensor_timeout_remaining(timeout_ms, deadline);
++        if (timeout == 0 && timeout_ms >= 0) {
++            ret = -ETIMEDOUT;
++            break;
++        }
++        ret = fpc_qsee_sensor_wait_finger_down(ctx, sysfs_node, timeout);
++        if (ret)
++            break;
++        ret = fpc_qsee_sensor_capture(ctx, 1, 0, 0, capture_detail,
++                                      &status);
++        if (ret)
++            break;
++        /* Status 1 means the finger-down flag was not set yet; re-arm and
++         * wait for the next IRQ edge.  Zero is a captured image; other
++         * positive statuses are image-quality results for the caller. */
++        if (status != 1)
++            break;
++        /* Re-arming can itself produce an IRQ with no finger present.
++         * Status 1 is still waiting, not an image-quality retry. Keep it
++         * inside the acquisition loop and avoid a tight SCM/IRQ spin. */
++        const struct timespec backoff = { .tv_nsec = 20000000 };
++        (void)nanosleep(&backoff, NULL);
++    }
++
++restore: {
++        int32_t sleep_status = 0;
++        (void)fpc_qsee_sensor_deep_sleep(ctx, &sleep_status);
++    }
++    if (ret)
++        return ret;
++    return status;
++}
++
++int fpc_qsee_bio_init(struct fpc_qsee *ctx, int32_t *ta_status)
++{
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC, FPC_BIO_INIT,
++                           NULL, 0, NULL, 0, ta_status);
++}
++
++int fpc_qsee_bio_begin_enroll(struct fpc_qsee *ctx, int32_t *ta_status)
++{
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC, FPC_BIO_BEGIN_ENROLL,
++                           NULL, 0, NULL, 0, ta_status);
++}
++
++int fpc_qsee_bio_enroll(struct fpc_qsee *ctx, uint32_t *remaining,
++                        int32_t *ta_status)
++{
++    if (!ctx || !remaining)
++        return -EINVAL;
++    uint8_t response[4] = { 0 };
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC, FPC_BIO_ENROLL,
++                              NULL, 0, response, sizeof(response),
++                              ta_status);
++    if (!ret)
++        *remaining = get32(response, 0);
++    return ret;
++}
++
++int fpc_qsee_bio_end_enroll(struct fpc_qsee *ctx, uint32_t *finger_id,
++                            int32_t *ta_status)
++{
++    if (!ctx || !finger_id)
++        return -EINVAL;
++    uint8_t response[4] = { 0 };
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC, FPC_BIO_END_ENROLL,
++                              NULL, 0, response, sizeof(response),
++                              ta_status);
++    if (!ret)
++        *finger_id = get32(response, 0);
++    return ret;
++}
++
++int fpc_qsee_bio_identify(struct fpc_qsee *ctx, uint32_t *finger_id,
++                          struct fpc_identify_stats *stats,
++                          int32_t *ta_status)
++{
++    if (!ctx || !finger_id)
++        return -EINVAL;
++    uint8_t response[28] = { 0 };
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC, FPC_BIO_IDENTIFY,
++                              NULL, 0, response, sizeof(response),
++                              ta_status);
++    if (!ret) {
++        *finger_id = get32(response, 0);
++        if (stats) {
++            stats->coverage = get32(response, 4);
++            stats->quality = get32(response, 8);
++            stats->covered_zones = get32(response, 12);
++            stats->is_finger = get32(response, 16);
++            stats->template_utilization = get32(response, 20);
++            stats->template_index = get32(response, 24);
++        }
++    }
++    return ret;
++}
++
++int fpc_qsee_bio_update_template(struct fpc_qsee *ctx, int *changed,
++                                 int32_t *ta_status)
++{
++    if (!ctx || !changed)
++        return -EINVAL;
++    uint8_t response[4] = { 0 };
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC,
++                              FPC_BIO_UPDATE_TEMPLATE,
++                              NULL, 0, response, sizeof(response),
++                              ta_status);
++    if (!ret)
++        *changed = get32(response, 0) != 0;
++    return ret;
++}
++
++int fpc_qsee_bio_load_empty_db(struct fpc_qsee *ctx, int32_t *ta_status)
++{
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC, FPC_BIO_LOAD_EMPTY_DB,
++                           NULL, 0, NULL, 0, ta_status);
++}
++
++int fpc_qsee_bio_enumerate_ids(struct fpc_qsee *ctx, uint32_t *ids,
++                               size_t *count, int32_t *ta_status)
++{
++    if (!ctx || !count || *count > FPC_QSEE_MAX_TEMPLATES ||
++        (*count && !ids))
++        return -EINVAL;
++    size_t capacity = *count;
++    uint8_t request[4] = { 0 };
++    put32(request, 0, (uint32_t)capacity);
++    uint8_t response[4 + FPC_QSEE_MAX_TEMPLATES * 4U] = { 0 };
++    size_t response_len = 4U + capacity * 4U;
++    int32_t status = 0;
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC,
++                              FPC_BIO_ENUMERATE_IDS,
++                              request, sizeof(request), response,
++                              response_len, &status);
++    if (ta_status)
++        *ta_status = status;
++    if (!ret && status >= 0) {
++        uint32_t returned = get32(response, 0);
++        if (returned > capacity) {
++            *count = 0;
++            return -ENOSPC;
++        }
++        for (uint32_t i = 0; i < returned; i++) {
++            uint32_t id;
++            memcpy(&id, response + 4U + (size_t)i * 4U, sizeof(id));
++            ids[i] = le32toh(id);
++        }
++        *count = returned;
++    } else if (!ret) {
++        *count = 0;
++    }
++    return ret;
++}
++
++int fpc_qsee_bio_delete(struct fpc_qsee *ctx, uint32_t finger_id,
++                        int32_t *ta_status)
++{
++    if (!ctx || !finger_id)
++        return -EINVAL;
++    uint8_t request[4] = { 0 };
++    put32(request, 0, finger_id);
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC, FPC_BIO_DELETE,
++                           request, sizeof(request), NULL, 0, ta_status);
++}
++
++int fpc_qsee_bio_store_indices(struct fpc_qsee *ctx, int32_t *ta_status)
++{
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC, FPC_BIO_STORE_INDICES,
++                           NULL, 0, NULL, 0, ta_status);
++}
++
++int fpc_qsee_bio_get_database_id(struct fpc_qsee *ctx, uint64_t *database_id,
++                                 int32_t *ta_status)
++{
++    if (!ctx || !database_id)
++        return -EINVAL;
++    uint8_t response[16] = { 0 };
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC,
++                              FPC_BIO_GET_DATABASE_ID,
++                              NULL, 0, response, sizeof(response),
++                              ta_status);
++    if (!ret)
++        *database_id = get64(response, 8);
++    return ret;
++}
++
++int fpc_qsee_bio_load_instance_data(struct fpc_qsee *ctx,
++                                    int32_t *ta_status)
++{
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC,
++                           FPC_BIO_LOAD_INSTANCE_DATA,
++                           NULL, 0, NULL, 0, ta_status);
++}
++
++int fpc_qsee_bio_set_gid(struct fpc_qsee *ctx, uint32_t gid,
++                         int32_t *ta_status)
++{
++    if (!ctx)
++        return -EINVAL;
++    uint8_t request[4] = { 0 };
++    put32(request, 0, gid);
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_BIOMETRIC, FPC_BIO_SET_GID,
++                           request, sizeof(request), NULL, 0, ta_status);
++}
++
++int fpc_qsee_db_get_size(struct fpc_qsee *ctx, uint32_t *wrapped_size,
++                         int32_t *ta_status)
++{
++    if (!ctx || !wrapped_size)
++        return -EINVAL;
++    uint8_t response[4] = { 0 };
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_DB, FPC_DB_GET_SIZE,
++                              NULL, 0, response, sizeof(response),
++                              ta_status);
++    if (!ret)
++        *wrapped_size = get32(response, 0);
++    return ret;
++}
++
++int fpc_qsee_db_open(struct fpc_qsee *ctx, uint32_t mode, uint32_t size,
++                     int32_t *ta_status)
++{
++    if (!ctx || mode > 1U)
++        return -EINVAL;
++    uint8_t request[12] = { 0 };
++    put32(request, 4, mode);
++    put32(request, 8, size);
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_DB, FPC_DB_OPEN,
++                           request, sizeof(request), NULL, 0, ta_status);
++}
++
++int fpc_qsee_db_close(struct fpc_qsee *ctx, int32_t *ta_status)
++{
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_DB, FPC_DB_CLOSE,
++                           NULL, 0, NULL, 0, ta_status);
++}
++
++int fpc_qsee_db_read(struct fpc_qsee *ctx, void *data, uint32_t count,
++                     uint32_t *remaining, int32_t *ta_status)
++{
++    if (!ctx || !data || !count || count > FPC_QSEE_DB_MAX_CHUNK)
++        return -EINVAL;
++    uint8_t request[4] = { 0 };
++    put32(request, 0, count);
++    uint8_t response[4 + FPC_QSEE_DB_MAX_CHUNK] = { 0 };
++    int32_t status = 0;
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_DB, FPC_DB_READ,
++                              request, sizeof(request), response,
++                              4U + count, &status);
++    if (ta_status)
++        *ta_status = status;
++    if (!ret && status >= 0) {
++        memcpy(data, response + 4, count);
++        if (remaining)
++            *remaining = (uint32_t)status;
++    } else if (!ret && remaining) {
++        *remaining = 0;
++    }
++    return ret;
++}
++
++int fpc_qsee_db_write(struct fpc_qsee *ctx, const void *data, uint32_t count,
++                      uint32_t *remaining, int32_t *ta_status)
++{
++    if (!ctx || !data || !count || count > FPC_QSEE_DB_MAX_CHUNK)
++        return -EINVAL;
++    uint8_t request[4 + FPC_QSEE_DB_MAX_CHUNK] = { 0 };
++    put32(request, 0, count);
++    memcpy(request + 4, data, count);
++    int32_t status = 0;
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_DB, FPC_DB_WRITE,
++                              request, 4U + count, NULL, 0, &status);
++    if (ta_status)
++        *ta_status = status;
++    if (!ret && status >= 0 && remaining)
++        *remaining = (uint32_t)status;
++    else if (!ret && remaining)
++        *remaining = 0;
++    return ret;
++}
++
++int fpc_qsee_db_load_blob(struct fpc_qsee *ctx, const void *blob,
++                          size_t blob_size, int32_t *ta_status)
++{
++    if (!ctx || !blob || !blob_size || blob_size > UINT32_MAX ||
++        blob_size > FPC_QSEE_DB_MAX_SIZE)
++        return -EINVAL;
++    int32_t status = 0;
++    int result = 0;
++    int opened = 0;
++    int ret = fpc_qsee_db_open(ctx, 1, (uint32_t)blob_size, &status);
++    if (ret) {
++        result = ret;
++        goto out;
++    }
++    if (status < 0) {
++        result = status;
++        goto out;
++    }
++    if (status != 0) {
++        result = -EPROTO;
++        goto out;
++    }
++    opened = 1;
++
++    const uint8_t *input = blob;
++    size_t offset = 0;
++    while (offset < blob_size) {
++        size_t left = blob_size - offset;
++        uint32_t chunk = left > FPC_QSEE_DB_MAX_CHUNK ?
++            FPC_QSEE_DB_MAX_CHUNK : (uint32_t)left;
++        uint32_t remaining = 0;
++        ret = fpc_qsee_db_write(ctx, input + offset, chunk, &remaining,
++                                &status);
++        if (ret) {
++            result = ret;
++            break;
++        }
++        if (status < 0) {
++            result = status;
++            break;
++        }
++        if ((size_t)status != left - chunk ||
++            (remaining && remaining != (uint32_t)status)) {
++            result = -EPROTO;
++            break;
++        }
++        offset += chunk;
++    }
++
++    if (opened) {
++        int32_t close_status = 0;
++        int close_ret = fpc_qsee_db_close(ctx, &close_status);
++        if (!result) {
++            if (close_ret)
++                result = close_ret;
++            else if (close_status < 0) {
++                status = close_status;
++                result = close_status;
++            } else {
++                status = close_status;
++            }
++        } else if (close_ret) {
++            /* Keep the first transfer error. */
++        } else if (close_status < 0) {
++            status = close_status;
++        }
++    }
++
++out:
++    if (ta_status)
++        *ta_status = status;
++    return result;
++}
++
++int fpc_qsee_db_store_blob(struct fpc_qsee *ctx, void **blob,
++                           size_t *blob_size, int32_t *ta_status)
++{
++    if (!ctx || !blob || !blob_size)
++        return -EINVAL;
++    *blob = NULL;
++    *blob_size = 0;
++    int32_t status = 0;
++    int result = 0;
++    int opened = 0;
++    uint32_t wrapped_size = 0;
++    uint8_t *output = NULL;
++
++    int ret = fpc_qsee_db_get_size(ctx, &wrapped_size, &status);
++    if (ret) {
++        result = ret;
++        goto out;
++    }
++    if (status < 0) {
++        result = status;
++        goto out;
++    }
++    if (!wrapped_size || wrapped_size > FPC_QSEE_DB_MAX_SIZE) {
++        result = -EFBIG;
++        goto out;
++    }
++    output = malloc(wrapped_size);
++    if (!output) {
++        result = -ENOMEM;
++        goto out;
++    }
++    ret = fpc_qsee_db_open(ctx, 0, wrapped_size, &status);
++    if (ret) {
++        result = ret;
++        goto out;
++    }
++    if (status < 0) {
++        result = status;
++        goto out;
++    }
++    if (status != 0) {
++        result = -EPROTO;
++        goto out;
++    }
++    opened = 1;
++
++    uint32_t remaining = wrapped_size;
++    uint32_t offset = 0;
++    while (remaining) {
++        uint32_t chunk = remaining > FPC_QSEE_DB_MAX_CHUNK ?
++            FPC_QSEE_DB_MAX_CHUNK : remaining;
++        uint32_t after = 0;
++        ret = fpc_qsee_db_read(ctx, output + offset, chunk, &after,
++                               &status);
++        if (ret) {
++            result = ret;
++            break;
++        }
++        if (status < 0) {
++            result = status;
++            break;
++        }
++        if (after != remaining - chunk || (uint32_t)status != after) {
++            result = -EPROTO;
++            break;
++        }
++        offset += chunk;
++        remaining = after;
++    }
++
++    if (opened) {
++        int32_t close_status = 0;
++        int close_ret = fpc_qsee_db_close(ctx, &close_status);
++        if (!result) {
++            if (close_ret)
++                result = close_ret;
++            else if (close_status < 0) {
++                status = close_status;
++                result = close_status;
++            } else {
++                status = close_status;
++            }
++        } else if (!close_ret && close_status < 0) {
++            status = close_status;
++        }
++    }
++    if (!result) {
++        *blob = output;
++        *blob_size = wrapped_size;
++        output = NULL;
++    }
++
++out:
++    if (output) {
++        secure_clear(output, wrapped_size);
++        free(output);
++    }
++    if (ta_status)
++        *ta_status = status;
++    return result;
++}
++
++int fpc_qsee_hw_auth_unwrap_token_key(struct fpc_qsee *ctx,
++                                      const void *blob, size_t blob_len,
++                                      int32_t *ta_status)
++{
++    if (!ctx || !blob || !blob_len || blob_len > UINT32_MAX ||
++        blob_len > FPC_QSEE_MAX_PAYLOAD - 4)
++        return -EINVAL;
++    size_t payload_len = 4 + blob_len;
++    uint8_t *payload = malloc(payload_len);
++    if (!payload)
++        return -ENOMEM;
++    uint32_t length_le = htole32((uint32_t)blob_len);
++    memcpy(payload, &length_le, sizeof(length_le));
++    memcpy(payload + 4, blob, blob_len);
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_HW_AUTH,
++                              FPC_AUTH_UNWRAP_TOKEN_KEY,
++                              payload, payload_len, NULL, 0, ta_status);
++    memset(payload, 0, payload_len);
++    free(payload);
++    return ret;
++}
++
++int fpc_qsee_hw_auth_initialize(struct fpc_qsee *ctx, int32_t *ta_status)
++{
++    if (!ctx)
++        return -EINVAL;
++    if (ta_status)
++        *ta_status = 0;
++    void *blob = NULL;
++    size_t blob_size = 0;
++    int ret = fpc_qsee_keymaster_get_auth_token_key(ctx, &blob, &blob_size);
++    if (!ret)
++        ret = fpc_qsee_hw_auth_unwrap_token_key(ctx, blob, blob_size,
++                                                ta_status);
++    if (blob) {
++        secure_clear(blob, blob_size);
++        free(blob);
++    }
++    return ret;
++}
++
++int fpc_qsee_hw_auth_get_enrollment_challenge(struct fpc_qsee *ctx,
++                                              uint64_t *challenge,
++                                              int32_t *ta_status)
++{
++    if (!ctx || !challenge)
++        return -EINVAL;
++    uint8_t response[8] = { 0 };
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_HW_AUTH,
++                              FPC_AUTH_GET_ENROLL_CHALLENGE,
++                              NULL, 0, response, sizeof(response),
++                              ta_status);
++    if (!ret)
++        *challenge = get64(response, 0);
++    return ret;
++}
++
++int fpc_qsee_hw_auth_authorize_enrollment(struct fpc_qsee *ctx,
++                                          const void *hat, size_t hat_len,
++                                          int32_t *ta_status)
++{
++    if (!ctx || !hat || hat_len != FPC_QSEE_MAX_HAT_SIZE)
++        return -EINVAL;
++    uint8_t payload[4 + FPC_QSEE_MAX_HAT_SIZE] = { 0 };
++    put32(payload, 0, (uint32_t)hat_len);
++    memcpy(payload + 4, hat, hat_len);
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_HW_AUTH,
++                           FPC_AUTH_AUTHORIZE_ENROLL,
++                           payload, sizeof(payload), NULL, 0, ta_status);
++}
++
++int fpc_qsee_hw_auth_set_challenge(struct fpc_qsee *ctx, uint64_t challenge,
++                                   int32_t *ta_status)
++{
++    if (!ctx)
++        return -EINVAL;
++    uint8_t request[8] = { 0 };
++    put64(request, 0, challenge);
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_HW_AUTH,
++                           FPC_AUTH_SET_CHALLENGE,
++                           request, sizeof(request), NULL, 0, ta_status);
++}
++
++int fpc_qsee_hw_auth_get_result(struct fpc_qsee *ctx, void *hat,
++                                size_t hat_len, int32_t *ta_status)
++{
++    if (!ctx || !hat || hat_len != FPC_QSEE_MAX_HAT_SIZE)
++        return -EINVAL;
++    uint8_t request[4] = { 0 };
++    put32(request, 0, (uint32_t)hat_len);
++    uint8_t response[4 + FPC_QSEE_MAX_HAT_SIZE] = { 0 };
++    int ret = fpc_qsee_invoke(ctx, FPC_ROUTE_HW_AUTH,
++                              FPC_AUTH_GET_AUTH_RESULT,
++                              request, sizeof(request), response,
++                              sizeof(response), ta_status);
++    if (!ret)
++        memcpy(hat, response + 4, hat_len);
++    return ret;
++}
++
++int fpc_qsee_hw_auth_set_token_validation(struct fpc_qsee *ctx, int enabled,
++                                          int32_t *ta_status)
++{
++    if (!ctx)
++        return -EINVAL;
++    uint8_t request[1] = { enabled ? 1U : 0U };
++    return fpc_qsee_invoke(ctx, FPC_ROUTE_HW_AUTH,
++                           FPC_AUTH_TOKEN_VALIDATION,
++                           request, sizeof(request), NULL, 0, ta_status);
++}
+diff --git a/libfprint/drivers/fpcqsee/fpc-qsee-client.h b/libfprint/drivers/fpcqsee/fpc-qsee-client.h
+new file mode 100644
+index 0000000..5b00587
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/fpc-qsee-client.h
+@@ -0,0 +1,217 @@
++/* SPDX-License-Identifier: MIT */
++/* Minimal client for the elish fpcenu TA over the generic QSEECOM TEE ABI. */
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++#define FPC_QSEE_BULK_SIZE 4096U
++#define FPC_QSEE_MESSAGE_SIZE 64U
++#define FPC_QSEE_PAYLOAD_OFFSET 8U
++#define FPC_QSEE_MAX_PAYLOAD (FPC_QSEE_BULK_SIZE - FPC_QSEE_PAYLOAD_OFFSET)
++#define FPC_QSEE_MAX_HAT_SIZE 69U
++#define FPC_QSEE_DB_MAX_CHUNK (FPC_QSEE_MAX_PAYLOAD - 4U)
++#define FPC_QSEE_DB_MAX_SIZE (16U * 1024U * 1024U)
++#define FPC_QSEE_MAX_TEMPLATES 5U
++
++enum fpc_route {
++    FPC_ROUTE_SENSOR = 10,
++    FPC_ROUTE_BIOMETRIC = 11,
++    FPC_ROUTE_HW_AUTH = 3,
++    FPC_ROUTE_DB = 4,
++};
++
++enum fpc_sensor_op {
++    FPC_SENSOR_INIT = 0,
++    FPC_SENSOR_CHECK_FINGER_LOST = 1,
++    FPC_SENSOR_FINGER_LOST_WAKEUP_SETUP = 2,
++    FPC_SENSOR_WAKEUP_SETUP = 3,
++    FPC_SENSOR_CAPTURE = 4,
++    FPC_SENSOR_DEEP_SLEEP = 5,
++    FPC_SENSOR_OTP_INFO = 6,
++};
++
++enum fpc_bio_op {
++    FPC_BIO_INIT = 0,
++    FPC_BIO_BEGIN_ENROLL = 1,
++    FPC_BIO_ENROLL = 2,
++    FPC_BIO_END_ENROLL = 3,
++    FPC_BIO_IDENTIFY = 4,
++    FPC_BIO_UPDATE_TEMPLATE = 5,
++    FPC_BIO_LOAD_EMPTY_DB = 7,
++    FPC_BIO_ENUMERATE_IDS = 8,
++    FPC_BIO_DELETE = 9,
++    FPC_BIO_STORE_INDICES = 10,
++    FPC_BIO_GET_DATABASE_ID = 11,
++    FPC_BIO_LOAD_INSTANCE_DATA = 19,
++    FPC_BIO_SET_GID = 20,
++};
++
++enum fpc_db_op {
++    FPC_DB_GET_SIZE = 6,
++    FPC_DB_OPEN = 14,
++    FPC_DB_CLOSE = 15,
++    FPC_DB_READ = 16,
++    FPC_DB_WRITE = 17,
++};
++
++enum fpc_hw_auth_op {
++    FPC_AUTH_SET_CHALLENGE = 1,
++    FPC_AUTH_GET_ENROLL_CHALLENGE = 2,
++    FPC_AUTH_AUTHORIZE_ENROLL = 3,
++    FPC_AUTH_GET_AUTH_RESULT = 4,
++    FPC_AUTH_UNWRAP_TOKEN_KEY = 5,
++    FPC_AUTH_TOKEN_VALIDATION = 6,
++};
++
++/* Output layout of fpcenu bio command 4 (identify).  These fields come from
++ * bulk+12..bulk+32 (payload offsets 4..24); they are not the FPC1553 layout. */
++struct fpc_identify_stats {
++    uint32_t coverage;
++    uint32_t quality;
++    uint32_t covered_zones;
++    uint32_t is_finger;
++    uint32_t template_utilization;
++    uint32_t template_index;
++};
++
++struct fpc_qsee;
++struct gatekeeper_hw_auth_token;
++
++/* Open a TEE session on ta_name through the QSEECOM implementation. */
++int fpc_qsee_open(const char *device, const char *ta_name,
++                  struct fpc_qsee **out);
++/* Close the session and release all shared memory. Returns 0 or -errno. */
++int fpc_qsee_close(struct fpc_qsee *ctx);
++
++/* Send one fpcenu request. request/response cover bulk+8 onwards. The TA
++ * status from message+64 is returned in *ta_status (when non-NULL), while
++ * the return value is only the transport/TEE result. */
++int fpc_qsee_invoke(struct fpc_qsee *ctx, uint32_t route, uint32_t command,
++                    const void *request, size_t request_len,
++                    void *response, size_t response_len,
++                    int32_t *ta_status);
++
++int fpc_qsee_sensor_init(struct fpc_qsee *ctx, int32_t *ta_status);
++int fpc_qsee_sensor_command(struct fpc_qsee *ctx, uint32_t command,
++                            int32_t *ta_status);
++int fpc_qsee_sensor_wakeup_setup(struct fpc_qsee *ctx, int finger_lost,
++                                 int32_t *ta_status);
++int fpc_qsee_sensor_check_finger_lost(struct fpc_qsee *ctx,
++                                      int32_t *ta_status);
++int fpc_qsee_sensor_otp_info(struct fpc_qsee *ctx, uint16_t *hardware_id,
++                             int32_t *ta_status);
++int fpc_qsee_sensor_capture(struct fpc_qsee *ctx, uint8_t wait_for_finger,
++                            uint32_t factory_mode, uint32_t factory_arg,
++                            uint32_t *capture_detail, int32_t *ta_status);
++int fpc_qsee_sensor_deep_sleep(struct fpc_qsee *ctx, int32_t *ta_status);
++
++/* Higher-level sensor wait/capture helpers.  They combine the fpcenu sensor
++ * commands with the kernel driver's irq_count sysfs attribute.  Return 0 on a
++ * captured image, a positive sensor status when the caller should retry, or a
++ * negative errno / TA status on error.  timeout_ms < 0 waits indefinitely. */
++int fpc_qsee_sensor_wait_finger_lost(struct fpc_qsee *ctx,
++                                     const char *sysfs_node, int timeout_ms);
++int fpc_qsee_sensor_wait_finger_lost_wet(struct fpc_qsee *ctx,
++                                         const char *sysfs_node,
++                                         int timeout_ms);
++int fpc_qsee_sensor_wait_finger_down(struct fpc_qsee *ctx,
++                                     const char *sysfs_node, int timeout_ms);
++int fpc_qsee_sensor_capture_sequence(struct fpc_qsee *ctx,
++                                     const char *sysfs_node,
++                                     int wait_for_finger, int timeout_ms,
++                                     uint32_t *capture_detail);
++
++/* Request cancellation of a blocking IRQ wait on another thread. */
++void fpc_qsee_cancel(struct fpc_qsee *ctx);
++void fpc_qsee_clear_cancel(struct fpc_qsee *ctx);
++/* Read /sys/bus/platform/devices/.../irq_count. */
++int fpc_qsee_sysfs_read_irq_count(const char *sysfs_node, uint64_t *count);
++/* Wait until irq_count changes from *count; updates *count on success.
++ * timeout_ms < 0 waits indefinitely, 0 only checks for an already pending
++ * change.  Returns 0, -ETIMEDOUT, -ECANCELED or another -errno. */
++int fpc_qsee_sysfs_wait_irq(struct fpc_qsee *ctx, const char *sysfs_node,
++                            uint64_t *count, int timeout_ms);
++
++int fpc_qsee_bio_init(struct fpc_qsee *ctx, int32_t *ta_status);
++int fpc_qsee_bio_begin_enroll(struct fpc_qsee *ctx, int32_t *ta_status);
++int fpc_qsee_bio_enroll(struct fpc_qsee *ctx, uint32_t *remaining,
++                        int32_t *ta_status);
++int fpc_qsee_bio_end_enroll(struct fpc_qsee *ctx, uint32_t *finger_id,
++                            int32_t *ta_status);
++int fpc_qsee_bio_identify(struct fpc_qsee *ctx, uint32_t *finger_id,
++                          struct fpc_identify_stats *stats,
++                          int32_t *ta_status);
++int fpc_qsee_bio_update_template(struct fpc_qsee *ctx, int *changed,
++                                 int32_t *ta_status);
++int fpc_qsee_bio_load_empty_db(struct fpc_qsee *ctx, int32_t *ta_status);
++int fpc_qsee_bio_enumerate_ids(struct fpc_qsee *ctx, uint32_t *ids,
++                               size_t *count, int32_t *ta_status);
++int fpc_qsee_bio_delete(struct fpc_qsee *ctx, uint32_t finger_id,
++                        int32_t *ta_status);
++int fpc_qsee_bio_store_indices(struct fpc_qsee *ctx, int32_t *ta_status);
++int fpc_qsee_bio_get_database_id(struct fpc_qsee *ctx, uint64_t *database_id,
++                                 int32_t *ta_status);
++int fpc_qsee_bio_load_instance_data(struct fpc_qsee *ctx,
++                                    int32_t *ta_status);
++int fpc_qsee_bio_set_gid(struct fpc_qsee *ctx, uint32_t gid,
++                         int32_t *ta_status);
++
++int fpc_qsee_db_get_size(struct fpc_qsee *ctx, uint32_t *wrapped_size,
++                         int32_t *ta_status);
++int fpc_qsee_db_open(struct fpc_qsee *ctx, uint32_t mode, uint32_t size,
++                     int32_t *ta_status);
++int fpc_qsee_db_close(struct fpc_qsee *ctx, int32_t *ta_status);
++int fpc_qsee_db_read(struct fpc_qsee *ctx, void *data, uint32_t count,
++                     uint32_t *remaining, int32_t *ta_status);
++int fpc_qsee_db_write(struct fpc_qsee *ctx, const void *data, uint32_t count,
++                      uint32_t *remaining, int32_t *ta_status);
++
++/* Export/import the complete wrapped database through route 4, splitting it
++ * into chunks that fit the 4096-byte bulk buffer.  Return 0 when the whole
++ * transfer and TA status succeeded; otherwise return the first transport,
++ * protocol or negative TA status and leave *ta_status at the last TA status.
++ * fpc_qsee_db_store_blob allocates *blob with malloc; free it after clearing. */
++int fpc_qsee_db_load_blob(struct fpc_qsee *ctx, const void *blob,
++                          size_t blob_size, int32_t *ta_status);
++int fpc_qsee_db_store_blob(struct fpc_qsee *ctx, void **blob,
++                           size_t *blob_size, int32_t *ta_status);
++
++/* Keymaster64 session over the same TEE device.  The handshake (GET_VERSION,
++ * SET_VERSION) runs automatically before the first request. */
++int fpc_qsee_keymaster_open(struct fpc_qsee *ctx);
++int fpc_qsee_keymaster_get_auth_token_key(struct fpc_qsee *ctx,
++                                          void **blob, size_t *blob_size);
++int fpc_qsee_gatekeeper_enroll(struct fpc_qsee *ctx, uint32_t user_id,
++                               const void *current_handle,
++                               size_t current_handle_size,
++                               const void *current_password,
++                               size_t current_password_size,
++                               const void *desired_password,
++                               size_t desired_password_size,
++                               void **new_handle, size_t *new_handle_size,
++                               uint32_t *retry_timeout_ms);
++int fpc_qsee_gatekeeper_verify(struct fpc_qsee *ctx, uint32_t user_id,
++                               uint64_t challenge,
++                               const void *enrolled_handle,
++                               size_t enrolled_handle_size,
++                               const void *password, size_t password_size,
++                               struct gatekeeper_hw_auth_token *token,
++                               uint32_t *retry_timeout_ms);
++
++int fpc_qsee_hw_auth_unwrap_token_key(struct fpc_qsee *ctx,
++                                      const void *blob, size_t blob_len,
++                                      int32_t *ta_status);
++int fpc_qsee_hw_auth_initialize(struct fpc_qsee *ctx, int32_t *ta_status);
++int fpc_qsee_hw_auth_get_enrollment_challenge(struct fpc_qsee *ctx,
++                                              uint64_t *challenge,
++                                              int32_t *ta_status);
++int fpc_qsee_hw_auth_authorize_enrollment(struct fpc_qsee *ctx,
++                                          const void *hat, size_t hat_len,
++                                          int32_t *ta_status);
++int fpc_qsee_hw_auth_set_challenge(struct fpc_qsee *ctx, uint64_t challenge,
++                                   int32_t *ta_status);
++int fpc_qsee_hw_auth_get_result(struct fpc_qsee *ctx, void *hat,
++                                size_t hat_len, int32_t *ta_status);
++int fpc_qsee_hw_auth_set_token_validation(struct fpc_qsee *ctx, int enabled,
++                                          int32_t *ta_status);
+diff --git a/libfprint/drivers/fpcqsee/fpc-qsee.c b/libfprint/drivers/fpcqsee/fpc-qsee.c
+new file mode 100644
+index 0000000..7d86361
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/fpc-qsee.c
+@@ -0,0 +1,1530 @@
++/*
++ * Xiaomi elish FPC QSEECOM match-on-chip driver.
++ *
++ * The sensor does not expose an image stream to Linux.  Its command and
++ * matching engine live in the fpcenu trusted application; this driver
++ * adapts the /dev/tee QSEECOM client to libfprint's MOC interface.
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++#define FP_COMPONENT "fpcqsee"
++
++#include "drivers_api.h"
++#include "fpc_db_store.h"
++#include "fpc_index.h"
++#include "fpc_qtee_client.h"
++#include "gatekeeper_identity.h"
++#include "fpi-log.h"
++
++#include <errno.h>
++#include <limits.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define FPC1553_DEFAULT_TA "fpcenu"
++#define FPC1553_DEFAULT_DATA "/var/lib/fprint/fpcqsee"
++#define FPC1553_ENROLL_STAGES 37
++#define FPC1553_MAX_TEMPLATES 5
++#define FPC1553_WAIT_TIMEOUT_MS (-1)
++#define FPC1553_RESULT_RETRY 1
++
++G_DECLARE_FINAL_TYPE (FpiDeviceFpc1553, fpi_device_fpcqsee, FPI,
++                      DEVICE_FPC1553, FpDevice)
++
++struct _FpiDeviceFpc1553
++{
++  FpDevice parent;
++};
++
++/* Keep the private backend state separate from the public GObject layout so
++ * the driver remains easy to audit when the backend ABI changes. */
++typedef struct
++{
++  FpDevice             *device;
++  struct fpc_qtee_client *client;
++  gchar                *ta_path;
++  gchar                *sysfs_node;
++  gchar                *data_dir;
++  struct fpc_index      index;
++  gboolean              index_loaded;
++  gboolean              prepared;
++  guint32               active_gid;
++  gchar                *active_user_id;
++  GTask                 *task;
++  GMainContext          *main_context;
++} Fpc1553State;
++
++G_DEFINE_TYPE (FpiDeviceFpc1553, fpi_device_fpcqsee, FP_TYPE_DEVICE)
++
++/* GObject private data is intentionally allocated lazily. */
++static GQuark state_quark;
++
++static void
++state_free (Fpc1553State *state)
++{
++  if (!state)
++    return;
++  if (state->client)
++    fpc_qtee_client_close (state->client);
++  g_clear_object (&state->task);
++  g_clear_pointer (&state->main_context, g_main_context_unref);
++  fpc_index_release (&state->index);
++  g_free (state->active_user_id);
++  g_free (state->ta_path);
++  g_free (state->sysfs_node);
++  g_free (state->data_dir);
++  g_free (state);
++}
++
++static Fpc1553State *
++get_state (FpDevice *device)
++{
++  Fpc1553State *state = g_object_get_qdata (G_OBJECT (device), state_quark);
++
++  if (!state)
++    {
++      state = g_new0 (Fpc1553State, 1);
++      state->device = device;
++      state->main_context = g_main_context_ref_thread_default ();
++      fpc_index_init (&state->index);
++      g_object_set_qdata_full (G_OBJECT (device), state_quark, state,
++                               (GDestroyNotify) state_free);
++    }
++  return state;
++}
++
++static GError *
++error_from_ret (gint ret,
++                const gchar *operation)
++{
++  if (ret == -ECANCELED)
++    return g_error_new_literal (G_IO_ERROR, G_IO_ERROR_CANCELLED,
++                                "Fingerprint operation cancelled");
++  if (ret == -ENOSPC)
++    return fpi_device_error_new (FP_DEVICE_ERROR_DATA_FULL);
++  if (ret == -ENOENT)
++    return fpi_device_error_new (FP_DEVICE_ERROR_DATA_NOT_FOUND);
++
++  if (ret < 0)
++    return fpi_device_error_new_msg (FP_DEVICE_ERROR_GENERAL,
++                                     "%s failed: %d (%s)", operation, ret,
++                                     g_strerror (-ret));
++  return fpi_device_error_new_msg (FP_DEVICE_ERROR_PROTO,
++                                   "%s returned status %d", operation, ret);
++}
++
++static guint32
++gid_for_user_id (const gchar *user_id)
++{
++  const gchar *name = user_id;
++  guint32 hash = 2166136261U;
++
++  if (user_id && g_str_has_prefix (user_id, "FP1-") &&
++      strlen (user_id) > 24)
++    name = user_id + 24;
++  if (!name || !name[0])
++    name = "nobody";
++
++  for (const guchar *p = (const guchar *) name; *p; p++)
++    {
++      hash ^= *p;
++      hash *= 16777619U;
++    }
++  if (hash == 0 || hash == G_MAXUINT32)
++    hash = 1;
++  return hash;
++}
++
++static gchar *
++index_main_path (Fpc1553State *state)
++{
++  return g_build_filename (state->data_dir, "index", NULL);
++}
++
++static gchar *
++index_backup_path (Fpc1553State *state)
++{
++  return g_build_filename (state->data_dir, "index.bak", NULL);
++}
++
++static void
++group_paths (Fpc1553State *state,
++             guint32 gid,
++             gchar **directory,
++             gchar **main_path,
++             gchar **backup_path)
++{
++  gchar *gid_string = g_strdup_printf ("%u", gid);
++
++  *directory = g_build_filename (state->data_dir, gid_string, NULL);
++  *main_path = g_build_filename (*directory, "user.db", NULL);
++  *backup_path = g_build_filename (*directory, "user_backup.db", NULL);
++  g_free (gid_string);
++}
++
++static gint
++load_index (Fpc1553State *state)
++{
++  g_autofree gchar *main_path = index_main_path (state);
++  g_autofree gchar *backup_path = index_backup_path (state);
++  gboolean migrated = FALSE;
++  gint used_backup = 0;
++  gint ret;
++
++  if (state->index_loaded)
++    return 0;
++  ret = fpc_index_load (main_path, backup_path, &state->index,
++                        &used_backup);
++  if (ret == -ENOENT)
++    {
++      fpc_index_init (&state->index);
++      ret = 0;
++    }
++  if (!ret)
++    {
++      for (size_t i = 0; i < state->index.count; i++)
++        if (state->index.entries[i].gid == 0)
++          {
++            state->index.entries[i].gid = gid_for_user_id (
++              state->index.entries[i].user_id);
++            migrated = TRUE;
++          }
++      if (migrated || used_backup)
++        ret = fpc_index_save (main_path, backup_path, &state->index);
++    }
++  if (!ret)
++    state->index_loaded = TRUE;
++  return ret;
++}
++
++static gint
++save_index (Fpc1553State *state)
++{
++  g_autofree gchar *main_path = index_main_path (state);
++  g_autofree gchar *backup_path = index_backup_path (state);
++
++  return fpc_index_save (main_path, backup_path, &state->index);
++}
++
++static gint
++reconcile_active_group (Fpc1553State *state,
++                        guint32 gid)
++{
++  guint32 ids[FPC_INDEX_MAX_ENTRIES] = { 0 };
++  size_t count = G_N_ELEMENTS (ids);
++  gboolean changed = FALSE;
++  gint ret;
++
++  ret = fpc_qtee_bio_get_finger_ids (state->client, ids, &count);
++  if (ret)
++    return ret;
++
++  for (size_t i = 0; i < state->index.count;)
++    {
++      gboolean present = FALSE;
++      guint32 fid;
++
++      if (state->index.entries[i].gid != gid)
++        {
++          i++;
++          continue;
++        }
++      fid = state->index.entries[i].fid;
++      for (size_t j = 0; j < count; j++)
++        if (ids[j] == fid)
++          {
++            present = TRUE;
++            break;
++          }
++      if (present)
++        {
++          i++;
++          continue;
++        }
++      ret = fpc_index_remove_group (&state->index, gid, fid);
++      if (ret)
++        return ret;
++      changed = TRUE;
++    }
++
++  if (changed)
++    return save_index (state);
++  return 0;
++}
++
++static FpPrint *
++print_from_key (FpDevice *device,
++                guint32 fid,
++                FpFinger finger,
++                const gchar *user_id)
++{
++  FpPrint *print;
++  GVariant *data;
++
++  print = fp_print_new (device);
++  fpi_print_set_type (print, FPI_PRINT_RAW);
++  fpi_print_set_device_stored (print, TRUE);
++  if (!fpi_print_fill_from_user_id (print, user_id))
++    fp_print_set_finger (print, finger);
++  fp_print_set_description (print, user_id);
++  data = g_variant_new ("(us)", fid, user_id);
++  g_object_set (print, "fpi-data", data, NULL);
++  return g_object_ref_sink (print);
++}
++
++static FpPrint *
++print_from_entry (FpDevice *device,
++                  const struct fpc_index_entry *entry)
++{
++  return print_from_key (device, entry->fid, entry->finger,
++                         entry->user_id);
++}
++
++static gint
++extract_print_key (FpPrint *print,
++                   guint32 *fid,
++                   gchar **user_id)
++{
++  g_autoptr(GVariant) data = NULL;
++  const gchar *description;
++
++  if (!print || !fid || !user_id)
++    return -EINVAL;
++  *fid = 0;
++  *user_id = NULL;
++
++  g_object_get (print, "fpi-data", &data, NULL);
++  if (data && g_variant_is_of_type (data, G_VARIANT_TYPE ("(us)")))
++    {
++      const gchar *id;
++      g_variant_get (data, "(u&s)", fid, &id);
++      *user_id = g_strdup (id);
++      return *user_id ? 0 : -ENOMEM;
++    }
++
++  description = fp_print_get_description (print);
++  if (description && g_str_has_prefix (description, "FP1-"))
++    {
++      *user_id = g_strdup (description);
++      return *user_id ? 0 : -ENOMEM;
++    }
++  return -EINVAL;
++}
++
++static gint
++load_group (Fpc1553State *state,
++            const gchar *user_id)
++{
++  guint32 gid;
++  g_autofree gchar *directory = NULL;
++  g_autofree gchar *main_path = NULL;
++  g_autofree gchar *backup_path = NULL;
++  struct fpc_db_blob blob = { 0 };
++  gint main_ret;
++  gint backup_ret;
++  gint ret;
++
++  if (!user_id)
++    return -EINVAL;
++  gid = gid_for_user_id (user_id);
++  if (state->active_user_id && state->active_gid == gid)
++    return 0;
++
++  group_paths (state, gid, &directory, &main_path, &backup_path);
++  ret = fpc_qtee_bio_set_gid (state->client, gid);
++  if (ret)
++    return ret;
++
++  /* Validate a candidate by asking the TA to open it.  A readable but stale
++   * primary may be rejected by the TA, so retry the backup independently. */
++  main_ret = fpc_db_store_load_path (main_path,
++                                     FPC_DB_STORE_DEFAULT_MAX, &blob);
++  if (!main_ret)
++    {
++      main_ret = fpc_qtee_db_load_blob (state->client, blob.data, blob.length);
++      if (!main_ret)
++        {
++          /* Android refreshes user_backup.db from a validated primary after
++           * every successful active-group load.  Failure to repair the host
++           * copy must not invalidate the database already accepted by TA. */
++          ret = fpc_db_store_save (main_path, backup_path,
++                                   blob.data, blob.length,
++                                   FPC_DB_STORE_DEFAULT_MAX);
++          if (ret)
++            fp_warn ("Failed to refresh FPC database backup: %d", ret);
++        }
++      fpc_db_blob_release (&blob);
++    }
++  if (!main_ret)
++    ret = 0;
++  else
++    {
++      backup_ret = fpc_db_store_load_path (backup_path,
++                                           FPC_DB_STORE_DEFAULT_MAX, &blob);
++      if (!backup_ret)
++        {
++          backup_ret = fpc_qtee_db_load_blob (state->client, blob.data,
++                                              blob.length);
++          if (!backup_ret)
++            {
++              /* The factory HAL copies a validated backup back to the primary
++               * before activating the group. */
++              ret = fpc_db_store_save (main_path, backup_path,
++                                       blob.data, blob.length,
++                                       FPC_DB_STORE_DEFAULT_MAX);
++              if (ret)
++                fp_warn ("Failed to repair FPC database primary: %d", ret);
++            }
++          fpc_db_blob_release (&blob);
++        }
++      if (!backup_ret)
++        ret = 0;
++      else if (main_ret == -ENOENT && backup_ret == -ENOENT)
++        ret = fpc_qtee_bio_load_empty_db (state->client);
++      else
++        ret = main_ret != -ENOENT ? main_ret : backup_ret;
++    }
++  if (ret)
++    return ret;
++
++  ret = fpc_qtee_bio_set_active_group (state->client);
++  if (!ret)
++    ret = fpc_qtee_bio_load_instance_data (state->client);
++  if (!ret)
++    ret = fpc_qtee_bio_get_database_id (state->client, &(uint64_t) { 0 });
++  if (!ret)
++    ret = reconcile_active_group (state, gid);
++  if (ret)
++    return ret;
++
++  state->active_gid = gid;
++  g_free (state->active_user_id);
++  state->active_user_id = g_strdup (user_id);
++  return state->active_user_id ? 0 : -ENOMEM;
++}
++
++static gint
++store_active_group (Fpc1553State *state)
++{
++  g_autofree gchar *directory = NULL;
++  g_autofree gchar *main_path = NULL;
++  g_autofree gchar *backup_path = NULL;
++  void *blob = NULL;
++  size_t blob_size = 0;
++  gint ret;
++
++  if (!state->active_user_id)
++    return -EINVAL;
++  group_paths (state, state->active_gid, &directory, &main_path,
++               &backup_path);
++  ret = fpc_qtee_db_store_blob (state->client, &blob, &blob_size);
++  if (!ret)
++    ret = fpc_db_store_save (main_path, backup_path, blob, blob_size,
++                             FPC_DB_STORE_DEFAULT_MAX);
++  if (blob)
++    {
++      volatile guint8 *bytes = blob;
++      for (size_t i = 0; i < blob_size; i++)
++        bytes[i] = 0;
++      free (blob);
++    }
++  return ret;
++}
++
++static void
++clear_secret (void *data,
++              size_t size)
++{
++  volatile guint8 *bytes = data;
++
++  while (size--)
++    *bytes++ = 0;
++}
++
++static gint
++identity_paths (Fpc1553State *state,
++                 guint32 gid,
++                 gchar **main_path,
++                 gchar **backup_path)
++{
++  g_autofree gchar *directory = NULL;
++  g_autofree gchar *gid_string = g_strdup_printf ("%u", gid);
++
++  directory = g_build_filename (state->data_dir, gid_string, NULL);
++  *main_path = g_build_filename (directory, "identity", NULL);
++  *backup_path = g_build_filename (directory, "identity.bak", NULL);
++  return *main_path && *backup_path ? 0 : -ENOMEM;
++}
++
++static gint
++authorize_enrollment (Fpc1553State *state,
++                      guint32 gid)
++{
++  struct gatekeeper_identity identity;
++  g_autofree gchar *main_path = NULL;
++  g_autofree gchar *backup_path = NULL;
++  struct gatekeeper_hw_auth_token token;
++  void *new_handle = NULL;
++  size_t new_handle_size = 0;
++  guint64 challenge = 0;
++  guint32 retry_timeout = 0;
++  gint used_backup = 0;
++  const gchar *step = "identity paths";
++  gint ret;
++
++  gatekeeper_identity_init (&identity);
++  ret = identity_paths (state, gid, &main_path, &backup_path);
++  if (ret)
++    goto out;
++  step = "identity load";
++  ret = gatekeeper_identity_load (main_path, backup_path, &identity,
++                                  &used_backup);
++  if (ret == -ENOENT || (ret == 0 && identity.user_id != gid))
++    {
++      gatekeeper_identity_release (&identity);
++      gatekeeper_identity_init (&identity);
++      step = "identity generate";
++      ret = gatekeeper_identity_generate (&identity);
++      if (!ret)
++        identity.user_id = gid;
++      if (!ret)
++        step = "Gatekeeper enroll";
++      if (!ret)
++        ret = fpc_qtee_gatekeeper_enroll (
++          state->client, identity.user_id, NULL, 0, NULL, 0,
++          identity.secret, sizeof (identity.secret), &new_handle,
++          &new_handle_size, &retry_timeout);
++      if (!ret)
++        step = "identity handle";
++      if (!ret)
++        ret = gatekeeper_identity_set_handle (&identity, new_handle,
++                                              new_handle_size);
++      if (!ret)
++        step = "identity save";
++      if (!ret)
++        ret = gatekeeper_identity_save (main_path, backup_path, &identity);
++    }
++  else if (!ret)
++    {
++      /* Keep both host copies valid before relying on this credential.  This
++       * mirrors the factory active-group path, which refreshes the opposite
++       * database copy after accepting either primary or backup. */
++      gint save_ret = gatekeeper_identity_save (main_path, backup_path,
++                                                &identity);
++
++      if (save_ret)
++        fp_warn ("Failed to refresh Gatekeeper identity%s: %d",
++                 used_backup ? " from backup" : " backup", save_ret);
++    }
++  if (new_handle)
++    {
++      clear_secret (new_handle, new_handle_size);
++      free (new_handle);
++      new_handle = NULL;
++    }
++  if (ret)
++    goto out;
++
++  step = "enrollment challenge";
++  ret = fpc_qtee_auth_get_enrollment_challenge (state->client, &challenge);
++  if (!ret)
++    step = "Gatekeeper verify";
++  if (!ret)
++    ret = fpc_qtee_gatekeeper_verify (
++      state->client, identity.user_id, challenge,
++      identity.password_handle, identity.password_handle_size,
++      identity.secret, sizeof (identity.secret), &token, &retry_timeout);
++  if (!ret)
++    step = "authorize enrollment";
++  if (!ret)
++    ret = fpc_qtee_auth_authorize_enrollment (
++      state->client, token.bytes, sizeof (token.bytes));
++  clear_secret (&token, sizeof (token));
++out:
++  if (ret)
++    fp_warn ("FPC enrollment authorization failed at %s: %d", step, ret);
++  if (new_handle)
++    {
++      clear_secret (new_handle, new_handle_size);
++      free (new_handle);
++    }
++  gatekeeper_identity_release (&identity);
++  return ret;
++}
++
++static guint64
++operation_challenge (void)
++{
++  guint64 now = (guint64) g_get_real_time ();
++  now ^= (guint64) (uintptr_t) &now;
++  return now ? now : 1;
++}
++
++typedef enum
++{
++  FPC1553_TASK_ENROLL,
++  FPC1553_TASK_VERIFY,
++  FPC1553_TASK_IDENTIFY,
++  FPC1553_TASK_DELETE,
++  FPC1553_TASK_CLEAR,
++} Fpc1553TaskKind;
++
++typedef struct
++{
++  Fpc1553TaskKind kind;
++  FpPrint        *input_print;
++  GPtrArray      *gallery;
++  FpPrint        *match_print;
++  FpPrint        *scan_print;
++  FpPrint        *enrolled_print;
++  gchar          *user_id;
++  guint32         fid;
++  GError         *retry_error;
++  gboolean        matched;
++} Fpc1553TaskData;
++
++typedef struct
++{
++  FpDevice *device;
++  FpPrint  *print;
++  GError   *error;
++  gint      stage;
++} Fpc1553Progress;
++
++static void
++task_data_free (Fpc1553TaskData *data)
++{
++  if (!data)
++    return;
++  g_clear_object (&data->input_print);
++  g_clear_pointer (&data->gallery, g_ptr_array_unref);
++  g_clear_object (&data->match_print);
++  g_clear_object (&data->scan_print);
++  g_clear_object (&data->enrolled_print);
++  g_free (data->user_id);
++  g_clear_error (&data->retry_error);
++  g_free (data);
++}
++
++static gboolean
++enroll_progress_in_main (gpointer user_data)
++{
++  Fpc1553Progress *progress = user_data;
++
++  if (fpi_device_get_current_action (progress->device) ==
++        FPI_DEVICE_ACTION_ENROLL &&
++      !fpi_device_action_is_cancelled (progress->device))
++    fpi_device_enroll_progress (progress->device, progress->stage,
++                                progress->error ? NULL : progress->print,
++                                g_steal_pointer (&progress->error));
++  g_clear_error (&progress->error);
++  g_object_unref (progress->device);
++  g_clear_object (&progress->print);
++  g_free (progress);
++  return G_SOURCE_REMOVE;
++}
++
++static void
++report_enroll_progress (Fpc1553State *state,
++                        FpPrint *print,
++                        gint stage,
++                        GError *error)
++{
++  Fpc1553Progress *progress = g_new0 (Fpc1553Progress, 1);
++
++  progress->device = g_object_ref (state->device);
++  progress->print = print ? g_object_ref (print) : NULL;
++  progress->error = error;
++  progress->stage = stage;
++  /* invoke() may run synchronously in the worker if the main context is
++   * temporarily unowned. Always queue libfprint reports on the owning loop. */
++  GSource *source = g_idle_source_new ();
++  g_source_set_callback (source, enroll_progress_in_main, progress, NULL);
++  g_source_attach (source, state->main_context);
++  g_source_unref (source);
++}
++
++static const struct fpc_index_entry *
++find_index_entry (Fpc1553State *state,
++                  guint32 gid,
++                  guint32 fid,
++                  const gchar *user_id)
++{
++  for (size_t i = 0; i < state->index.count; i++)
++    if (state->index.entries[i].gid == gid &&
++        state->index.entries[i].fid == fid &&
++        (!user_id || !g_strcmp0 (state->index.entries[i].user_id, user_id)))
++      return &state->index.entries[i];
++  return NULL;
++}
++
++static size_t
++template_count_for_gid (const Fpc1553State *state,
++                        guint32             gid)
++{
++  size_t count = 0;
++
++  for (size_t i = 0; i < state->index.count; i++)
++    if (state->index.entries[i].gid == gid)
++      count++;
++  return count;
++}
++
++static gint
++wait_for_finger_lift (Fpc1553State *state,
++                      gboolean wet,
++                      gboolean sleep_after)
++{
++  gint ret;
++
++  if (wet)
++    ret = fpc_qtee_sensor_wait_finger_lost_wet (
++      state->client, state->sysfs_node, FPC1553_WAIT_TIMEOUT_MS);
++  else
++    ret = fpc_qtee_sensor_wait_finger_lost (
++      state->client, state->sysfs_node, FPC1553_WAIT_TIMEOUT_MS);
++  if (sleep_after)
++    (void) fpc_qtee_sensor_deep_sleep (state->client);
++
++  /* Android treats the post-operation lift wait as cleanup.  Cancellation is
++   * the only result that changes the already established biometric result. */
++  return ret == -ECANCELED ? ret : 0;
++}
++
++static gint
++run_one_identify (Fpc1553State *state,
++                  const gchar *user_id,
++                  guint32 *fid,
++                  struct fpc_identify_stats *stats)
++{
++  guint32 capture_detail = 0;
++  gint changed = 0;
++  struct gatekeeper_hw_auth_token token;
++  gint ret;
++
++  ret = load_group (state, user_id);
++  if (!ret)
++    ret = fpc_qtee_auth_set_challenge (state->client,
++                                       operation_challenge ());
++  if (!ret)
++    ret = fpc_qtee_sensor_capture_sequence (
++      state->client, state->sysfs_node, TRUE,
++      FPC1553_WAIT_TIMEOUT_MS, &capture_detail);
++  if (ret > 0)
++    return FPC1553_RESULT_RETRY;
++  if (!ret)
++    {
++      ret = fpc_qtee_bio_identify (state->client, FALSE, fid, stats);
++      fp_info ("Identify status=%d matched=%d update_flag=%u result_flag=%u",
++               ret, *fid != 0, stats->template_utilization, stats->is_finger);
++      if (ret > 0)
++        {
++          if (ret == 4)
++            {
++              gint store_ret = store_active_group (state);
++
++              if (store_ret)
++                return store_ret;
++            }
++          return FPC1553_RESULT_RETRY;
++        }
++    }
++  if (!ret && *fid)
++    {
++      ret = fpc_qtee_auth_get_result (state->client, token.bytes,
++                                      sizeof (token.bytes));
++      clear_secret (&token, sizeof (token));
++      if (ret)
++        fp_warn ("FPC authentication token result failed: %d", ret);
++    }
++
++  /* fpcenu bio command 5 finalizes identify as well as applying optional
++   * adaptive changes (it calls fpc_algo_end_identify even after no match).
++   * Skipping it on a no-match leaves the engine in the previous identify
++   * state and makes the next bio command 4 fail with 0xf11fc064. */
++  gint finish_ret = ret;
++  if (!ret || *fid)
++    {
++      finish_ret = fpc_qtee_bio_update_template (state->client, &changed);
++      if (finish_ret)
++        fp_warn ("FPC identify finalization failed: %d", finish_ret);
++      if (!finish_ret && changed)
++        finish_ret = store_active_group (state);
++    }
++  return ret ? ret : finish_ret;
++}
++
++static gint
++run_enroll (Fpc1553State *state,
++            Fpc1553TaskData *data,
++            GCancellable *cancellable)
++{
++  g_autofree gchar *user_id = NULL;
++  struct fpc_index_entry entry = { 0 };
++  guint32 remaining = FPC1553_ENROLL_STAGES;
++  guint32 previous_remaining = remaining;
++  guint32 fid = 0;
++  guint32 capture_detail = 0;
++  guint32 gid;
++  const gchar *step = "user id";
++  gint ret;
++
++  user_id = fpi_print_generate_user_id (data->input_print);
++  if (!user_id)
++    return -ENOMEM;
++  gid = gid_for_user_id (user_id);
++  step = "load group";
++  ret = load_group (state, user_id);
++  if (!ret && template_count_for_gid (state, gid) >= FPC1553_MAX_TEMPLATES)
++    return -ENOSPC;
++  if (!ret)
++    step = "authorize enrollment";
++  if (!ret)
++    ret = authorize_enrollment (state, gid);
++  if (!ret)
++    step = "begin enrollment";
++  if (!ret)
++    ret = fpc_qtee_bio_begin_enrollment (state->client);
++
++  while (!ret)
++    {
++      gint enroll_status;
++
++      if (g_cancellable_is_cancelled (cancellable))
++        {
++          ret = -ECANCELED;
++          break;
++        }
++
++      step = "capture image";
++      ret = fpc_qtee_sensor_capture_sequence (
++        state->client, state->sysfs_node, TRUE,
++        FPC1553_WAIT_TIMEOUT_MS, &capture_detail);
++      fp_dbg ("Capture result=%d detail=%u", ret, capture_detail);
++      if (ret > 0)
++        {
++          gint stage = FPC1553_ENROLL_STAGES - MIN (
++            remaining, (guint32) FPC1553_ENROLL_STAGES);
++
++          report_enroll_progress (state, NULL, stage,
++                                  fpi_device_retry_new (
++                                    FP_DEVICE_RETRY_GENERAL));
++          ret = 0;
++          ret = wait_for_finger_lift (state, FALSE, FALSE);
++          continue;
++        }
++      if (!ret)
++        step = "enroll sample";
++      if (!ret)
++        enroll_status = fpc_qtee_bio_enroll_sample (state->client,
++                                                     &remaining);
++      else
++        break;
++      fp_dbg ("Enroll result=%d remaining=%u", enroll_status, remaining);
++      if (enroll_status < 0)
++        {
++          ret = enroll_status;
++          break;
++        }
++      if (enroll_status == 0)
++        break;
++
++      gint reported_status = enroll_status;
++      gint stage = FPC1553_ENROLL_STAGES - MIN (
++        remaining, (guint32) FPC1553_ENROLL_STAGES);
++
++      if (enroll_status == 8 && remaining == previous_remaining)
++        reported_status = 6;
++      if (reported_status == 6)
++        report_enroll_progress (state, data->input_print,
++                                stage, NULL);
++      else
++        report_enroll_progress (state, NULL, stage,
++                                fpi_device_retry_new (
++                                  FP_DEVICE_RETRY_GENERAL));
++      previous_remaining = remaining;
++      step = "wait finger lift";
++      ret = wait_for_finger_lift (state, FALSE, FALSE);
++    }
++  if (!ret)
++    step = "end enrollment";
++  if (!ret)
++    ret = fpc_qtee_bio_end_enrollment (state->client, &fid);
++  if (!ret)
++    step = "store database";
++  if (!ret)
++    ret = store_active_group (state);
++  if (!ret && g_cancellable_is_cancelled (cancellable))
++    ret = -ECANCELED;
++  if (!ret)
++    ret = fpc_index_upsert_group (&state->index, gid, fid,
++                                  fp_print_get_finger (data->input_print),
++                                  user_id);
++  if (!ret)
++    ret = save_index (state);
++  if (!ret)
++    {
++      entry.gid = gid;
++      entry.fid = fid;
++      entry.finger = fp_print_get_finger (data->input_print);
++      entry.user_id = user_id;
++      data->enrolled_print = print_from_entry (state->device, &entry);
++    }
++  else if (fid)
++    {
++      (void) fpc_qtee_bio_delete_template (state->client, fid);
++      (void) store_active_group (state);
++    }
++  if (ret)
++    fp_warn ("FPC enrollment failed at %s: %d", step, ret);
++  return ret;
++}
++
++static gint
++run_verify (Fpc1553State *state,
++            Fpc1553TaskData *data)
++{
++  g_autofree gchar *user_id = NULL;
++  struct fpc_identify_stats stats = { 0 };
++  const struct fpc_index_entry *entry;
++  guint32 expected_fid;
++  guint32 fid = 0;
++  guint32 gid;
++  gint ret;
++
++  ret = extract_print_key (data->input_print, &expected_fid, &user_id);
++  if (ret)
++    return ret;
++  gid = gid_for_user_id (user_id);
++  ret = run_one_identify (state, user_id, &fid, &stats);
++  if (ret == FPC1553_RESULT_RETRY)
++    {
++      data->retry_error = fpi_device_retry_new (FP_DEVICE_RETRY_GENERAL);
++      ret = wait_for_finger_lift (state, TRUE, TRUE);
++      return ret;
++    }
++  if (ret)
++    return ret;
++  entry = find_index_entry (state, gid, fid, user_id);
++  data->matched = fid == expected_fid && entry != NULL;
++  if (entry)
++    data->scan_print = print_from_entry (state->device, entry);
++  if (data->matched)
++    data->match_print = g_object_ref (data->scan_print);
++  return wait_for_finger_lift (state, TRUE, TRUE);
++}
++
++static gboolean
++set_identify_scan_print (Fpc1553State *state,
++                         Fpc1553TaskData *data,
++                         guint32 gid,
++                         guint32 fid,
++                         const gchar *user_id)
++{
++  const struct fpc_index_entry *entry = find_index_entry (state, gid, fid,
++                                                           NULL);
++
++  (void) user_id;
++  g_clear_object (&data->scan_print);
++  if (entry)
++    {
++      data->scan_print = print_from_entry (state->device, entry);
++      return TRUE;
++    }
++
++  /* A MOC no-match has no scan template.  Returning a synthetic stored print
++   * makes fprintd try to garbage-collect nonexistent fid 0. */
++  return FALSE;
++}
++
++static gint
++run_identify (Fpc1553State *state,
++              Fpc1553TaskData *data)
++{
++  GHashTable *seen;
++  gint ret = 0;
++
++  if (!data->gallery)
++    return -EINVAL;
++  seen = g_hash_table_new (g_direct_hash, g_direct_equal);
++
++  /* An empty gallery asks a storage device to identify against all prints it
++   * owns.  FPC databases are scoped by Android-style gid, so visit each host
++   * group once and return the recognized device handle as the scan print. */
++  if (!data->gallery->len)
++    {
++      if (!state->index.count)
++        ret = -ENOENT;
++      for (size_t i = 0; !ret && i < state->index.count; i++)
++        {
++          const struct fpc_index_entry *candidate = &state->index.entries[i];
++          struct fpc_identify_stats stats = { 0 };
++          guint32 fid = 0;
++          guint32 gid = candidate->gid;
++          gboolean recognized;
++
++          if (g_hash_table_contains (seen, GUINT_TO_POINTER (gid)))
++            continue;
++          g_hash_table_add (seen, GUINT_TO_POINTER (gid));
++          ret = run_one_identify (state, candidate->user_id, &fid, &stats);
++          if (ret == FPC1553_RESULT_RETRY)
++            {
++              data->retry_error = fpi_device_retry_new (
++                FP_DEVICE_RETRY_GENERAL);
++              ret = wait_for_finger_lift (state, TRUE, TRUE);
++              break;
++            }
++          if (ret)
++            break;
++          recognized = set_identify_scan_print (state, data, gid, fid,
++                                                 candidate->user_id);
++          ret = wait_for_finger_lift (state, TRUE, TRUE);
++          if (recognized)
++            break;
++        }
++      g_hash_table_unref (seen);
++      return ret;
++    }
++
++  for (guint i = 0; !ret && i < data->gallery->len; i++)
++    {
++      FpPrint *candidate = g_ptr_array_index (data->gallery, i);
++      g_autofree gchar *user_id = NULL;
++      struct fpc_identify_stats stats = { 0 };
++      guint32 candidate_fid;
++      guint32 fid = 0;
++      guint32 gid;
++
++      ret = extract_print_key (candidate, &candidate_fid, &user_id);
++      if (ret)
++        break;
++      gid = gid_for_user_id (user_id);
++      if (g_hash_table_contains (seen, GUINT_TO_POINTER (gid)))
++        continue;
++      g_hash_table_add (seen, GUINT_TO_POINTER (gid));
++      ret = run_one_identify (state, user_id, &fid, &stats);
++      if (ret == FPC1553_RESULT_RETRY)
++        {
++          data->retry_error = fpi_device_retry_new (
++            FP_DEVICE_RETRY_GENERAL);
++          ret = wait_for_finger_lift (state, TRUE, TRUE);
++          break;
++        }
++      if (ret)
++        break;
++      (void) set_identify_scan_print (state, data, gid, fid, user_id);
++      for (guint j = 0; j < data->gallery->len; j++)
++        {
++          FpPrint *gallery_print = g_ptr_array_index (data->gallery, j);
++          g_autofree gchar *gallery_user = NULL;
++          guint32 gallery_fid;
++
++          if (extract_print_key (gallery_print, &gallery_fid,
++                                 &gallery_user))
++            continue;
++          if (gallery_fid == fid &&
++              gid_for_user_id (gallery_user) == gid)
++            {
++              data->matched = TRUE;
++              data->match_print = g_object_ref (gallery_print);
++              break;
++            }
++        }
++      if (data->matched)
++        break;
++      ret = wait_for_finger_lift (state, TRUE, TRUE);
++    }
++  g_hash_table_unref (seen);
++  if (!ret && data->matched)
++    ret = wait_for_finger_lift (state, TRUE, TRUE);
++  return ret;
++}
++
++static gint
++run_delete (Fpc1553State *state,
++            Fpc1553TaskData *data,
++            GCancellable *cancellable)
++{
++  guint32 gid = gid_for_user_id (data->user_id);
++  gint ret;
++
++  if (g_cancellable_is_cancelled (cancellable))
++    return -ECANCELED;
++  ret = load_group (state, data->user_id);
++  if (!ret && g_cancellable_is_cancelled (cancellable))
++    ret = -ECANCELED;
++  if (!ret)
++    ret = fpc_qtee_bio_delete_template (state->client, data->fid);
++  if (!ret)
++    ret = store_active_group (state);
++  if (!ret)
++    {
++      ret = fpc_index_remove_group (&state->index, gid, data->fid);
++      if (ret == -ENOENT)
++        ret = 0;
++    }
++  if (!ret)
++    ret = save_index (state);
++  return ret;
++}
++
++static gint
++run_clear_storage (Fpc1553State *state,
++                   GCancellable *cancellable)
++{
++  g_auto(GStrv) users = NULL;
++  g_autofree guint32 *gids = NULL;
++  size_t group_count = 0;
++  gint ret;
++
++  ret = load_index (state);
++  if (ret)
++    return ret;
++  users = g_new0 (gchar *, state->index.count + 1);
++  gids = g_new0 (guint32, state->index.count);
++  for (size_t i = 0; i < state->index.count; i++)
++    {
++      gboolean seen = FALSE;
++
++      for (size_t j = 0; j < group_count; j++)
++        if (gids[j] == state->index.entries[i].gid)
++          {
++            seen = TRUE;
++            break;
++          }
++      if (!seen)
++        {
++          gids[group_count] = state->index.entries[i].gid;
++          users[group_count] = g_strdup (state->index.entries[i].user_id);
++          group_count++;
++        }
++    }
++
++  for (size_t i = 0; !ret && i < group_count; i++)
++    {
++      if (g_cancellable_is_cancelled (cancellable))
++        {
++          ret = -ECANCELED;
++          break;
++        }
++      ret = load_group (state, users[i]);
++      if (!ret)
++        ret = fpc_qtee_bio_load_empty_db (state->client);
++      if (!ret)
++        ret = store_active_group (state);
++      if (ret)
++        break;
++
++      for (size_t j = 0; j < state->index.count;)
++        {
++          guint32 fid;
++
++          if (state->index.entries[j].gid != gids[i])
++            {
++              j++;
++              continue;
++            }
++          fid = state->index.entries[j].fid;
++          ret = fpc_index_remove_group (&state->index, gids[i], fid);
++          if (ret)
++            break;
++        }
++      if (!ret)
++        ret = save_index (state);
++    }
++  return ret;
++}
++
++static void
++fpc1553_task_worker (GTask        *task,
++                     gpointer      source_object,
++                     gpointer      task_data,
++                     GCancellable *cancellable)
++{
++  FpDevice *device = FP_DEVICE (source_object);
++  Fpc1553State *state = get_state (device);
++  Fpc1553TaskData *data = task_data;
++  gint ret;
++
++  if (g_cancellable_is_cancelled (cancellable))
++    {
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_CANCELLED,
++                               "Fingerprint operation cancelled");
++      return;
++    }
++  switch (data->kind)
++    {
++    case FPC1553_TASK_ENROLL:
++      ret = run_enroll (state, data, cancellable);
++      break;
++    case FPC1553_TASK_VERIFY:
++      ret = run_verify (state, data);
++      break;
++    case FPC1553_TASK_IDENTIFY:
++      ret = run_identify (state, data);
++      break;
++    case FPC1553_TASK_DELETE:
++      ret = run_delete (state, data, cancellable);
++      break;
++    case FPC1553_TASK_CLEAR:
++      ret = run_clear_storage (state, cancellable);
++      break;
++    default:
++      ret = -EINVAL;
++      break;
++    }
++  if (ret && state->client)
++    (void) fpc_qtee_sensor_deep_sleep (state->client);
++  if (ret)
++    {
++      if (ret == -ECANCELED || g_cancellable_is_cancelled (cancellable))
++        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_CANCELLED,
++                                 "Fingerprint operation cancelled");
++      else
++        g_task_return_error (task, error_from_ret (ret, "fingerprint"));
++    }
++  else
++    g_task_return_boolean (task, TRUE);
++}
++
++static void
++fpc1553_task_done (GObject      *source_object,
++                   GAsyncResult *result,
++                   gpointer      user_data)
++{
++  FpDevice *device = FP_DEVICE (source_object);
++  Fpc1553State *state = get_state (device);
++  Fpc1553TaskData *data = g_task_get_task_data (G_TASK (result));
++  g_autoptr(GError) error = NULL;
++  gboolean success;
++
++  (void) user_data;
++  success = g_task_propagate_boolean (G_TASK (result), &error);
++  if (state->client)
++    fpc_qtee_sensor_clear_cancel (state->client);
++  g_clear_object (&state->task);
++  fpi_device_report_finger_status (device, FP_FINGER_STATUS_NONE);
++
++  if (!success)
++    {
++      switch (data->kind)
++        {
++        case FPC1553_TASK_ENROLL:
++          fpi_device_enroll_complete (device, NULL, g_steal_pointer (&error));
++          break;
++        case FPC1553_TASK_VERIFY:
++          fpi_device_verify_complete (device, g_steal_pointer (&error));
++          break;
++        case FPC1553_TASK_IDENTIFY:
++          fpi_device_identify_complete (device, g_steal_pointer (&error));
++          break;
++        case FPC1553_TASK_DELETE:
++          fpi_device_delete_complete (device, g_steal_pointer (&error));
++          break;
++        case FPC1553_TASK_CLEAR:
++          fpi_device_clear_storage_complete (device,
++                                             g_steal_pointer (&error));
++          break;
++        }
++      return;
++    }
++
++  switch (data->kind)
++    {
++    case FPC1553_TASK_ENROLL:
++      fpi_device_enroll_complete (device,
++                                   g_object_ref (data->enrolled_print), NULL);
++      break;
++    case FPC1553_TASK_VERIFY:
++      if (data->retry_error)
++        fpi_device_verify_report (device, FPI_MATCH_ERROR, NULL,
++                                  g_steal_pointer (&data->retry_error));
++      else
++        fpi_device_verify_report (
++          device, data->matched ? FPI_MATCH_SUCCESS : FPI_MATCH_FAIL,
++          data->scan_print, NULL);
++      fpi_device_verify_complete (device, NULL);
++      break;
++    case FPC1553_TASK_IDENTIFY:
++      if (data->retry_error)
++        fpi_device_identify_report (
++          device, NULL, NULL, g_steal_pointer (&data->retry_error));
++      else
++        fpi_device_identify_report (
++          device, data->matched ? data->match_print : NULL,
++          data->scan_print, NULL);
++      fpi_device_identify_complete (device, NULL);
++      break;
++    case FPC1553_TASK_DELETE:
++      fpi_device_delete_complete (device, NULL);
++      break;
++    case FPC1553_TASK_CLEAR:
++      fpi_device_clear_storage_complete (device, NULL);
++      break;
++    }
++}
++
++static void
++start_task (FpDevice *device,
++            Fpc1553TaskData *data)
++{
++  Fpc1553State *state = get_state (device);
++
++  if (state->task)
++    {
++      task_data_free (data);
++      fpi_device_action_error (device,
++                               fpi_device_error_new (FP_DEVICE_ERROR_BUSY));
++      return;
++    }
++  if (state->client)
++    fpc_qtee_sensor_clear_cancel (state->client);
++  state->task = g_task_new (device, fpi_device_get_cancellable (device),
++                            fpc1553_task_done, NULL);
++  g_task_set_task_data (state->task, data,
++                        (GDestroyNotify) task_data_free);
++  g_task_run_in_thread (state->task, fpc1553_task_worker);
++}
++
++static void
++fpc1553_enroll (FpDevice *device)
++{
++  Fpc1553TaskData *data = g_new0 (Fpc1553TaskData, 1);
++
++  data->kind = FPC1553_TASK_ENROLL;
++  fpi_device_get_enroll_data (device, &data->input_print);
++  data->input_print = g_object_ref (data->input_print);
++  fpi_device_report_finger_status (device, FP_FINGER_STATUS_NEEDED);
++  start_task (device, data);
++}
++
++static void
++fpc1553_verify (FpDevice *device)
++{
++  Fpc1553TaskData *data = g_new0 (Fpc1553TaskData, 1);
++
++  data->kind = FPC1553_TASK_VERIFY;
++  fpi_device_get_verify_data (device, &data->input_print);
++  data->input_print = g_object_ref (data->input_print);
++  fpi_device_report_finger_status (device, FP_FINGER_STATUS_NEEDED);
++  start_task (device, data);
++}
++
++static void
++fpc1553_identify (FpDevice *device)
++{
++  Fpc1553TaskData *data = g_new0 (Fpc1553TaskData, 1);
++  GPtrArray *gallery = NULL;
++
++  data->kind = FPC1553_TASK_IDENTIFY;
++  fpi_device_get_identify_data (device, &gallery);
++  data->gallery = g_ptr_array_ref (gallery);
++  fpi_device_report_finger_status (device, FP_FINGER_STATUS_NEEDED);
++  start_task (device, data);
++}
++
++static void
++fpc1553_probe (FpDevice *device)
++{
++  Fpc1553State *state = get_state (device);
++  const gchar *sysfs = fpi_device_get_udev_sysfs_path (
++    device, FPI_DEVICE_UDEV_SUBTYPE_PLATFORM);
++  g_autofree gchar *path = NULL;
++  g_autofree gchar *ta = NULL;
++  g_autoptr(GError) error = NULL;
++
++  if (!sysfs)
++    {
++      fpi_device_probe_complete (device, NULL, NULL,
++                                 error_from_ret (-ENODEV, "platform discovery"));
++      return;
++    }
++  path = g_build_filename (sysfs, "firmware_name", NULL);
++  if (!g_file_get_contents (path, &ta, NULL, &error))
++    {
++      fpi_device_probe_complete (device, NULL, NULL, g_steal_pointer (&error));
++      return;
++    }
++  g_strstrip (ta);
++  if (g_strcmp0 (ta, FPC1553_DEFAULT_TA) != 0)
++    {
++      fpi_device_probe_complete (device, NULL, NULL,
++                                 error_from_ret (-ENODEV, "firmware_name"));
++      return;
++    }
++  state->ta_path = g_steal_pointer (&ta);
++  state->sysfs_node = g_strdup (sysfs);
++  state->data_dir = g_strdup (FPC1553_DEFAULT_DATA);
++  fpi_device_probe_complete (device, "fpcqsee-elish", "FPC QSEE (elish)", NULL);
++}
++
++static void
++fpc1553_open (FpDevice *device)
++{
++  Fpc1553State *state = get_state (device);
++  gint ret;
++  void *key = NULL;
++  size_t key_size = 0;
++
++  /* fpcenu's bio init is a TA-wide constructor, not a per-TEE-session
++   * operation. Repeating it loses the old algorithm context and fails with
++   * 0xf17fc068. Keep the initialized client for this FpDevice's lifetime. */
++  if (state->client)
++    {
++      fpc_qtee_sensor_clear_cancel (state->client);
++      ret = fpc_qtee_client_prepare (state->client, state->sysfs_node);
++      state->prepared = !ret;
++      fpi_device_open_complete (device, ret ? error_from_ret (ret, "reopen") : NULL);
++      return;
++    }
++
++  ret = fpc_qtee_client_open (&state->client, state->ta_path);
++  if (!ret)
++    ret = fpc_qtee_client_prepare (state->client, state->sysfs_node);
++  if (!ret)
++    state->prepared = TRUE;
++  if (!ret)
++    ret = fpc_qtee_sensor_init (state->client);
++  if (!ret)
++    ret = fpc_qtee_bio_init (state->client);
++  if (!ret)
++    ret = fpc_qtee_keymaster_get_auth_token_key (state->client, &key,
++                                                  &key_size);
++  if (!ret)
++    ret = fpc_qtee_auth_initialize (state->client, key, key_size);
++  if (!ret)
++    ret = load_index (state);
++  if (key)
++    {
++      volatile guint8 *bytes = key;
++      for (size_t i = 0; i < key_size; i++) bytes[i] = 0;
++      free (key);
++    }
++  if (ret)
++    {
++      if (state->prepared)
++        (void) fpc_qtee_client_unprepare (state->client, state->sysfs_node);
++      state->prepared = FALSE;
++      fpc_qtee_client_close (state->client);
++      state->client = NULL;
++    }
++  fpi_device_open_complete (device, ret ? error_from_ret (ret, "open") : NULL);
++}
++
++static void
++fpc1553_close (FpDevice *device)
++{
++  Fpc1553State *state = get_state (device);
++
++  if (state->client)
++    {
++      fpc_qtee_sensor_cancel (state->client);
++      (void) fpc_qtee_sensor_deep_sleep (state->client);
++      if (state->prepared)
++        (void) fpc_qtee_client_unprepare (state->client, state->sysfs_node);
++    }
++  state->prepared = FALSE;
++  fpi_device_close_complete (device, NULL);
++}
++
++static void
++fpc1553_list (FpDevice *device)
++{
++  Fpc1553State *state = get_state (device);
++  GPtrArray *prints;
++  gint ret;
++
++  ret = load_index (state);
++  if (ret)
++    {
++      fpi_device_list_complete (device, NULL, error_from_ret (ret, "list"));
++      return;
++    }
++  prints = g_ptr_array_new_with_free_func (g_object_unref);
++  for (size_t i = 0; i < state->index.count; i++)
++    g_ptr_array_add (prints, print_from_entry (device,
++                                                &state->index.entries[i]));
++  fpi_device_list_complete (device, prints, NULL);
++}
++
++static void
++fpc1553_delete (FpDevice *device)
++{
++  Fpc1553TaskData *data = g_new0 (Fpc1553TaskData, 1);
++  FpPrint *print = NULL;
++  g_autofree gchar *user_id = NULL;
++  guint32 fid;
++  gint ret;
++
++  fpi_device_get_delete_data (device, &print);
++  ret = extract_print_key (print, &fid, &user_id);
++  if (ret)
++    {
++      task_data_free (data);
++      fpi_device_action_error (device, error_from_ret (ret, "delete"));
++      return;
++    }
++  data->kind = FPC1553_TASK_DELETE;
++  data->fid = fid;
++  data->user_id = g_steal_pointer (&user_id);
++  start_task (device, data);
++}
++
++static void
++fpc1553_clear_storage (FpDevice *device)
++{
++  Fpc1553TaskData *data = g_new0 (Fpc1553TaskData, 1);
++
++  data->kind = FPC1553_TASK_CLEAR;
++  start_task (device, data);
++}
++
++static void
++fpc1553_cancel (FpDevice *device)
++{
++  Fpc1553State *state = get_state (device);
++
++  if (state->client)
++    fpc_qtee_sensor_cancel (state->client);
++}
++
++static void
++fpi_device_fpcqsee_init (FpiDeviceFpc1553 *self)
++{
++  state_quark = g_quark_from_static_string ("fpcqsee-state");
++  (void) self;
++}
++
++static const FpIdEntry fpc1553_id_table[] = {
++  { .udev_types = FPI_DEVICE_UDEV_SUBTYPE_PLATFORM,
++    .platform_driver = "fpc_qsee_hw",
++    .platform_compatible = "xiaomi,elish-fpc-qsee" },
++  { .udev_types = 0 },
++};
++
++static void
++fpi_device_fpcqsee_class_init (FpiDeviceFpc1553Class *klass)
++{
++  FpDeviceClass *dev_class = FP_DEVICE_CLASS (klass);
++
++  dev_class->id = FP_COMPONENT;
++  dev_class->full_name = "Fingerprint Cards (QSEECOM, elish)";
++  dev_class->type = FP_DEVICE_TYPE_UDEV;
++  dev_class->scan_type = FP_SCAN_TYPE_PRESS;
++  dev_class->id_table = fpc1553_id_table;
++  dev_class->nr_enroll_stages = FPC1553_ENROLL_STAGES;
++  dev_class->probe = fpc1553_probe;
++  dev_class->open = fpc1553_open;
++  dev_class->close = fpc1553_close;
++  dev_class->list = fpc1553_list;
++  dev_class->delete = fpc1553_delete;
++  dev_class->clear_storage = fpc1553_clear_storage;
++  dev_class->enroll = fpc1553_enroll;
++  dev_class->verify = fpc1553_verify;
++  dev_class->identify = fpc1553_identify;
++  dev_class->cancel = fpc1553_cancel;
++  fpi_device_class_auto_initialize_features (dev_class);
++  dev_class->features |= FP_DEVICE_FEATURE_DUPLICATES_CHECK;
++}
+diff --git a/libfprint/drivers/fpcqsee/fpc_db_store.c b/libfprint/drivers/fpcqsee/fpc_db_store.c
+new file mode 100644
+index 0000000..9f84b46
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/fpc_db_store.c
+@@ -0,0 +1,257 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/* Host storage for the opaque FPC wrapped database. */
++
++#include "fpc_db_store.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <sys/types.h>
++#include <unistd.h>
++
++static int valid_path(const char *path)
++{
++	return path && path[0] && strlen(path) < PATH_MAX;
++}
++
++static int parent_dir(const char *path, char *out, size_t out_size)
++{
++	const char *slash;
++	size_t length;
++
++	if (!valid_path(path) || !out || !out_size)
++		return -EINVAL;
++	slash = strrchr(path, '/');
++	if (!slash)
++		return snprintf(out, out_size, ".") < 0 ? -EINVAL : 0;
++	length = slash == path ? 1 : (size_t)(slash - path);
++	if (length + 1 > out_size)
++		return -ENAMETOOLONG;
++	memcpy(out, path, length);
++	out[length] = '\0';
++	return 0;
++}
++
++static int ensure_parent(const char *path)
++{
++	char dir[PATH_MAX];
++	char partial[PATH_MAX];
++	char *cursor;
++	int ret;
++
++	ret = parent_dir(path, dir, sizeof(dir));
++	if (ret)
++		return ret;
++	if (!strcmp(dir, ".") || !strcmp(dir, "/"))
++		return 0;
++	/* Create missing components without changing existing directory modes. */
++	if (strlen(dir) >= sizeof(partial))
++		return -ENAMETOOLONG;
++	strcpy(partial, dir);
++	for (cursor = partial + 1; *cursor; cursor++) {
++		if (*cursor != '/')
++			continue;
++		*cursor = '\0';
++		if (mkdir(partial, 0700) && errno != EEXIST)
++			return -errno;
++		*cursor = '/';
++	}
++	if (mkdir(partial, 0700) && errno != EEXIST)
++		return -errno;
++	return 0;
++}
++
++static int read_copy(const char *path, size_t max_size,
++		     struct fpc_db_blob *blob)
++{
++	struct stat st;
++	uint8_t *data = NULL;
++	size_t length;
++	int fd;
++	ssize_t n;
++
++	fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
++	if (fd < 0)
++		return -errno;
++	if (fstat(fd, &st)) {
++		int ret = -errno;
++		close(fd);
++		return ret;
++	}
++	if (!S_ISREG(st.st_mode)) {
++		close(fd);
++		return -EINVAL;
++	}
++	if (st.st_size < 0 || (uintmax_t)st.st_size > max_size) {
++		close(fd);
++		return -EFBIG;
++	}
++	length = (size_t)st.st_size;
++	if (!length) {
++		close(fd);
++		return -EINVAL;
++	}
++	data = malloc(length);
++	if (!data) {
++		close(fd);
++		return -ENOMEM;
++	}
++	for (size_t done = 0; done < length;) {
++		n = read(fd, data + done, length - done);
++		if (n < 0 && errno == EINTR)
++			continue;
++		if (n <= 0) {
++			free(data);
++			close(fd);
++			return n < 0 ? -errno : -EIO;
++		}
++		done += (size_t)n;
++	}
++	if (close(fd)) {
++		free(data);
++		return -errno;
++	}
++	blob->data = data;
++	blob->length = length;
++	return 0;
++}
++
++static int fsync_parent(const char *path)
++{
++	char dir[PATH_MAX];
++	int fd;
++	int ret;
++
++	ret = parent_dir(path, dir, sizeof(dir));
++	if (ret)
++		return ret;
++	fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++	if (fd < 0)
++		return -errno;
++	ret = fsync(fd) ? -errno : 0;
++	if (close(fd) && !ret)
++		ret = -errno;
++	return ret;
++}
++
++static int write_atomic(const char *path, const void *data, size_t length)
++{
++	char temp[PATH_MAX];
++	int fd = -1;
++	int ret = 0;
++	ssize_t n;
++
++	if (snprintf(temp, sizeof(temp), "%s.tmp.XXXXXX", path) >=
++	    (int)sizeof(temp))
++		return -ENAMETOOLONG;
++	fd = mkstemp(temp);
++	if (fd < 0)
++		return -errno;
++	if (fcntl(fd, F_SETFD, FD_CLOEXEC))
++		ret = -errno;
++	if (!ret && fchmod(fd, 0600))
++		ret = -errno;
++	for (size_t done = 0; !ret && done < length;) {
++		n = write(fd, (const uint8_t *)data + done, length - done);
++		if (n < 0 && errno == EINTR)
++			continue;
++		if (n <= 0) {
++			ret = n < 0 ? -errno : -EIO;
++			break;
++		}
++		done += (size_t)n;
++	}
++	if (!ret && fsync(fd))
++		ret = -errno;
++	if (close(fd) && !ret)
++		ret = -errno;
++	if (!ret && rename(temp, path))
++		ret = -errno;
++	if (!ret)
++		ret = fsync_parent(path);
++	if (ret)
++		unlink(temp);
++	return ret;
++}
++
++void fpc_db_blob_release(struct fpc_db_blob *blob)
++{
++	if (!blob)
++		return;
++	if (blob->data) {
++		volatile uint8_t *bytes = blob->data;
++		for (size_t i = 0; i < blob->length; i++)
++			bytes[i] = 0;
++		free(blob->data);
++	}
++	blob->data = NULL;
++	blob->length = 0;
++}
++
++int fpc_db_store_load_path(const char *path, size_t max_size,
++			   struct fpc_db_blob *blob)
++{
++	if (!valid_path(path) || !blob)
++		return -EINVAL;
++	if (!max_size)
++		max_size = FPC_DB_STORE_DEFAULT_MAX;
++	fpc_db_blob_release(blob);
++	return read_copy(path, max_size, blob);
++}
++
++int fpc_db_store_load(const char *main_path, const char *backup_path,
++		      size_t max_size, struct fpc_db_blob *blob,
++		      int *used_backup)
++{
++	int main_ret;
++	int backup_ret;
++
++	if (!valid_path(main_path) || !valid_path(backup_path) || !blob)
++		return -EINVAL;
++	if (!max_size)
++		max_size = FPC_DB_STORE_DEFAULT_MAX;
++	fpc_db_blob_release(blob);
++	if (used_backup)
++		*used_backup = 0;
++	main_ret = fpc_db_store_load_path(main_path, max_size, blob);
++	if (!main_ret)
++		return 0;
++	backup_ret = fpc_db_store_load_path(backup_path, max_size, blob);
++	if (!backup_ret) {
++		if (used_backup)
++			*used_backup = 1;
++		return 0;
++	}
++	if (main_ret == -ENOENT && backup_ret == -ENOENT)
++		return -ENOENT;
++	return main_ret != -ENOENT ? main_ret : backup_ret;
++}
++
++int fpc_db_store_save(const char *main_path, const char *backup_path,
++		      const void *data, size_t length, size_t max_size)
++{
++	int ret;
++
++	if (!valid_path(main_path) || !valid_path(backup_path) ||
++	    (!data && length))
++		return -EINVAL;
++	if (!max_size)
++		max_size = FPC_DB_STORE_DEFAULT_MAX;
++	if (!length || length > max_size)
++		return -EFBIG;
++	ret = ensure_parent(main_path);
++	if (ret)
++		return ret;
++	ret = ensure_parent(backup_path);
++	if (ret)
++		return ret;
++	/* Android writes the backup before the primary copy. */
++	ret = write_atomic(backup_path, data, length);
++	if (ret)
++		return ret;
++	return write_atomic(main_path, data, length);
++}
+diff --git a/libfprint/drivers/fpcqsee/fpc_db_store.h b/libfprint/drivers/fpcqsee/fpc_db_store.h
+new file mode 100644
+index 0000000..253fd30
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/fpc_db_store.h
+@@ -0,0 +1,32 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/* Host storage for the opaque FPC wrapped database. */
++
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++#define FPC_DB_STORE_DEFAULT_MAX (6U * 1024U * 1024U)
++
++struct fpc_db_blob {
++	uint8_t *data;
++	size_t length;
++};
++
++void fpc_db_blob_release(struct fpc_db_blob *blob);
++
++/* Read exactly one copy.  The caller may use the TA as its blob validator. */
++int fpc_db_store_load_path(const char *path, size_t max_size,
++			   struct fpc_db_blob *blob);
++
++/*
++ * Load the main copy, falling back to the backup copy.  ENOENT means that
++ * neither copy exists and is intentionally distinct from a corrupt file.
++ */
++int fpc_db_store_load(const char *main_path, const char *backup_path,
++		      size_t max_size, struct fpc_db_blob *blob,
++		      int *used_backup);
++
++/* Write backup first and main second, with fsync and same-directory rename. */
++int fpc_db_store_save(const char *main_path, const char *backup_path,
++		      const void *data, size_t length, size_t max_size);
+diff --git a/libfprint/drivers/fpcqsee/fpc_index.c b/libfprint/drivers/fpcqsee/fpc_index.c
+new file mode 100644
+index 0000000..4b2a776
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/fpc_index.c
+@@ -0,0 +1,277 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/* Host-side index for FPC1553 opaque template IDs. */
++
++#define _POSIX_C_SOURCE 200809L
++
++#include "fpc_index.h"
++
++#include "fpc_db_store.h"
++
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define INDEX_HEADER_SIZE 16U
++#define INDEX_VERSION 2U
++
++static const uint8_t index_magic[8] = {
++	'F', 'P', 'C', 'I', 'D', 'X', '1', '\0',
++};
++
++static void put_le32(uint8_t *dst, uint32_t value)
++{
++	dst[0] = (uint8_t)value;
++	dst[1] = (uint8_t)(value >> 8);
++	dst[2] = (uint8_t)(value >> 16);
++	dst[3] = (uint8_t)(value >> 24);
++}
++
++static uint32_t get_le32(const uint8_t *src)
++{
++	return (uint32_t)src[0] |
++	       ((uint32_t)src[1] << 8) |
++	       ((uint32_t)src[2] << 16) |
++	       ((uint32_t)src[3] << 24);
++}
++
++void fpc_index_init(struct fpc_index *index)
++{
++	if (index)
++		memset(index, 0, sizeof(*index));
++}
++
++void fpc_index_release(struct fpc_index *index)
++{
++	if (!index)
++		return;
++	for (size_t i = 0; i < index->count; i++)
++		free(index->entries[i].user_id);
++	fpc_index_init(index);
++}
++
++static int valid_user_id(const char *user_id)
++{
++	size_t length;
++
++	if (!user_id || !user_id[0])
++		return 0;
++	length = strlen(user_id);
++	return length <= FPC_INDEX_MAX_USER_ID;
++}
++
++int fpc_index_upsert(struct fpc_index *index, uint32_t fid,
++		     uint32_t finger, const char *user_id)
++{
++	return fpc_index_upsert_group(index, 0, fid, finger, user_id);
++}
++
++int fpc_index_upsert_group(struct fpc_index *index, uint32_t gid,
++			   uint32_t fid, uint32_t finger,
++			   const char *user_id)
++{
++	char *copy;
++	size_t slot;
++
++	if (!index || !valid_user_id(user_id))
++		return -EINVAL;
++	for (slot = 0; slot < index->count; slot++)
++		if (index->entries[slot].gid == gid &&
++		    index->entries[slot].fid == fid)
++			break;
++	if (slot == index->count) {
++		if (index->count == FPC_INDEX_MAX_ENTRIES)
++			return -ENOSPC;
++		index->count++;
++	}
++	copy = strdup(user_id);
++	if (!copy)
++		return -ENOMEM;
++	free(index->entries[slot].user_id);
++	index->entries[slot].gid = gid;
++	index->entries[slot].fid = fid;
++	index->entries[slot].finger = finger;
++	index->entries[slot].user_id = copy;
++	return 0;
++}
++
++int fpc_index_remove(struct fpc_index *index, uint32_t fid)
++{
++	size_t slot;
++
++	if (!index)
++		return -EINVAL;
++	for (slot = 0; slot < index->count; slot++)
++		if (index->entries[slot].fid == fid)
++			break;
++	if (slot == index->count)
++		return -ENOENT;
++	free(index->entries[slot].user_id);
++	if (slot + 1 < index->count)
++		memmove(&index->entries[slot], &index->entries[slot + 1],
++			(index->count - slot - 1) * sizeof(index->entries[0]));
++	index->count--;
++	memset(&index->entries[index->count], 0, sizeof(index->entries[0]));
++	return 0;
++}
++
++int fpc_index_remove_group(struct fpc_index *index, uint32_t gid,
++			   uint32_t fid)
++{
++	size_t slot;
++
++	if (!index)
++		return -EINVAL;
++	for (slot = 0; slot < index->count; slot++)
++		if (index->entries[slot].gid == gid &&
++		    index->entries[slot].fid == fid)
++			break;
++	if (slot == index->count)
++		return -ENOENT;
++	free(index->entries[slot].user_id);
++	if (slot + 1 < index->count)
++		memmove(&index->entries[slot], &index->entries[slot + 1],
++			(index->count - slot - 1) * sizeof(index->entries[0]));
++	index->count--;
++	memset(&index->entries[index->count], 0, sizeof(index->entries[0]));
++	return 0;
++}
++
++static int decode(const struct fpc_db_blob *blob, struct fpc_index *index)
++{
++	size_t offset = INDEX_HEADER_SIZE;
++	uint32_t count;
++	uint32_t version;
++
++	if (!blob || !index || blob->length < INDEX_HEADER_SIZE ||
++	    memcmp(blob->data, index_magic, sizeof(index_magic)) ||
++	    get_le32(blob->data + 12) > FPC_INDEX_MAX_ENTRIES)
++		return -EBADMSG;
++	version = get_le32(blob->data + 8);
++	if (version != 1 && version != INDEX_VERSION)
++		return -EBADMSG;
++	count = get_le32(blob->data + 12);
++	fpc_index_init(index);
++	for (uint32_t i = 0; i < count; i++) {
++		uint32_t fid;
++		uint32_t gid = 0;
++		uint32_t finger;
++		uint32_t user_size;
++		char *user_id;
++
++		size_t fixed_size = version == 1 ? 12U : 16U;
++
++		if (offset > blob->length || blob->length - offset < fixed_size)
++			goto bad;
++		if (version == 1) {
++			fid = get_le32(blob->data + offset);
++			finger = get_le32(blob->data + offset + 4);
++			user_size = get_le32(blob->data + offset + 8);
++		} else {
++			gid = get_le32(blob->data + offset);
++			fid = get_le32(blob->data + offset + 4);
++			finger = get_le32(blob->data + offset + 8);
++			user_size = get_le32(blob->data + offset + 12);
++		}
++		offset += fixed_size;
++		if (!user_size || user_size > FPC_INDEX_MAX_USER_ID ||
++		    user_size > blob->length - offset ||
++		    blob->data[offset + user_size - 1] != '\0')
++			goto bad;
++		user_id = strndup((const char *)blob->data + offset, user_size - 1);
++		if (!user_id || fpc_index_upsert_group(index, gid, fid, finger,
++							 user_id)) {
++			free(user_id);
++			goto bad;
++		}
++		free(user_id);
++		offset += user_size;
++	}
++	if (offset != blob->length)
++		goto bad;
++	return 0;
++bad:
++	fpc_index_release(index);
++	return -EBADMSG;
++}
++
++int fpc_index_load(const char *main_path, const char *backup_path,
++		   struct fpc_index *index, int *used_backup)
++{
++	struct fpc_db_blob blob = { 0 };
++	struct fpc_index candidate;
++	int main_ret;
++	int backup_ret;
++
++	if (!index)
++		return -EINVAL;
++	if (used_backup)
++		*used_backup = 0;
++
++	/* A readable primary may still be semantically corrupt.  Decode each
++	 * copy independently so that the backup remains useful in that case. */
++	fpc_index_init(&candidate);
++	main_ret = fpc_db_store_load_path(main_path, 64U * 1024U, &blob);
++	if (!main_ret)
++		main_ret = decode(&blob, &candidate);
++	fpc_db_blob_release(&blob);
++	if (!main_ret) {
++		fpc_index_release(index);
++		*index = candidate;
++		return 0;
++	}
++	fpc_index_release(&candidate);
++
++	fpc_index_init(&candidate);
++	backup_ret = fpc_db_store_load_path(backup_path, 64U * 1024U, &blob);
++	if (!backup_ret)
++		backup_ret = decode(&blob, &candidate);
++	fpc_db_blob_release(&blob);
++	if (!backup_ret) {
++		fpc_index_release(index);
++		*index = candidate;
++		if (used_backup)
++			*used_backup = 1;
++		return 0;
++	}
++	fpc_index_release(&candidate);
++	return main_ret != -ENOENT ? main_ret : backup_ret;
++}
++
++int fpc_index_save(const char *main_path, const char *backup_path,
++		   const struct fpc_index *index)
++{
++	size_t size = INDEX_HEADER_SIZE;
++	uint8_t *encoded;
++	size_t offset;
++	int ret;
++
++	if (!index || index->count > FPC_INDEX_MAX_ENTRIES)
++		return -EINVAL;
++	for (size_t i = 0; i < index->count; i++) {
++		if (!valid_user_id(index->entries[i].user_id))
++			return -EINVAL;
++		size += 16 + strlen(index->entries[i].user_id) + 1;
++	}
++	encoded = calloc(1, size);
++	if (!encoded)
++		return -ENOMEM;
++	memcpy(encoded, index_magic, sizeof(index_magic));
++	put_le32(encoded + 8, INDEX_VERSION);
++	put_le32(encoded + 12, (uint32_t)index->count);
++	offset = INDEX_HEADER_SIZE;
++	for (size_t i = 0; i < index->count; i++) {
++		size_t user_size = strlen(index->entries[i].user_id) + 1;
++		put_le32(encoded + offset, index->entries[i].gid);
++		put_le32(encoded + offset + 4, index->entries[i].fid);
++		put_le32(encoded + offset + 8, index->entries[i].finger);
++		put_le32(encoded + offset + 12, (uint32_t)user_size);
++		offset += 16;
++		memcpy(encoded + offset, index->entries[i].user_id, user_size);
++		offset += user_size;
++	}
++	ret = fpc_db_store_save(main_path, backup_path, encoded, size,
++				64U * 1024U);
++	memset(encoded, 0, size);
++	free(encoded);
++	return ret;
++}
+diff --git a/libfprint/drivers/fpcqsee/fpc_index.h b/libfprint/drivers/fpcqsee/fpc_index.h
+new file mode 100644
+index 0000000..0363ba3
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/fpc_index.h
+@@ -0,0 +1,37 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/* Host-side index for FPC1553 opaque template IDs. */
++
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++#define FPC_INDEX_MAX_ENTRIES 25U
++#define FPC_INDEX_MAX_USER_ID 1024U
++
++struct fpc_index_entry {
++	uint32_t gid;
++	uint32_t fid;
++	uint32_t finger;
++	char *user_id;
++};
++
++struct fpc_index {
++	struct fpc_index_entry entries[FPC_INDEX_MAX_ENTRIES];
++	size_t count;
++};
++
++void fpc_index_init(struct fpc_index *index);
++void fpc_index_release(struct fpc_index *index);
++int fpc_index_load(const char *main_path, const char *backup_path,
++		   struct fpc_index *index, int *used_backup);
++int fpc_index_save(const char *main_path, const char *backup_path,
++		   const struct fpc_index *index);
++int fpc_index_upsert(struct fpc_index *index, uint32_t fid,
++		     uint32_t finger, const char *user_id);
++int fpc_index_remove(struct fpc_index *index, uint32_t fid);
++int fpc_index_upsert_group(struct fpc_index *index, uint32_t gid,
++			   uint32_t fid, uint32_t finger,
++			   const char *user_id);
++int fpc_index_remove_group(struct fpc_index *index, uint32_t gid,
++			   uint32_t fid);
+diff --git a/libfprint/drivers/fpcqsee/fpc_qtee_client.c b/libfprint/drivers/fpcqsee/fpc_qtee_client.c
+new file mode 100644
+index 0000000..f274202
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/fpc_qtee_client.c
+@@ -0,0 +1,485 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* Thin adapter from the fpc-qsee-client API to the libfprint FPC backend. */
++
++#include "fpc_qtee_client.h"
++
++#include <errno.h>
++#include <stdlib.h>
++#include <stdio.h>
++#include <string.h>
++
++struct fpc_qtee_client {
++	struct fpc_qsee *qsee;
++	int prepared;
++};
++
++static int result_status(int ret, int32_t ta_status)
++{
++	if (ret)
++		return ret;
++	return ta_status;
++}
++
++int fpc_qtee_client_open_tee(struct fpc_qtee_client **client_out,
++			     const char *tee_device, const char *ta_name)
++{
++	struct fpc_qtee_client *client;
++	int ret;
++
++	if (!client_out || !tee_device || !ta_name)
++		return -EINVAL;
++	*client_out = NULL;
++	client = calloc(1, sizeof(*client));
++	if (!client)
++		return -ENOMEM;
++	ret = fpc_qsee_open(tee_device, ta_name, &client->qsee);
++	if (ret) {
++		free(client);
++		return ret;
++	}
++	*client_out = client;
++	return 0;
++}
++
++int fpc_qtee_client_open(struct fpc_qtee_client **client, const char *ta_name)
++{
++	const char *device = getenv("FPCQSEE_TEE_DEVICE");
++	int ret;
++
++	if (device && device[0])
++		return fpc_qtee_client_open_tee(client, device, ta_name);
++	if (!client || !ta_name)
++		return -EINVAL;
++	for (unsigned int i = 0; i < 8; i++) {
++		char path[32];
++
++		snprintf(path, sizeof(path), "/dev/tee%u", i);
++		ret = fpc_qtee_client_open_tee(client, path, ta_name);
++		if (!ret)
++			return 0;
++		if (ret != -ENOENT && ret != -ENODEV)
++			return ret;
++	}
++	return -ENODEV;
++}
++
++void fpc_qtee_client_close(struct fpc_qtee_client *client)
++{
++	if (!client)
++		return;
++	if (client->qsee)
++		(void) fpc_qsee_close(client->qsee);
++	free(client);
++}
++
++int fpc_qtee_client_prepare(struct fpc_qtee_client *client,
++			    const char *sysfs_node)
++{
++	if (!client || !sysfs_node)
++		return -EINVAL;
++	client->prepared = 1;
++	return 0;
++}
++
++int fpc_qtee_client_unprepare(struct fpc_qtee_client *client,
++			      const char *sysfs_node)
++{
++	if (!client || !sysfs_node)
++		return -EINVAL;
++	client->prepared = 0;
++	return 0;
++}
++
++int fpc_qtee_sensor_init(struct fpc_qtee_client *client)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_sensor_init(client->qsee, &status);
++	if (ret || status)
++		return result_status(ret, status);
++	ret = fpc_qsee_sensor_deep_sleep(client->qsee, &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_sensor_deep_sleep(struct fpc_qtee_client *client)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_sensor_deep_sleep(client->qsee, &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_sensor_wait_finger_lost_wet(struct fpc_qtee_client *client,
++					 const char *sysfs_node,
++					 int timeout_ms)
++{
++	if (!client || !client->qsee)
++		return -EINVAL;
++	return fpc_qsee_sensor_wait_finger_lost_wet(client->qsee,
++						    sysfs_node, timeout_ms);
++}
++
++int fpc_qtee_sensor_wait_finger_lost(struct fpc_qtee_client *client,
++				     const char *sysfs_node, int timeout_ms)
++{
++	if (!client || !client->qsee)
++		return -EINVAL;
++	return fpc_qsee_sensor_wait_finger_lost(client->qsee, sysfs_node,
++						timeout_ms);
++}
++
++int fpc_qtee_sensor_capture_sequence(struct fpc_qtee_client *client,
++				     const char *sysfs_node,
++				     int wait_for_finger, int timeout_ms,
++				     uint32_t *capture_detail)
++{
++	if (!client || !client->qsee)
++		return -EINVAL;
++	return fpc_qsee_sensor_capture_sequence(
++		client->qsee, sysfs_node, wait_for_finger, timeout_ms,
++		capture_detail);
++}
++
++void fpc_qtee_sensor_cancel(struct fpc_qtee_client *client)
++{
++	if (client && client->qsee)
++		fpc_qsee_cancel(client->qsee);
++}
++
++void fpc_qtee_sensor_clear_cancel(struct fpc_qtee_client *client)
++{
++	if (client && client->qsee)
++		fpc_qsee_clear_cancel(client->qsee);
++}
++
++int fpc_qtee_bio_init(struct fpc_qtee_client *client)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_bio_init(client->qsee, &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_bio_set_gid(struct fpc_qtee_client *client, uint32_t gid)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_bio_set_gid(client->qsee, gid, &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_bio_load_empty_db(struct fpc_qtee_client *client)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_bio_load_empty_db(client->qsee, &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_bio_set_active_group(struct fpc_qtee_client *client)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_bio_store_indices(client->qsee, &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_bio_load_instance_data(struct fpc_qtee_client *client)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_bio_load_instance_data(client->qsee, &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_bio_get_database_id(struct fpc_qtee_client *client,
++				 uint64_t *database_id)
++{
++	uint64_t value = 0;
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee || !database_id)
++		return -EINVAL;
++	ret = fpc_qsee_bio_get_database_id(client->qsee, &value, &status);
++	if (ret || status)
++		return result_status(ret, status);
++	*database_id = value;
++	return 0;
++}
++
++int fpc_qtee_bio_get_finger_ids(struct fpc_qtee_client *client,
++			       uint32_t *ids, size_t *count)
++{
++	size_t capacity;
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee || !count ||
++	    (*count && !ids))
++		return -EINVAL;
++	/* fpcenu stores at most five templates in the active group. */
++	capacity = *count;
++	if (capacity > FPC_QSEE_MAX_TEMPLATES)
++		capacity = FPC_QSEE_MAX_TEMPLATES;
++	ret = fpc_qsee_bio_enumerate_ids(client->qsee, ids, &capacity,
++					 &status);
++	if (ret || status)
++		return result_status(ret, status);
++	*count = capacity;
++	return 0;
++}
++
++int fpc_qtee_bio_delete_template(struct fpc_qtee_client *client,
++				 uint32_t finger_id)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	if (!finger_id)
++		return -EINVAL;
++	ret = fpc_qsee_bio_delete(client->qsee, finger_id, &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_bio_begin_enrollment(struct fpc_qtee_client *client)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_bio_begin_enroll(client->qsee, &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_bio_enroll_sample(struct fpc_qtee_client *client,
++			       uint32_t *remaining)
++{
++	uint32_t value = 0;
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee || !remaining)
++		return -EINVAL;
++	ret = fpc_qsee_bio_enroll(client->qsee, &value, &status);
++	if (ret)
++		return ret;
++	if (status >= 0)
++		*remaining = value;
++	return status;
++}
++
++int fpc_qtee_bio_end_enrollment(struct fpc_qtee_client *client,
++				uint32_t *finger_id)
++{
++	uint32_t value = 0;
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee || !finger_id)
++		return -EINVAL;
++	ret = fpc_qsee_bio_end_enroll(client->qsee, &value, &status);
++	if (ret || status)
++		return result_status(ret, status);
++	*finger_id = value;
++	return 0;
++}
++
++int fpc_qtee_bio_identify(struct fpc_qtee_client *client,
++			  int disable_template_update, uint32_t *finger_id,
++			  struct fpc_identify_stats *stats)
++{
++	struct fpc_identify_stats value = { 0 };
++	uint32_t fid = 0;
++	int32_t status = 0;
++	int ret;
++
++	(void) disable_template_update;
++	if (!client || !client->qsee || !finger_id)
++		return -EINVAL;
++	ret = fpc_qsee_bio_identify(client->qsee, &fid, &value, &status);
++	if (ret || status)
++		return result_status(ret, status);
++	*finger_id = fid;
++	if (stats)
++		*stats = value;
++	return 0;
++}
++
++int fpc_qtee_bio_update_template(struct fpc_qtee_client *client, int *changed)
++{
++	int value = 0;
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee || !changed)
++		return -EINVAL;
++	ret = fpc_qsee_bio_update_template(client->qsee, &value, &status);
++	if (ret || status)
++		return result_status(ret, status);
++	*changed = value;
++	return 0;
++}
++
++int fpc_qtee_gatekeeper_enroll(struct fpc_qtee_client *client,
++			       uint32_t user_id,
++			       const void *current_handle,
++			       size_t current_handle_size,
++			       const void *current_password,
++			       size_t current_password_size,
++			       const void *desired_password,
++			       size_t desired_password_size,
++			       void **new_handle, size_t *new_handle_size,
++			       uint32_t *retry_timeout_ms)
++{
++	if (!client || !client->qsee)
++		return -EINVAL;
++	return fpc_qsee_gatekeeper_enroll(
++		client->qsee, user_id, current_handle, current_handle_size,
++		current_password, current_password_size, desired_password,
++		desired_password_size, new_handle, new_handle_size,
++		retry_timeout_ms);
++}
++
++int fpc_qtee_gatekeeper_verify(struct fpc_qtee_client *client,
++			       uint32_t user_id, uint64_t challenge,
++			       const void *enrolled_handle,
++			       size_t enrolled_handle_size,
++			       const void *password, size_t password_size,
++			       struct gatekeeper_hw_auth_token *token,
++			       uint32_t *retry_timeout_ms)
++{
++	if (!client || !client->qsee)
++		return -EINVAL;
++	return fpc_qsee_gatekeeper_verify(
++		client->qsee, user_id, challenge, enrolled_handle,
++		enrolled_handle_size, password, password_size, token,
++		retry_timeout_ms);
++}
++
++int fpc_qtee_keymaster_get_auth_token_key(struct fpc_qtee_client *client,
++					  void **blob, size_t *blob_size)
++{
++	if (!client || !client->qsee)
++		return -EINVAL;
++	return fpc_qsee_keymaster_get_auth_token_key(client->qsee, blob,
++						     blob_size);
++}
++
++int fpc_qtee_auth_initialize(struct fpc_qtee_client *client,
++			     const void *encapsulated_key, size_t key_size)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_hw_auth_unwrap_token_key(client->qsee,
++						encapsulated_key, key_size,
++						&status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_auth_get_enrollment_challenge(struct fpc_qtee_client *client,
++					   uint64_t *challenge)
++{
++	uint64_t value = 0;
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee || !challenge)
++		return -EINVAL;
++	ret = fpc_qsee_hw_auth_get_enrollment_challenge(client->qsee, &value,
++							&status);
++	if (ret || status)
++		return result_status(ret, status);
++	*challenge = value;
++	return 0;
++}
++
++int fpc_qtee_auth_authorize_enrollment(struct fpc_qtee_client *client,
++				       const void *hat, size_t hat_size)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_hw_auth_authorize_enrollment(client->qsee, hat,
++						    hat_size, &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_auth_set_challenge(struct fpc_qtee_client *client,
++				uint64_t challenge)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_hw_auth_set_challenge(client->qsee, challenge,
++					     &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_auth_get_result(struct fpc_qtee_client *client,
++			     void *hat, size_t hat_size)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_hw_auth_get_result(client->qsee, hat, hat_size,
++					  &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_db_load_blob(struct fpc_qtee_client *client,
++			  const void *blob, size_t blob_size)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_db_load_blob(client->qsee, blob, blob_size, &status);
++	return result_status(ret, status);
++}
++
++int fpc_qtee_db_store_blob(struct fpc_qtee_client *client,
++			   void **blob, size_t *blob_size)
++{
++	int32_t status = 0;
++	int ret;
++
++	if (!client || !client->qsee)
++		return -EINVAL;
++	ret = fpc_qsee_db_store_blob(client->qsee, blob, blob_size, &status);
++	return result_status(ret, status);
++}
+diff --git a/libfprint/drivers/fpcqsee/fpc_qtee_client.h b/libfprint/drivers/fpcqsee/fpc_qtee_client.h
+new file mode 100644
+index 0000000..b8efa03
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/fpc_qtee_client.h
+@@ -0,0 +1,93 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* Adapts the fpcenu QSEECOM client to the libfprint FPC driver backend API. */
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "fpc-qsee-client.h"
++#include "gatekeeper_protocol.h"
++
++struct fpc_qtee_client;
++
++int fpc_qtee_client_open(struct fpc_qtee_client **client, const char *ta_name);
++int fpc_qtee_client_open_tee(struct fpc_qtee_client **client,
++                             const char *tee_device, const char *ta_name);
++void fpc_qtee_client_close(struct fpc_qtee_client *client);
++
++/* The elish fpc_qsee_hw driver keeps the sensor powered; there is no
++ * device_prepare sysfs attribute.  Keep the API for the driver state code. */
++int fpc_qtee_client_prepare(struct fpc_qtee_client *client,
++                            const char *sysfs_node);
++int fpc_qtee_client_unprepare(struct fpc_qtee_client *client,
++                              const char *sysfs_node);
++
++int fpc_qtee_sensor_init(struct fpc_qtee_client *client);
++int fpc_qtee_sensor_deep_sleep(struct fpc_qtee_client *client);
++int fpc_qtee_sensor_wait_finger_lost_wet(struct fpc_qtee_client *client,
++                                         const char *sysfs_node,
++                                         int timeout_ms);
++int fpc_qtee_sensor_wait_finger_lost(struct fpc_qtee_client *client,
++                                     const char *sysfs_node, int timeout_ms);
++int fpc_qtee_sensor_capture_sequence(struct fpc_qtee_client *client,
++                                     const char *sysfs_node,
++                                     int wait_for_finger, int timeout_ms,
++                                     uint32_t *capture_detail);
++void fpc_qtee_sensor_cancel(struct fpc_qtee_client *client);
++void fpc_qtee_sensor_clear_cancel(struct fpc_qtee_client *client);
++
++int fpc_qtee_bio_init(struct fpc_qtee_client *client);
++int fpc_qtee_bio_set_gid(struct fpc_qtee_client *client, uint32_t gid);
++int fpc_qtee_bio_load_empty_db(struct fpc_qtee_client *client);
++int fpc_qtee_bio_set_active_group(struct fpc_qtee_client *client);
++int fpc_qtee_bio_load_instance_data(struct fpc_qtee_client *client);
++int fpc_qtee_bio_get_database_id(struct fpc_qtee_client *client,
++                                 uint64_t *database_id);
++int fpc_qtee_bio_get_finger_ids(struct fpc_qtee_client *client,
++                                uint32_t *ids, size_t *count);
++int fpc_qtee_bio_delete_template(struct fpc_qtee_client *client,
++                                 uint32_t finger_id);
++int fpc_qtee_bio_begin_enrollment(struct fpc_qtee_client *client);
++int fpc_qtee_bio_enroll_sample(struct fpc_qtee_client *client,
++                               uint32_t *remaining);
++int fpc_qtee_bio_end_enrollment(struct fpc_qtee_client *client,
++                                uint32_t *finger_id);
++int fpc_qtee_bio_identify(struct fpc_qtee_client *client,
++                          int disable_template_update, uint32_t *finger_id,
++                          struct fpc_identify_stats *stats);
++int fpc_qtee_bio_update_template(struct fpc_qtee_client *client, int *changed);
++
++int fpc_qtee_gatekeeper_enroll(struct fpc_qtee_client *client,
++                               uint32_t user_id,
++                               const void *current_handle,
++                               size_t current_handle_size,
++                               const void *current_password,
++                               size_t current_password_size,
++                               const void *desired_password,
++                               size_t desired_password_size,
++                               void **new_handle, size_t *new_handle_size,
++                               uint32_t *retry_timeout_ms);
++int fpc_qtee_gatekeeper_verify(struct fpc_qtee_client *client,
++                               uint32_t user_id, uint64_t challenge,
++                               const void *enrolled_handle,
++                               size_t enrolled_handle_size,
++                               const void *password, size_t password_size,
++                               struct gatekeeper_hw_auth_token *token,
++                               uint32_t *retry_timeout_ms);
++int fpc_qtee_keymaster_get_auth_token_key(struct fpc_qtee_client *client,
++                                          void **blob, size_t *blob_size);
++int fpc_qtee_auth_initialize(struct fpc_qtee_client *client,
++                             const void *encapsulated_key, size_t key_size);
++int fpc_qtee_auth_get_enrollment_challenge(struct fpc_qtee_client *client,
++                                           uint64_t *challenge);
++int fpc_qtee_auth_authorize_enrollment(struct fpc_qtee_client *client,
++                                       const void *hat, size_t hat_size);
++int fpc_qtee_auth_set_challenge(struct fpc_qtee_client *client,
++                                uint64_t challenge);
++int fpc_qtee_auth_get_result(struct fpc_qtee_client *client,
++                             void *hat, size_t hat_size);
++
++int fpc_qtee_db_load_blob(struct fpc_qtee_client *client,
++                          const void *blob, size_t blob_size);
++int fpc_qtee_db_store_blob(struct fpc_qtee_client *client,
++                           void **blob, size_t *blob_size);
+diff --git a/libfprint/drivers/fpcqsee/gatekeeper_client.c b/libfprint/drivers/fpcqsee/gatekeeper_client.c
+new file mode 100644
+index 0000000..caf3fa5
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/gatekeeper_client.c
+@@ -0,0 +1,153 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/* Keymaster Gatekeeper request envelope and transport-neutral client. */
++
++#include "gatekeeper_client.h"
++
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++
++static int send_request(struct gatekeeper_client *client, uint32_t command,
++			const uint8_t *payload, size_t payload_size,
++			uint8_t *response, size_t response_size,
++			UsefulBufC *response_payload,
++			uint32_t *retry_timeout_ms)
++{
++	uint8_t request[GATEKEEPER_MAX_MESSAGE] = { 0 };
++	size_t request_size;
++	size_t response_out = 0;
++	uint32_t payload_out;
++	int32_t status;
++	int ret;
++
++	if (!client || !client->send || !payload || !payload_size ||
++	    !response || response_size < 8 || !response_payload)
++		return -EINVAL;
++	if (payload_size > sizeof(request) - sizeof(command))
++		return -E2BIG;
++	memcpy(request, &command, sizeof(command));
++	memcpy(request + sizeof(command), payload, payload_size);
++	/* KeymasterUtils::sendCmd() aligns the response address, but passes
++	 * command + encoded CBOR to QSEECom with its exact, unpadded length.
++	 * Padding the request itself makes the TA's old QCBOR decoder return
++	 * QCBOR_ERR_EXTRA_BYTES (16). */
++	request_size = sizeof(command) + payload_size;
++	ret = client->send(client->context, request, request_size,
++			   response, response_size, &response_out);
++	memset(request, 0, sizeof(request));
++	if (ret)
++		return ret < 0 ? ret : -EIO;
++	if (response_out < sizeof(status))
++		return -EBADMSG;
++	memcpy(&status, response, sizeof(status));
++	if (status > 0) {
++		if (retry_timeout_ms)
++			*retry_timeout_ms = (uint32_t)status;
++		return -EAGAIN;
++	}
++	if (status < 0)
++		return status;
++	if (response_out < 2 * sizeof(uint32_t))
++		return -EBADMSG;
++	memcpy(&payload_out, response + sizeof(status), sizeof(payload_out));
++	if (payload_out > response_out - 2 * sizeof(uint32_t))
++		return -EBADMSG;
++	response_payload->ptr = response + 2 * sizeof(uint32_t);
++	response_payload->len = payload_out;
++	return 0;
++}
++
++int gatekeeper_client_enroll(struct gatekeeper_client *client,
++			     uint32_t user_id,
++			     const void *current_handle,
++			     size_t current_handle_size,
++			     const void *current_password,
++			     size_t current_password_size,
++			     const void *desired_password,
++			     size_t desired_password_size,
++			     void **new_handle, size_t *new_handle_size,
++			     uint32_t *retry_timeout_ms)
++{
++	uint8_t payload[GATEKEEPER_MAX_MESSAGE] = { 0 };
++	uint8_t response[GATEKEEPER_MAX_MESSAGE] = { 0 };
++	size_t payload_size = 0;
++	UsefulBufC response_payload;
++	UsefulBufC handle;
++	void *copy;
++	int ret;
++
++	if (!new_handle || !new_handle_size ||
++	    (!desired_password && desired_password_size))
++		return -EINVAL;
++	*new_handle = NULL;
++	*new_handle_size = 0;
++	if (retry_timeout_ms)
++		*retry_timeout_ms = 0;
++	ret = gatekeeper_encode_enroll(
++		user_id,
++		(UsefulBufC) { current_handle, current_handle_size },
++		(UsefulBufC) { current_password, current_password_size },
++		(UsefulBufC) { desired_password, desired_password_size },
++		(UsefulBuf) { payload, sizeof(payload) }, &payload_size);
++	if (ret)
++		goto out;
++	ret = send_request(client, GATEKEEPER_ENROLL_COMMAND,
++			   payload, payload_size, response, sizeof(response),
++			   &response_payload, retry_timeout_ms);
++	if (ret)
++		goto out;
++	ret = gatekeeper_decode_enroll_response(response_payload, &handle);
++	if (ret)
++		goto out;
++	copy = malloc(handle.len);
++	if (!copy) {
++		ret = -ENOMEM;
++		goto out;
++	}
++	memcpy(copy, handle.ptr, handle.len);
++	*new_handle = copy;
++	*new_handle_size = handle.len;
++out:
++	memset(payload, 0, sizeof(payload));
++	memset(response, 0, sizeof(response));
++	return ret;
++}
++
++int gatekeeper_client_verify(struct gatekeeper_client *client,
++			     uint32_t user_id, uint64_t challenge,
++			     const void *enrolled_handle,
++			     size_t enrolled_handle_size,
++			     const void *password, size_t password_size,
++			     struct gatekeeper_hw_auth_token *token,
++			     uint32_t *retry_timeout_ms)
++{
++	uint8_t payload[GATEKEEPER_MAX_MESSAGE] = { 0 };
++	uint8_t response[GATEKEEPER_MAX_MESSAGE] = { 0 };
++	size_t payload_size = 0;
++	UsefulBufC response_payload;
++	int ret;
++
++	if (!token || (!enrolled_handle && enrolled_handle_size) ||
++	    (!password && password_size))
++		return -EINVAL;
++	memset(token, 0, sizeof(*token));
++	if (retry_timeout_ms)
++		*retry_timeout_ms = 0;
++	ret = gatekeeper_encode_verify(
++		user_id, challenge,
++		(UsefulBufC) { enrolled_handle, enrolled_handle_size },
++		(UsefulBufC) { password, password_size },
++		(UsefulBuf) { payload, sizeof(payload) }, &payload_size);
++	if (ret)
++		goto out;
++	ret = send_request(client, GATEKEEPER_VERIFY_COMMAND,
++			   payload, payload_size, response, sizeof(response),
++			   &response_payload, retry_timeout_ms);
++	if (ret)
++		goto out;
++	ret = gatekeeper_decode_verify_response(response_payload, token);
++out:
++	memset(payload, 0, sizeof(payload));
++	memset(response, 0, sizeof(response));
++	return ret;
++}
+diff --git a/libfprint/drivers/fpcqsee/gatekeeper_client.h b/libfprint/drivers/fpcqsee/gatekeeper_client.h
+new file mode 100644
+index 0000000..7a3fdc1
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/gatekeeper_client.h
+@@ -0,0 +1,42 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/* Keymaster Gatekeeper request envelope and transport-neutral client. */
++
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "gatekeeper_protocol.h"
++
++#define GATEKEEPER_ENROLL_COMMAND 0x21001U
++#define GATEKEEPER_VERIFY_COMMAND 0x21002U
++#define GATEKEEPER_MAX_MESSAGE 0xa000U
++
++typedef int (*gatekeeper_send_fn)(void *context,
++				  const void *request, size_t request_size,
++				  void *response, size_t response_size,
++				  size_t *response_out);
++
++struct gatekeeper_client {
++	gatekeeper_send_fn send;
++	void *context;
++};
++
++int gatekeeper_client_enroll(struct gatekeeper_client *client,
++			     uint32_t user_id,
++			     const void *current_handle,
++			     size_t current_handle_size,
++			     const void *current_password,
++			     size_t current_password_size,
++			     const void *desired_password,
++			     size_t desired_password_size,
++			     void **new_handle, size_t *new_handle_size,
++			     uint32_t *retry_timeout_ms);
++
++int gatekeeper_client_verify(struct gatekeeper_client *client,
++			     uint32_t user_id, uint64_t challenge,
++			     const void *enrolled_handle,
++			     size_t enrolled_handle_size,
++			     const void *password, size_t password_size,
++			     struct gatekeeper_hw_auth_token *token,
++			     uint32_t *retry_timeout_ms);
+diff --git a/libfprint/drivers/fpcqsee/gatekeeper_identity.c b/libfprint/drivers/fpcqsee/gatekeeper_identity.c
+new file mode 100644
+index 0000000..4d66e43
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/gatekeeper_identity.c
+@@ -0,0 +1,239 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/* Persistent Linux-only Gatekeeper identity used to authorize enrollment. */
++
++#include "gatekeeper_identity.h"
++
++#include "fpc_db_store.h"
++
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/random.h>
++
++#define IDENTITY_HEADER_SIZE 28U
++#define IDENTITY_VERSION 1U
++
++static const uint8_t identity_magic[8] = {
++	'F', 'P', 'C', 'G', 'K', 'I', 'D', '1',
++};
++
++static void put_le32(uint8_t *dst, uint32_t value)
++{
++	dst[0] = (uint8_t)value;
++	dst[1] = (uint8_t)(value >> 8);
++	dst[2] = (uint8_t)(value >> 16);
++	dst[3] = (uint8_t)(value >> 24);
++}
++
++static uint32_t get_le32(const uint8_t *src)
++{
++	return (uint32_t)src[0] |
++	       ((uint32_t)src[1] << 8) |
++	       ((uint32_t)src[2] << 16) |
++	       ((uint32_t)src[3] << 24);
++}
++
++void gatekeeper_identity_init(struct gatekeeper_identity *identity)
++{
++	if (identity)
++		memset(identity, 0, sizeof(*identity));
++}
++
++static int fill_random(void *buffer, size_t size)
++{
++	uint8_t *bytes = buffer;
++
++	for (size_t done = 0; done < size;) {
++		ssize_t count = getrandom(bytes + done, size - done, 0);
++
++		if (count < 0 && errno == EINTR)
++			continue;
++		if (count <= 0)
++			return count < 0 ? -errno : -EIO;
++		done += (size_t)count;
++	}
++	return 0;
++}
++
++void gatekeeper_identity_release(struct gatekeeper_identity *identity)
++{
++	if (!identity)
++		return;
++	if (identity->password_handle) {
++		volatile uint8_t *handle = identity->password_handle;
++		for (size_t i = 0; i < identity->password_handle_size; i++)
++			handle[i] = 0;
++		free(identity->password_handle);
++	}
++	{
++		volatile uint8_t *secret = identity->secret;
++		for (size_t i = 0; i < sizeof(identity->secret); i++)
++			secret[i] = 0;
++	}
++	identity->password_handle = NULL;
++	identity->password_handle_size = 0;
++	identity->user_id = 0;
++}
++
++int gatekeeper_identity_generate(struct gatekeeper_identity *identity)
++{
++	int ret;
++
++	if (!identity)
++		return -EINVAL;
++	gatekeeper_identity_release(identity);
++	do {
++		ret = fill_random(&identity->user_id, sizeof(identity->user_id));
++		if (ret)
++			return ret;
++	} while (!identity->user_id || identity->user_id == UINT32_MAX);
++	ret = fill_random(identity->secret, sizeof(identity->secret));
++	if (ret)
++		gatekeeper_identity_release(identity);
++	return ret;
++}
++
++int gatekeeper_identity_set_handle(struct gatekeeper_identity *identity,
++				   const void *handle, size_t handle_size)
++{
++	uint8_t *copy;
++
++	if (!identity || !handle || !handle_size ||
++	    handle_size > GATEKEEPER_IDENTITY_MAX_HANDLE)
++		return -EINVAL;
++	copy = malloc(handle_size);
++	if (!copy)
++		return -ENOMEM;
++	memcpy(copy, handle, handle_size);
++	if (identity->password_handle) {
++		volatile uint8_t *old = identity->password_handle;
++		for (size_t i = 0; i < identity->password_handle_size; i++)
++			old[i] = 0;
++		free(identity->password_handle);
++	}
++	identity->password_handle = copy;
++	identity->password_handle_size = handle_size;
++	return 0;
++}
++
++int gatekeeper_identity_save(const char *main_path, const char *backup_path,
++			     const struct gatekeeper_identity *identity)
++{
++	uint8_t *encoded;
++	size_t size;
++	int ret;
++
++	if (!identity || !identity->user_id || !identity->password_handle ||
++	    !identity->password_handle_size ||
++	    identity->password_handle_size > GATEKEEPER_IDENTITY_MAX_HANDLE)
++		return -EINVAL;
++	size = IDENTITY_HEADER_SIZE + sizeof(identity->secret) +
++	       identity->password_handle_size;
++	encoded = calloc(1, size);
++	if (!encoded)
++		return -ENOMEM;
++	memcpy(encoded, identity_magic, sizeof(identity_magic));
++	put_le32(encoded + 8, IDENTITY_VERSION);
++	put_le32(encoded + 12, identity->user_id);
++	put_le32(encoded + 16, sizeof(identity->secret));
++	put_le32(encoded + 20, (uint32_t)identity->password_handle_size);
++	put_le32(encoded + 24, 0);
++	memcpy(encoded + IDENTITY_HEADER_SIZE, identity->secret,
++	       sizeof(identity->secret));
++	memcpy(encoded + IDENTITY_HEADER_SIZE + sizeof(identity->secret),
++	       identity->password_handle, identity->password_handle_size);
++	ret = fpc_db_store_save(main_path, backup_path, encoded, size,
++				GATEKEEPER_IDENTITY_MAX_HANDLE + 128U);
++	{
++		volatile uint8_t *bytes = encoded;
++		for (size_t i = 0; i < size; i++)
++			bytes[i] = 0;
++	}
++	free(encoded);
++	return ret;
++}
++
++static int decode_identity(const struct fpc_db_blob *blob,
++			   struct gatekeeper_identity *identity)
++{
++	uint32_t secret_size;
++	uint32_t handle_size;
++	uint32_t user_id;
++	int ret;
++
++	if (!blob || !identity || blob->length < IDENTITY_HEADER_SIZE ||
++	    memcmp(blob->data, identity_magic, sizeof(identity_magic)) ||
++	    get_le32(blob->data + 8) != IDENTITY_VERSION ||
++	    get_le32(blob->data + 24) != 0)
++		return -EBADMSG;
++	user_id = get_le32(blob->data + 12);
++	secret_size = get_le32(blob->data + 16);
++	handle_size = get_le32(blob->data + 20);
++	if (!user_id || user_id == UINT32_MAX ||
++	    secret_size != GATEKEEPER_IDENTITY_SECRET_SIZE ||
++	    !handle_size || handle_size > GATEKEEPER_IDENTITY_MAX_HANDLE ||
++	    blob->length != IDENTITY_HEADER_SIZE + (size_t)secret_size +
++			    (size_t)handle_size)
++		return -EBADMSG;
++
++	identity->user_id = user_id;
++	memcpy(identity->secret, blob->data + IDENTITY_HEADER_SIZE,
++	       sizeof(identity->secret));
++	ret = gatekeeper_identity_set_handle(
++		identity, blob->data + IDENTITY_HEADER_SIZE + secret_size,
++		handle_size);
++	if (ret)
++		gatekeeper_identity_release(identity);
++	return ret;
++}
++
++static int load_identity_copy(const char *path,
++			      struct gatekeeper_identity *identity)
++{
++	struct fpc_db_blob blob = { 0 };
++	int ret;
++
++	ret = fpc_db_store_load_path(
++		path, GATEKEEPER_IDENTITY_MAX_HANDLE + 128U, &blob);
++	if (!ret)
++		ret = decode_identity(&blob, identity);
++	fpc_db_blob_release(&blob);
++	return ret;
++}
++
++int gatekeeper_identity_load(const char *main_path, const char *backup_path,
++			     struct gatekeeper_identity *identity,
++			     int *used_backup)
++{
++	struct gatekeeper_identity candidate;
++	int main_ret;
++	int backup_ret;
++
++	if (!identity)
++		return -EINVAL;
++	if (used_backup)
++		*used_backup = 0;
++
++	/* Decode into a temporary object.  This both validates the semantic
++	 * contents and keeps a failed load from destroying a live identity. */
++	gatekeeper_identity_init(&candidate);
++	main_ret = load_identity_copy(main_path, &candidate);
++	if (!main_ret) {
++		gatekeeper_identity_release(identity);
++		*identity = candidate;
++		return 0;
++	}
++	gatekeeper_identity_release(&candidate);
++
++	gatekeeper_identity_init(&candidate);
++	backup_ret = load_identity_copy(backup_path, &candidate);
++	if (!backup_ret) {
++		gatekeeper_identity_release(identity);
++		*identity = candidate;
++		if (used_backup)
++			*used_backup = 1;
++		return 0;
++	}
++	gatekeeper_identity_release(&candidate);
++	return main_ret != -ENOENT ? main_ret : backup_ret;
++}
+diff --git a/libfprint/drivers/fpcqsee/gatekeeper_identity.h b/libfprint/drivers/fpcqsee/gatekeeper_identity.h
+new file mode 100644
+index 0000000..e556a6c
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/gatekeeper_identity.h
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/* Persistent Linux-only Gatekeeper identity used to authorize enrollment. */
++
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++#define GATEKEEPER_IDENTITY_SECRET_SIZE 32U
++#define GATEKEEPER_IDENTITY_MAX_HANDLE 1024U
++
++struct gatekeeper_identity {
++	uint32_t user_id;
++	uint8_t secret[GATEKEEPER_IDENTITY_SECRET_SIZE];
++	uint8_t *password_handle;
++	size_t password_handle_size;
++};
++
++void gatekeeper_identity_init(struct gatekeeper_identity *identity);
++void gatekeeper_identity_release(struct gatekeeper_identity *identity);
++int gatekeeper_identity_generate(struct gatekeeper_identity *identity);
++int gatekeeper_identity_set_handle(struct gatekeeper_identity *identity,
++				   const void *handle, size_t handle_size);
++int gatekeeper_identity_load(const char *main_path, const char *backup_path,
++			     struct gatekeeper_identity *identity,
++			     int *used_backup);
++int gatekeeper_identity_save(const char *main_path, const char *backup_path,
++			     const struct gatekeeper_identity *identity);
+diff --git a/libfprint/drivers/fpcqsee/gatekeeper_protocol.c b/libfprint/drivers/fpcqsee/gatekeeper_protocol.c
+new file mode 100644
+index 0000000..89f969e
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/gatekeeper_protocol.c
+@@ -0,0 +1,165 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/* QCBOR protocol used by the sheng Gatekeeper HAL. */
++
++#include "gatekeeper_protocol.h"
++
++#include <errno.h>
++#include <limits.h>
++#include <string.h>
++
++#include "qcbor/qcbor_encode.h"
++#include "qcbor/qcbor_spiffy_decode.h"
++
++static int encode_result(QCBORError error)
++{
++	if (error == QCBOR_SUCCESS)
++		return 0;
++	if (error == QCBOR_ERR_BUFFER_TOO_SMALL)
++		return -ENOSPC;
++	return -EINVAL;
++}
++
++static int finish_encode(QCBOREncodeContext *context, UsefulBuf *output,
++			 size_t *output_len)
++{
++	UsefulBufC encoded;
++	QCBORError error;
++
++	error = QCBOREncode_Finish(context, &encoded);
++	if (error != QCBOR_SUCCESS)
++		return encode_result(error);
++	*output_len = encoded.len;
++	(void)output;
++	return 0;
++}
++
++int gatekeeper_encode_enroll(uint32_t user_id, UsefulBufC current_handle,
++				UsefulBufC current_password,
++				UsefulBufC desired_password,
++				UsefulBuf output, size_t *output_len)
++{
++	QCBOREncodeContext context;
++
++	if (!output_len || (!output.ptr && output.len) ||
++	    (!current_handle.ptr && current_handle.len) ||
++	    (!current_password.ptr && current_password.len) ||
++	    (!desired_password.ptr && desired_password.len) ||
++	    (!!current_handle.len != !!current_password.len))
++		return -EINVAL;
++	QCBOREncode_Init(&context, output);
++	QCBOREncode_OpenMap(&context);
++	QCBOREncode_AddUInt64ToMapN(&context, 3, user_id);
++	if (current_handle.len) {
++		QCBOREncode_AddBytesToMapN(&context, 5, current_handle);
++		QCBOREncode_AddBytesToMapN(&context, 7, current_password);
++	}
++	QCBOREncode_AddBytesToMapN(&context, 8, desired_password);
++	QCBOREncode_CloseMap(&context);
++	return finish_encode(&context, &output, output_len);
++}
++
++int gatekeeper_encode_verify(uint32_t user_id, uint64_t challenge,
++				UsefulBufC enrolled_handle, UsefulBufC password,
++				UsefulBuf output, size_t *output_len)
++{
++	QCBOREncodeContext context;
++
++	if (!output_len || (!output.ptr && output.len) ||
++	    (!enrolled_handle.ptr && enrolled_handle.len) ||
++	    (!password.ptr && password.len))
++		return -EINVAL;
++	QCBOREncode_Init(&context, output);
++	QCBOREncode_OpenMap(&context);
++	QCBOREncode_AddUInt64ToMapN(&context, 3, user_id);
++	QCBOREncode_AddUInt64ToMapN(&context, 4, challenge);
++	QCBOREncode_AddBytesToMapN(&context, 6, enrolled_handle);
++	QCBOREncode_AddBytesToMapN(&context, 9, password);
++	QCBOREncode_CloseMap(&context);
++	return finish_encode(&context, &output, output_len);
++}
++
++static int begin_decode(UsefulBufC payload, QCBORDecodeContext *context)
++{
++	if (!payload.ptr || !payload.len)
++		return -EINVAL;
++	QCBORDecode_Init(context, payload, QCBOR_DECODE_MODE_NORMAL);
++	QCBORDecode_EnterMap(context, NULL);
++	return 0;
++}
++
++int gatekeeper_decode_enroll_response(UsefulBufC payload,
++				UsefulBufC *password_handle)
++{
++	QCBORDecodeContext context;
++	QCBORError error;
++	UsefulBufC handle = NULLUsefulBufC;
++
++	if (!password_handle)
++		return -EINVAL;
++	*password_handle = NULLUsefulBufC;
++	if (begin_decode(payload, &context))
++		return -EINVAL;
++	QCBORDecode_GetByteStringInMapN(&context, 6, &handle);
++	QCBORDecode_ExitMap(&context);
++	error = QCBORDecode_Finish(&context);
++	if (error != QCBOR_SUCCESS || !handle.ptr || !handle.len)
++		return -EBADMSG;
++	*password_handle = handle;
++	return 0;
++}
++
++/* The Gatekeeper deserializer assigns every decoded scalar directly
++ * into the packed hw_auth_token_t.  On sheng/arm64 all integer fields are
++ * therefore little-endian; the HMAC covers exactly those first 37 bytes. */
++static void store_le64(uint8_t *destination, uint64_t value)
++{
++	for (unsigned int index = 0; index < 8; index++)
++		destination[index] = (uint8_t)(value >> (index * 8));
++}
++
++static void store_le32(uint8_t *destination, uint32_t value)
++{
++	for (unsigned int index = 0; index < 4; index++)
++		destination[index] = (uint8_t)(value >> (index * 8));
++}
++
++int gatekeeper_decode_verify_response(UsefulBufC payload,
++				struct gatekeeper_hw_auth_token *token)
++{
++	QCBORDecodeContext context;
++	QCBORError error;
++	UsefulBufC hmac = NULLUsefulBufC;
++	uint64_t challenge = 0;
++	uint64_t user_id = 0;
++	uint64_t authenticator_id = 0;
++	uint64_t timestamp = 0;
++	uint64_t version = 0;
++	uint64_t authenticator_type = 0;
++
++	if (!token)
++		return -EINVAL;
++	memset(token, 0, sizeof(*token));
++	if (begin_decode(payload, &context))
++		return -EINVAL;
++	QCBORDecode_GetUInt64InMapN(&context, 11, &version);
++	QCBORDecode_GetUInt64InMapN(&context, 4, &challenge);
++	QCBORDecode_GetUInt64InMapN(&context, 12, &user_id);
++	QCBORDecode_GetUInt64InMapN(&context, 13, &authenticator_id);
++	QCBORDecode_GetUInt64InMapN(&context, 14, &authenticator_type);
++	QCBORDecode_GetUInt64InMapN(&context, 15, &timestamp);
++	QCBORDecode_GetByteStringInMapN(&context, 16, &hmac);
++	QCBORDecode_ExitMap(&context);
++	error = QCBORDecode_Finish(&context);
++	if (error != QCBOR_SUCCESS || version > UINT8_MAX ||
++	    authenticator_type > UINT32_MAX || !hmac.ptr || hmac.len != 32)
++		return -EBADMSG;
++
++	token->bytes[0] = (uint8_t)version;
++	store_le64(token->bytes + 1, challenge);
++	store_le64(token->bytes + 9, user_id);
++	store_le64(token->bytes + 17, authenticator_id);
++	store_le32(token->bytes + 25, (uint32_t)authenticator_type);
++	store_le64(token->bytes + 29, timestamp);
++	memcpy(token->bytes + 37, hmac.ptr, 32);
++	return 0;
++}
+diff --git a/libfprint/drivers/fpcqsee/gatekeeper_protocol.h b/libfprint/drivers/fpcqsee/gatekeeper_protocol.h
+new file mode 100644
+index 0000000..5096ff0
+--- /dev/null
++++ b/libfprint/drivers/fpcqsee/gatekeeper_protocol.h
+@@ -0,0 +1,32 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/* QCBOR protocol used by the sheng Gatekeeper HAL. */
++
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "qcbor/UsefulBuf.h"
++
++#define GATEKEEPER_HAT_SIZE 69U
++
++/* Gatekeeper's packed hw_auth_token_t uses the sheng host ABI: all scalar
++ * fields are little-endian and are followed by the 32-byte HMAC. */
++struct gatekeeper_hw_auth_token {
++	uint8_t bytes[GATEKEEPER_HAT_SIZE];
++};
++
++int gatekeeper_encode_enroll(uint32_t user_id, UsefulBufC current_handle,
++				UsefulBufC current_password,
++				UsefulBufC desired_password,
++				UsefulBuf output, size_t *output_len);
++
++int gatekeeper_encode_verify(uint32_t user_id, uint64_t challenge,
++				UsefulBufC enrolled_handle, UsefulBufC password,
++				UsefulBuf output, size_t *output_len);
++
++int gatekeeper_decode_enroll_response(UsefulBufC payload,
++				UsefulBufC *password_handle);
++
++int gatekeeper_decode_verify_response(UsefulBufC payload,
++				struct gatekeeper_hw_auth_token *token);
+diff --git a/libfprint/meson.build b/libfprint/meson.build
+index a495aad..10505eb 100644
+--- a/libfprint/meson.build
++++ b/libfprint/meson.build
+@@ -142,6 +142,21 @@ driver_sources = {
+         'drivers/goodixqsee/goodix-qsee-token.c',
+     ),
+     'fpcmoc' : files('drivers/fpcmoc/fpc.c'),
++    'fpcqsee' : files(
++        'drivers/fpcqsee/fpc-qsee.c',
++        'drivers/fpcqsee/fpc-qsee-client.c',
++        'drivers/fpcqsee/fpc_qtee_client.c',
++        'drivers/fpcqsee/fpc_index.c',
++        'drivers/fpcqsee/fpc_db_store.c',
++        'drivers/fpcqsee/gatekeeper_identity.c',
++        'drivers/fpcqsee/gatekeeper_client.c',
++        'drivers/fpcqsee/gatekeeper_protocol.c',
++        'drivers/fpcqsee/qcbor/src/ieee754.c',
++        'drivers/fpcqsee/qcbor/src/qcbor_decode.c',
++        'drivers/fpcqsee/qcbor/src/qcbor_encode.c',
++        'drivers/fpcqsee/qcbor/src/qcbor_err_to_str.c',
++        'drivers/fpcqsee/qcbor/src/UsefulBuf.c',
++    ),
+     'realtek' : files('drivers/realtek/realtek.c'),
+     'focaltech_moc' : files('drivers/focaltech_moc/focaltech_moc.c'),
+     'mafpmoc' : files('drivers/mafpmoc/mafpmoc.c'),
+@@ -234,6 +249,12 @@ deps += declare_dependency(include_directories: [
+     include_directories('nbis/include'),
+     include_directories('nbis/libfprint-include'),
+ ])
++if 'fpcqsee' in drivers
++    deps += declare_dependency(include_directories: [
++        include_directories('drivers/fpcqsee/qcbor/inc'),
++        include_directories('drivers/fpcqsee/qcbor/inc/qcbor'),
++    ])
++endif
+ 
+ libnbis = static_library('nbis',
+     nbis_sources,
+diff --git a/meson.build b/meson.build
+index 9cef4d7..bb2809b 100644
+--- a/meson.build
++++ b/meson.build
+@@ -142,6 +142,7 @@ drivers_info = {
+     'upekts': {},
+     'goodixmoc': {},
+     'goodixqsee': { 'helper': ['udev'] },
++    'fpcqsee': { 'helper': ['udev'] },
+     'nb1010': {},
+     'fpcmoc': {},
+     'realtek': {},
+@@ -219,6 +220,9 @@ udev_rules = get_option('udev_rules')
+ install_udev_rules = udev_rules.enabled()
+ 
+ optional_deps = []
++if 'fpcqsee' in drivers
++    optional_deps += cc.find_library('m', required: true)
++endif
+ 
+ # Resolve extra dependencies
+ foreach i : driver_helpers
+diff --git a/tests/fpc-qsee-discovery.c b/tests/fpc-qsee-discovery.c
+new file mode 100644
+index 0000000..8871124
+--- /dev/null
++++ b/tests/fpc-qsee-discovery.c
+@@ -0,0 +1,103 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++#include "fpi-context.h"
++#include "fpi-device.h"
++#include <glib/gstdio.h>
++
++typedef struct {
++  gboolean done;
++  GObject *device;
++  GError *error;
++} ProbeResult;
++
++static void
++probe_done (GObject *source, GAsyncResult *result, gpointer user_data)
++{
++  ProbeResult *probe = user_data;
++
++  probe->device = g_async_initable_new_finish (G_ASYNC_INITABLE (source),
++                                               result, &probe->error);
++  probe->done = TRUE;
++}
++
++static void
++check_probe (GType type, const gchar *sysfs, const gchar *firmware,
++             gboolean success)
++{
++  g_autofree gchar *path = g_build_filename (sysfs, "firmware_name", NULL);
++  ProbeResult result = { 0 };
++
++  g_assert_true (g_file_set_contents (path, firmware, -1, NULL));
++  g_async_initable_new_async (type, G_PRIORITY_DEFAULT, NULL, probe_done,
++                              &result, "fpi-udev-data-platform-sysfs", sysfs,
++                              NULL);
++  while (!result.done)
++    g_main_context_iteration (NULL, TRUE);
++  if (success)
++    {
++      g_assert_no_error (result.error);
++      g_assert_nonnull (result.device);
++      g_assert_cmpstr (fp_device_get_driver (FP_DEVICE (result.device)), ==, "fpcqsee");
++      g_assert_cmpstr (fpi_device_get_udev_sysfs_path (
++                        FP_DEVICE (result.device), FPI_DEVICE_UDEV_SUBTYPE_PLATFORM),
++                      ==, sysfs);
++      g_assert_null (fpi_device_get_udev_data (FP_DEVICE (result.device),
++                                              FPI_DEVICE_UDEV_SUBTYPE_MISC));
++      g_object_unref (result.device);
++    }
++  else
++    {
++      g_assert_nonnull (result.error);
++      g_assert_null (result.device);
++      g_clear_error (&result.error);
++    }
++  g_assert_cmpint (g_unlink (path), ==, 0);
++}
++
++int
++main (int argc, char **argv)
++{
++  g_autoptr(GArray) drivers = NULL;
++  g_autofree gchar *sysfs = NULL;
++  gboolean saw_fpc = FALSE, saw_goodix = FALSE;
++
++  g_test_init (&argc, &argv, NULL);
++  drivers = fpi_get_driver_types ();
++  sysfs = g_dir_make_tmp ("fpcqsee-discovery-XXXXXX", NULL);
++  g_assert_nonnull (sysfs);
++  for (guint i = 0; i < drivers->len; i++)
++    {
++      GType type = g_array_index (drivers, GType, i);
++      g_autoptr(FpDeviceClass) cls = g_type_class_ref (type);
++
++      if (!g_strcmp0 (cls->id, "fpcqsee"))
++        {
++          saw_fpc = TRUE;
++          g_assert_cmpint (cls->type, ==, FP_DEVICE_TYPE_UDEV);
++          g_assert_cmpint (cls->id_table[0].udev_types, ==, FPI_DEVICE_UDEV_SUBTYPE_PLATFORM);
++          g_assert_cmpstr (cls->id_table[0].platform_driver, ==, "fpc_qsee_hw");
++          g_assert_cmpstr (cls->id_table[0].platform_compatible, ==, "xiaomi,elish-fpc-qsee");
++          check_probe (type, sysfs, "fpcenu\n", TRUE);
++          check_probe (type, sysfs, "gfenu\n", FALSE);
++          check_probe (type, sysfs, "fpcenu-other\n", FALSE);
++        }
++      else if (!g_strcmp0 (cls->id, "goodixqsee"))
++        {
++          saw_goodix = TRUE;
++          g_assert_cmpint (cls->type, ==, FP_DEVICE_TYPE_UDEV);
++          g_assert_cmpint (cls->id_table[0].udev_types, ==, FPI_DEVICE_UDEV_SUBTYPE_MISC);
++          g_assert_cmpstr (cls->id_table[0].misc_name, ==, "goodix_fp");
++          g_assert_cmpstr (cls->id_table[0].misc_compatible, ==, "goodix,gf3626");
++          g_autoptr(FpDevice) device = g_object_new (
++            type, "fpi-udev-data-misc", "/dev/goodix_fp",
++            "fpi-udev-data-misc-sysfs", "/sys/mock-goodix", NULL);
++          g_assert_cmpstr (fpi_device_get_udev_data (device, FPI_DEVICE_UDEV_SUBTYPE_MISC),
++                          ==, "/dev/goodix_fp");
++          g_assert_cmpstr (fpi_device_get_udev_sysfs_path (device, FPI_DEVICE_UDEV_SUBTYPE_MISC),
++                          ==, "/sys/mock-goodix");
++          g_assert_null (fpi_device_get_udev_sysfs_path (device, FPI_DEVICE_UDEV_SUBTYPE_PLATFORM));
++        }
++    }
++  g_assert_true (saw_fpc && saw_goodix);
++  g_assert_cmpint (g_rmdir (sysfs), ==, 0);
++  return 0;
++}
+diff --git a/tests/fpc-qsee-finalization.c b/tests/fpc-qsee-finalization.c
+new file mode 100644
+index 0000000..8c8de8a
+--- /dev/null
++++ b/tests/fpc-qsee-finalization.c
+@@ -0,0 +1,91 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* Exercise the real driver flow, with only the TA operations wrapped. */
++#include "../libfprint/drivers/fpcqsee/fpc-qsee.c"
++
++static gboolean want_match;
++static gboolean token_error;
++static guint finalizations, token_reads;
++
++int __wrap_fpc_qtee_auth_set_challenge (struct fpc_qtee_client *, uint64_t);
++int __wrap_fpc_qtee_sensor_capture_sequence (struct fpc_qtee_client *, const char *, int, int, uint32_t *);
++int __wrap_fpc_qtee_bio_identify (struct fpc_qtee_client *, int, uint32_t *, struct fpc_identify_stats *);
++int __wrap_fpc_qtee_auth_get_result (struct fpc_qtee_client *, void *, size_t);
++int __wrap_fpc_qtee_bio_update_template (struct fpc_qtee_client *, int *);
++
++int
++__wrap_fpc_qtee_auth_set_challenge (struct fpc_qtee_client *client, uint64_t challenge)
++{
++  (void) client; (void) challenge;
++  return 0;
++}
++
++int
++__wrap_fpc_qtee_sensor_capture_sequence (struct fpc_qtee_client *client,
++                                        const char *sysfs, int wait, int timeout,
++                                        uint32_t *detail)
++{
++  (void) client; (void) sysfs; (void) wait; (void) timeout;
++  *detail = 0;
++  return 0;
++}
++
++int
++__wrap_fpc_qtee_bio_identify (struct fpc_qtee_client *client, int disabled,
++                             uint32_t *fid, struct fpc_identify_stats *stats)
++{
++  (void) client; (void) disabled;
++  *fid = want_match ? 42 : 0;
++  memset (stats, 0, sizeof (*stats));
++  stats->is_finger = want_match;
++  return 0;
++}
++
++int
++__wrap_fpc_qtee_auth_get_result (struct fpc_qtee_client *client, void *hat, size_t size)
++{
++  (void) client;
++  token_reads++;
++  memset (hat, 0, size);
++  return token_error ? -EIO : 0;
++}
++
++int
++__wrap_fpc_qtee_bio_update_template (struct fpc_qtee_client *client, int *changed)
++{
++  (void) client;
++  finalizations++;
++  *changed = 0;
++  return 0;
++}
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  Fpc1553State state = { 0 };
++  const gchar *user_id = "test-user";
++  struct fpc_identify_stats stats = { 0 };
++  guint32 fid = 0;
++  state.client = (struct fpc_qtee_client *) &state;
++  state.active_user_id = (gchar *) user_id;
++  state.active_gid = gid_for_user_id (user_id);
++  state.sysfs_node = (gchar *) "/unused";
++
++  g_assert_cmpint (run_one_identify (&state, user_id, &fid, &stats), ==, 0);
++  g_assert_cmpuint (fid, ==, 0);
++  g_assert_cmpuint (finalizations, ==, 1);
++  g_assert_cmpuint (token_reads, ==, 0);
++  want_match = TRUE;
++  g_assert_cmpint (run_one_identify (&state, user_id, &fid, &stats), ==, 0);
++  g_assert_cmpuint (fid, ==, 42);
++  g_assert_cmpuint (finalizations, ==, 2);
++  g_assert_cmpuint (token_reads, ==, 1);
++
++  token_error = TRUE;
++  g_test_expect_message (G_LOG_DOMAIN, G_LOG_LEVEL_WARNING,
++                         "*authentication token result failed*");
++  g_assert_cmpint (run_one_identify (&state, user_id, &fid, &stats), ==, -EIO);
++  g_test_assert_expected_messages ();
++  g_assert_cmpuint (finalizations, ==, 3);
++  return 0;
++}
+diff --git a/tests/meson.build b/tests/meson.build
+index 643f98a..f6f3c49 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -396,6 +396,28 @@ goodix_qsee_proto_test = executable('test-goodix-qsee-proto',
+ )
+ test('goodix-qsee-proto', goodix_qsee_proto_test)
+ 
++if 'fpcqsee' in drivers and 'goodixqsee' in drivers
++    fpc_qsee_discovery_test = executable('test-fpc-qsee-discovery',
++        'fpc-qsee-discovery.c',
++        dependencies: libfprint_private_dep,
++        link_with: libfprint_drivers,
++    )
++    test('fpc-qsee-discovery', fpc_qsee_discovery_test)
++    fpc_qsee_finalization_test = executable('test-fpc-qsee-finalization',
++        'fpc-qsee-finalization.c',
++        dependencies: libfprint_private_dep,
++        link_with: libfprint_drivers,
++        link_args: [
++            '-Wl,--wrap=fpc_qtee_auth_set_challenge',
++            '-Wl,--wrap=fpc_qtee_sensor_capture_sequence',
++            '-Wl,--wrap=fpc_qtee_bio_identify',
++            '-Wl,--wrap=fpc_qtee_auth_get_result',
++            '-Wl,--wrap=fpc_qtee_bio_update_template',
++        ],
++    )
++    test('fpc-qsee-finalization', fpc_qsee_finalization_test)
++endif
++
+ appstreamcli = find_program('appstreamcli', required: false)
+ if appstreamcli.found()
+     test('metainfo-validate',

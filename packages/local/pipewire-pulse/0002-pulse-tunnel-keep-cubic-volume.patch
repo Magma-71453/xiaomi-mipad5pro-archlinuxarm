@@ -1,0 +1,44 @@
+--- pipewire-1.6.12/src/modules/module-pulse-tunnel.c	2026-11-26 18:06:48.000000000 +0800
++++ work-pw/src/modules/module-pulse-tunnel.c	2026-12-20 11:54:51.230078451 +0800
+@@ -36,6 +36,23 @@
+ #include "module-protocol-pulse/defs.h"
+ #include "module-protocol-pulse/format.h"
+ 
++/* elish: libpulse uses a quadratic local volume scale, but a standard remote
++ * PulseAudio server still uses the cubic pa_volume_t protocol scale. Keep the
++ * tunnel conversion cubic so it remains compatible with standard servers. */
++static inline pa_volume_t elish_remote_volume_from_linear(float vol)
++{
++	if (vol <= 0.0f)
++		return PA_VOLUME_MUTED;
++	return (pa_volume_t) PA_CLAMP_VOLUME(
++			(uint64_t) lround(cbrt((double)vol) * PA_VOLUME_NORM));
++}
++
++static inline float elish_remote_volume_to_linear(pa_volume_t vol)
++{
++	float v = ((float)vol) / PA_VOLUME_NORM;
++	return v * v * v;
++}
++
+ /** \page page_module_pulse_tunnel Pulse Tunnel
+  *
+  * The pulse-tunnel module provides a source or sink that tunnels all audio to
+@@ -305,7 +322,7 @@
+ 					vols, SPA_N_ELEMENTS(vols))) > 0) {
+ 				volume.channels = SPA_MIN(PA_CHANNELS_MAX, n);
+ 				for (n = 0; n < volume.channels; n++)
+-					volume.values[n] = pa_sw_volume_from_linear(vols[n]);
++					volume.values[n] = elish_remote_volume_from_linear(vols[n]);
+ 
+ 				pa_threaded_mainloop_lock(impl->pa_mainloop);
+ 				if (impl->mode == MODE_SOURCE) {
+@@ -842,7 +859,7 @@
+ 
+ 	channels = SPA_MIN(impl->volume.channels, MAX_CHANNELS);
+ 	for (i = 0; i < channels; i++) {
+-		vols[i] = (float)pa_sw_volume_to_linear(impl->volume.values[i]);
++		vols[i] = elish_remote_volume_to_linear(impl->volume.values[i]);
+ 		soft_vols[i] = 1.0f;
+ 	}
+ 

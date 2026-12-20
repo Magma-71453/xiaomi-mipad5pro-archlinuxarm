@@ -1,0 +1,141 @@
+# Local rebuild of Arch Linux ARM libpulse 17.0+r134+g77d25a1e6-2 with the
+# elish piecewise volume mapping (10% -> 0.5*0.1^1.5 ~= -36 dB, 25% -> 0.0625 = -24 dB,
+# 50% -> 0.25 = -12 dB, 100% -> 1 = 0 dB).
+#
+# The official package is kept as a base so the installed file list and
+# metadata stay identical; only libpulse.so.0.24.3 and libpulsecommon-17.0.so
+# are rebuilt from the pinned upstream source. The base package archive is a
+# local build input excluded from Git.
+
+_mode=host
+pkgname=libpulse
+pkgver=17.0+r134+g77d25a1e6
+pkgrel=5
+pkgdesc="A featureful, general-purpose sound server (client library, elish quadratic volume scale)"
+url="https://www.freedesktop.org/wiki/Software/PulseAudio/"
+arch=(aarch64)
+license=(LGPL-2.1-or-later)
+depends=(
+    bash
+    dbus
+    glib2
+    glibc
+    libasyncns
+    libsndfile
+    libxcb
+    systemd-libs
+)
+optdepends=('pulse-native-provider: PulseAudio backend')
+provides=(
+    libpulse-mainloop-glib.so
+    libpulse-simple.so
+    libpulse.so
+)
+backup=('etc/pulse/client.conf')
+makedepends=(
+    meson
+    ninja
+    dbus
+    glib2
+    glib2-devel
+    libsndfile
+    libx11
+    libxcb
+    libasyncns
+    systemd
+    systemd-libs
+)
+_upstream_dir=pulseaudio-77d25a1e613095bdf87a1d13b65e7c330565077a
+source=(
+    "pulseaudio-$pkgver.tar.gz"
+    "0001-client-quadratic-volume-scale.patch"
+    "libpulse-$pkgver-2-base.pkg"
+)
+noextract=(
+    "libpulse-$pkgver-2-base.pkg"
+)
+sha256sums=(
+    '271397ca5521994de7c8675df086d2308ae2e2dac484dc081cdeac2502b965c8'
+    '29f9301e7438bc7338fd42709a40bb35ef5a76e4fbf3dd74cde90466663a579a'
+    'd34d1ca06993e97d39ed5ea14ce796a4026b4674dd6cafa2827111fc1b93fb97'
+)
+
+prepare() {
+    cd "$_upstream_dir"
+
+    # The GitHub tarball has no generated .tarball-version. Keep the ABI
+    # major.minor at 17.0 so libpulsecommon-17.0.so matches the official
+    # package; the full package version stays in pkgver.
+    echo "17.0" > .tarball-version
+
+    patch -Np1 -i "$srcdir/0001-client-quadratic-volume-scale.patch"
+}
+
+build() {
+    cd "$_upstream_dir"
+
+    # Build only the client library and libpulsecommon. Keep the client
+    # features that affect their NEEDED list (dbus, glib, x11, systemd,
+    # asyncns, sndfile); the daemon is not needed.
+    meson setup build \
+        --prefix=/usr \
+        --libdir=/usr/lib \
+        --buildtype=plain \
+        -D daemon=false \
+        -D client=true \
+        -D man=false \
+        -D tests=disabled \
+        -D doxygen=disabled \
+        -D dbus=enabled \
+        -D glib=enabled \
+        -D systemd=enabled \
+        -D x11=enabled \
+        -D asyncns=enabled \
+        -D tcpwrap=disabled \
+        -D consolekit=disabled \
+        -D elogind=disabled \
+        -D pulsedsp-location='/usr/$LIB/pulseaudio' \
+        -D udevrulesdir=/usr/lib/udev/rules.d \
+        -D bashcompletiondir=no \
+        -D zshcompletiondir=no
+
+    # Build every runtime install target so `meson install --tags runtime`
+    # can run in package(). Meson only rewrites the build-tree RUNPATH
+    # ($ORIGIN/..:XXXXXXXXX) to install_rpath (/usr/lib/pulseaudio) during
+    # installation; copying directly from the build tree leaves libpulse
+    # unable to dlopen its libpulsecommon-17.0.so.
+    ninja -C build \
+        src/libpulsecommon-17.0.so \
+        src/pulse/libpulse.so.0.24.3 \
+        src/pulse/libpulse-simple.so.0.1.1 \
+        src/pulse/libpulse-mainloop-glib.so.0.0.6 \
+        src/utils/pacat \
+        src/utils/pactl \
+        src/utils/pax11publish \
+        src/utils/libpulsedsp.so
+}
+
+package() {
+    # Stage the runtime install so Meson fixes the ELF RUNPATH, then take the
+    # two rebuilt libraries from the staging tree.
+    rm -rf "$srcdir/install"
+    DESTDIR="$srcdir/install" meson install \
+        -C "$srcdir/$_upstream_dir/build" \
+        --no-rebuild \
+        --tags runtime
+
+    tar -xf "$srcdir/libpulse-$pkgver-2-base.pkg" \
+        -C "$pkgdir" \
+        --exclude='.PKGINFO' \
+        --exclude='.BUILDINFO' \
+        --exclude='.MTREE' \
+        --exclude='.INSTALL'
+
+    install -Dm755 \
+        "$srcdir/install/usr/lib/libpulse.so.0.24.3" \
+        "$pkgdir/usr/lib/libpulse.so.0.24.3"
+
+    install -Dm755 \
+        "$srcdir/install/usr/lib/pulseaudio/libpulsecommon-17.0.so" \
+        "$pkgdir/usr/lib/pulseaudio/libpulsecommon-17.0.so"
+}

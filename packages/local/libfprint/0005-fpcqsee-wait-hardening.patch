@@ -1,0 +1,182 @@
+diff --git a/libfprint/drivers/fpcqsee/fpc-qsee-client.c b/libfprint/drivers/fpcqsee/fpc-qsee-client.c
+--- a/libfprint/drivers/fpcqsee/fpc-qsee-client.c
++++ b/libfprint/drivers/fpcqsee/fpc-qsee-client.c
+@@ -6,6 +6,8 @@
+ #include "fpc-qsee-client.h"
+ #include "gatekeeper_client.h"
+ #include "gatekeeper_protocol.h"
++
++#include <glib.h>
+ 
+ #include <endian.h>
+ #include <errno.h>
+@@ -753,8 +755,9 @@
+             ret = -errno;
+             break;
+         }
+-        if (poll_ret == 0)
+-            continue;
++        /* sysfs notify is edge-triggered: an interrupt that arrives between
++         * the count read and poll_wait() would otherwise be missed forever.
++         * Re-read the counter after a poll timeout as well as after wakeup. */
+         ret = read_irq_count_fd(fd, &current);
+         if (ret)
+             break;
+@@ -792,6 +795,27 @@
+     return 0;
+ }
+ 
++/* Finger-presence query that does not rely on the latched finger-lost
++ * status: WAKEUP_SETUP + CAPTURE(wait_for_finger=1) returns status 1 when
++ * no finger is present and 0 (a discarded capture) while a finger is down. */
++static int sensor_probe_finger_state(struct fpc_qsee *ctx,
++                                     int32_t *probe_status)
++{
++    int32_t wake_status = 0;
++    uint32_t detail = 0;
++    int ret;
++
++    ret = sensor_send_status(ctx, FPC_SENSOR_WAKEUP_SETUP, &wake_status);
++    if (ret)
++        return ret;
++    ret = fpc_qsee_sensor_capture(ctx, 1, 0, 0, &detail, probe_status);
++    if (ret)
++        return ret;
++    if (*probe_status < 0)
++        return *probe_status;
++    return 0;
++}
++
+ int fpc_qsee_sensor_wait_finger_lost(struct fpc_qsee *ctx,
+                                      const char *sysfs_node, int timeout_ms)
+ {
+@@ -803,9 +827,12 @@
+         return ret;
+     uint64_t deadline = timeout_ms >= 0 ?
+         monotonic_ms() + (uint64_t)timeout_ms : 0;
++    unsigned int loops = 0;
+ 
+     for (;;) {
+         int32_t status = 0;
++        int32_t probe_status = 0;
++        int probed = 0;
+         if (atomic_load_explicit(&ctx->cancelled, memory_order_relaxed))
+             return -ECANCELED;
+         ret = sensor_send_status(ctx, FPC_SENSOR_FINGER_LOST_WAKEUP_SETUP,
+@@ -815,16 +842,55 @@
+         ret = fpc_qsee_sensor_check_finger_lost(ctx, &status);
+         if (ret)
+             return ret;
++        if ((loops++ % 10) == 0)
++            g_debug ("fpc finger-lost wait: status=%d loops=%u",
++                     status, loops);
+         if (status < 0)
+             return status;
+-        /* fpcenu reports a positive status when the finger is truly gone;
+-         * zero means a finger is still present on the sensor. */
+-        if (status > 0)
+-            return 0;
+-        int timeout = sensor_timeout_remaining(timeout_ms, deadline);
+-        if (timeout == 0 && timeout_ms >= 0)
++        /* CHECK_FINGER_LOST is latched and can report either stale value
++         * after a capture.  Confirm a positive (lifted) result with a real
++         * presence query, and probe periodically while it reports zero. */
++        if (status > 0) {
++            ret = sensor_probe_finger_state (ctx, &probe_status);
++            if (ret)
++                return ret;
++            probed = 1;
++            if (probe_status == 1) {
++                g_debug ("fpc finger-lost wait: capture probe confirms "
++                         "finger gone at loops=%u (cmd1=%d)", loops, status);
++                return 0;
++            }
++            g_debug ("fpc finger-lost wait: cmd1=%d overruled by "
++                     "capture probe=%d at loops=%u",
++                     status, probe_status, loops);
++        }
++        if (!probed && (loops % 2) == 0) {
++            ret = sensor_probe_finger_state (ctx, &probe_status);
++            if (ret)
++                return ret;
++            if (probe_status == 1) {
++                g_debug ("fpc finger-lost wait: capture probe confirms "
++                         "finger gone at loops=%u", loops);
++                return 0;
++            }
++        }
++        int remaining = sensor_timeout_remaining (timeout_ms, deadline);
++        if (remaining == 0 && timeout_ms >= 0)
+             return -ETIMEDOUT;
+-        ret = fpc_qsee_sysfs_wait_irq(ctx, sysfs_node, &count, timeout);
++        /* Finger lift can be missed when it is not a rising edge; re-check
++         * the TA state at least every 100 ms and re-arm, rather than sleeping
++         * forever on one IRQ notification. */
++        int slice = 100;
++        if (remaining >= 0 && remaining < slice)
++            slice = remaining;
++        /* The arm/check commands above can themselves raise IRQ pulses;
++         * re-baseline so they do not turn this into a busy loop. */
++        uint64_t latest = 0;
++        if (fpc_qsee_sysfs_read_irq_count(sysfs_node, &latest) == 0)
++            count = latest;
++        ret = fpc_qsee_sysfs_wait_irq(ctx, sysfs_node, &count, slice);
++        if (ret == -ETIMEDOUT)
++            continue;
+         if (ret)
+             return ret;
+     }
+@@ -881,13 +947,9 @@
+ 
+     uint64_t deadline = timeout_ms >= 0 ?
+         monotonic_ms() + (uint64_t)timeout_ms : 0;
+-    int initial_timeout = sensor_timeout_remaining(timeout_ms, deadline);
+-    ret = fpc_qsee_sensor_wait_finger_lost_wet(ctx, sysfs_node,
+-                                               initial_timeout);
+-    if (ret)
+-        goto restore;
+ 
+     status = 1;
++    unsigned int loops = 0;
+     for (;;) {
+         if (atomic_load_explicit(&ctx->cancelled, memory_order_relaxed)) {
+             ret = -ECANCELED;
+@@ -898,22 +960,30 @@
+             ret = -ETIMEDOUT;
+             break;
+         }
+-        ret = fpc_qsee_sensor_wait_finger_down(ctx, sysfs_node, timeout);
++        /* The sensor needs a fresh WAKEUP_SETUP immediately before each
++         * CAPTURE command.  Waiting on the kernel irq_count here was fooled
++         * by the setup's own interrupt pulse, and inserting a finger-lost
++         * query between setup and capture cleared the finger-down flag.
++         * Pair setup+capture directly and let status 1 mean "no finger yet". */
++        int32_t wake_status = 0;
++        ret = sensor_send_status(ctx, FPC_SENSOR_WAKEUP_SETUP,
++                                 &wake_status);
+         if (ret)
+             break;
+         ret = fpc_qsee_sensor_capture(ctx, 1, 0, 0, capture_detail,
+                                       &status);
+         if (ret)
+             break;
+-        /* Status 1 means the finger-down flag was not set yet; re-arm and
+-         * wait for the next IRQ edge.  Zero is a captured image; other
+-         * positive statuses are image-quality results for the caller. */
++        if ((loops++ % 50) == 0)
++            g_debug ("fpc capture wait: status=%d loops=%u",
++                     status, loops);
++        /* Zero is a captured image; other positive statuses are
++         * image-quality results for the caller. */
+         if (status != 1)
+             break;
+-        /* Re-arming can itself produce an IRQ with no finger present.
+-         * Status 1 is still waiting, not an image-quality retry. Keep it
+-         * inside the acquisition loop and avoid a tight SCM/IRQ spin. */
+-        const struct timespec backoff = { .tv_nsec = 20000000 };
++        /* 20 Hz is plenty for a human touch and avoids hammering the TA
++         * (which drove CPU and the fprintd temperature model up). */
++        const struct timespec backoff = { .tv_nsec = 50000000 };
+         (void)nanosleep(&backoff, NULL);
+     }
+ 

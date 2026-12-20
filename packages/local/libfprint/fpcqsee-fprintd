@@ -1,0 +1,24 @@
+#!/bin/sh
+# fpcenu bio init belongs to the TA/daemon lifetime, not each client claim.
+set -eu
+for node in /sys/bus/platform/drivers/fpc_qsee_hw/*; do
+    [ -f "$node/firmware_name" ] || continue
+    [ "$(cat "$node/firmware_name")" = fpcenu ] || continue
+    # The previous daemon or a diagnostic client may have initialized the TA.
+    # A fresh TA is required before the new daemon's one-time constructor.
+    # Restarting the loader can transiently return errno=22 while the old
+    # session is still being released; retry instead of failing fprintd.
+    attempt=0
+    while [ "$attempt" -lt 10 ]; do
+        if /usr/bin/systemctl restart qsee-app-loader@fpcenu.service; then
+            break
+        fi
+        attempt=$((attempt + 1))
+        sleep 1
+    done
+    if [ "$attempt" -ge 10 ]; then
+        echo "fpcqsee-fprintd: loader restart failed after retries; continuing" >&2
+    fi
+    exec /usr/lib/fprintd --no-timeout "$@"
+done
+exec /usr/lib/fprintd "$@"

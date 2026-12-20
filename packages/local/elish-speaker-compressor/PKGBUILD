@@ -1,0 +1,32 @@
+# LADSPA stereo compressor/limiter and WirePlumber filter-graph rule from the
+# arch4elish speaker stack.  Attached only to the real hardware Speaker sink.
+pkgname=elish-speaker-compressor
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="elish LADSPA speaker compressor/limiter and WirePlumber rule"
+arch=('aarch64')
+url="https://github.com/NekoMake/arch4elish"
+license=('MIT')
+depends=('glibc')
+makedepends=('gcc')
+source=('elish-speaker-compressor.c'
+        '99-elish-speaker-compressor.conf'
+        'LICENSE')
+sha256sums=('744e404276dc95099b16ff79672c409486b1bc4dc3d8addbcd8b1b1dfe7723b4'
+            'eb2751a92758488ee7c3c0fe0613957b04d62e81fb8575bcae67fd7c7814a6aa'
+            'ffbfddbc11e329d66e34e7c51be3e7fec245383d7b97a9ea158a0929fc604f6f')
+
+build() {
+  cd "$srcdir"
+  gcc -O2 -fPIC -shared -o elish-speaker-compressor.so \
+    elish-speaker-compressor.c -lm
+}
+
+package() {
+  install -Dm755 "$srcdir/elish-speaker-compressor.so" \
+    "$pkgdir/usr/lib/ladspa/elish-speaker-compressor.so"
+  install -Dm644 "$srcdir/99-elish-speaker-compressor.conf" \
+    "$pkgdir/etc/wireplumber/wireplumber.conf.d/99-elish-speaker-compressor.conf"
+  install -Dm644 "$srcdir/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

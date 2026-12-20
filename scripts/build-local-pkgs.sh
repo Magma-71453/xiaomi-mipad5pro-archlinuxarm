@@ -24,10 +24,27 @@ install -m0644 "$REPO_ROOT/configs/makepkg/90-elish.conf" \
     "$CHROOT/etc/makepkg.conf.d/90-elish.conf"
 
 pkgs=("$@")
-[ ${#pkgs[@]} -gt 0 ] || pkgs=(libssc iio-sensor-proxy libgtop elish-charge-control)
+[ ${#pkgs[@]} -gt 0 ] || pkgs=(libssc iio-sensor-proxy libgtop elish-charge-control \
+    qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse \
+    wireplumber libpulse)
+
+# Stage the official Arch package that a local rebuild replaces (only the
+# patched shared objects are replaced; metadata and file lists stay identical).
+# Prefer the rootfs package cache and fall back to the drzee repository; the
+# PKGBUILD sha256sums bind exactly these bytes.
+stage_base_pkg() {
+    local dest=$1 file=$2
+    [ -f "$dest" ] && return 0
+    if [ -f "$REPO_ROOT/.build/pkg/$file" ]; then
+        cp -- "$REPO_ROOT/.build/pkg/$file" "$dest"
+        return 0
+    fi
+    curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 180 \
+        -o "$dest" "https://arch-linux-repo.drzee.net/arch/extra/os/aarch64/$file"
+}
 
 fetch_source() {
-    local name=$1 pkgver=$2 work=$3 tarball url
+    local name=$1 pkgver=$2 work=$3 commit=${4:-} tarball='' url=''
     case "$name" in
         libssc)
             tarball="$work/libssc-$pkgver.tar.gz"
@@ -43,15 +60,50 @@ fetch_source() {
             ;;
         mesa-turnip-git)
             # The Mesa commit is not pkgver: read the full SHA pinned in the PKGBUILD.
-            [ -n "${4:-}" ] || { echo "error: mesa-turnip-git needs _commit in its PKGBUILD" >&2; return 1; }
-            tarball="$work/mesa-$4.tar.gz"
-            url="https://gitlab.freedesktop.org/mesa/mesa/-/archive/$4/mesa-$4.tar.gz"
+            [ -n "$commit" ] || { echo "error: mesa-turnip-git needs _commit in its PKGBUILD" >&2; return 1; }
+            tarball="$work/mesa-$commit.tar.gz"
+            url="https://gitlab.freedesktop.org/mesa/mesa/-/archive/$commit/mesa-$commit.tar.gz"
+            ;;
+        qsee-supplicant)
+            tarball="$work/qsee-supplicant-$pkgver.tar.gz"
+            url="https://github.com/wrobelda/qsee-supplicant/archive/refs/tags/v$pkgver.tar.gz"
+            ;;
+        libfprint)
+            [ -n "$commit" ] || { echo "error: libfprint needs _commit in its PKGBUILD" >&2; return 1; }
+            tarball="$work/libfprint-$commit.tar.gz"
+            url="https://github.com/wrobelda/libfprint/archive/$commit.tar.gz"
+            ;;
+        elish-speaker-compressor)
+            return 0
+            ;;
+        pipewire-pulse)
+            tarball="$work/pipewire-$pkgver.tar.gz"
+            url="https://gitlab.freedesktop.org/pipewire/pipewire/-/archive/$pkgver/pipewire-$pkgver.tar.gz"
+            ;;
+        wireplumber)
+            tarball="$work/wireplumber-$pkgver.tar.gz"
+            url="https://gitlab.freedesktop.org/pipewire/wireplumber/-/archive/$pkgver/wireplumber-$pkgver.tar.gz"
+            ;;
+        libpulse)
+            tarball="$work/pulseaudio-$pkgver.tar.gz"
+            url="https://gitlab.freedesktop.org/pulseaudio/pulseaudio/-/archive/77d25a1e613095bdf87a1d13b65e7c330565077a/pulseaudio-77d25a1e613095bdf87a1d13b65e7c330565077a.tar.gz"
             ;;
         *)
             return 0
             ;;
     esac
     [ -f "$tarball" ] || curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 180 -o "$tarball" "$url"
+    case "$name" in
+        pipewire-pulse)
+            stage_base_pkg "$work/pipewire-pulse-$pkgver-1-base.pkg" \
+                "pipewire-pulse-1:$pkgver-1-aarch64.pkg.tar.zst" ;;
+        wireplumber)
+            stage_base_pkg "$work/wireplumber-$pkgver-1-base.pkg" \
+                "wireplumber-$pkgver-1-aarch64.pkg.tar.zst" ;;
+        libpulse)
+            stage_base_pkg "$work/libpulse-$pkgver-2-base.pkg" \
+                "libpulse-$pkgver-2-aarch64.pkg.tar.zst" ;;
+    esac
 }
 
 for name in "${pkgs[@]}"; do

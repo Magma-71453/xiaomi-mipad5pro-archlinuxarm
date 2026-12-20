@@ -1,0 +1,98 @@
+# Local rebuild of Arch Linux ARM wireplumber 0.5.21-1 with the elish
+# piecewise volume mapping (10% -> 0.5*0.1^1.5 ~= -36 dB, 25% -> 0.0625 = -24 dB,
+# 50% -> 0.25 = -12 dB, 100% -> 1 = 0 dB).
+#
+# The official package is kept as a base so the installed file list and
+# metadata stay identical; only libwireplumber-module-mixer-api.so is rebuilt
+# from the pinned upstream source. The base package archive is a local build
+# input excluded from Git.
+
+_mode=host
+pkgname=wireplumber
+pkgver=0.5.21
+pkgrel=3
+pkgdesc="Session / policy manager implementation for PipeWire (elish quadratic volume scale)"
+url="https://pipewire.pages.freedesktop.org/wireplumber/"
+arch=(aarch64)
+license=(MIT)
+conflicts=(pipewire-media-session)
+provides=(pipewire-session-manager)
+depends=(
+    'libwireplumber=0.5.21-1'
+    glibc
+    libgcc
+    'libglib-2.0.so=0-64'
+    'libgobject-2.0.so=0-64'
+    'libgio-2.0.so=0-64'
+    libpipewire
+    'libpipewire-0.3.so=0-64'
+    'libsystemd.so=0-64'
+    lua
+    pipewire
+    systemd-libs
+)
+optdepends=(
+    'wireplumber-docs: Documentation'
+    'wireplumber-system-services: System daemon (not recommended)'
+)
+makedepends=(
+    meson
+    ninja
+    glib2-devel
+    libpipewire
+    lua
+)
+install=wireplumber.install
+source=(
+    "wireplumber-$pkgver.tar.gz"
+    "0001-mixer-api-quadratic-volume-scale.patch"
+    "wireplumber-$pkgver-1-base.pkg"
+)
+noextract=(
+    "wireplumber-$pkgver-1-base.pkg"
+)
+sha256sums=(
+    '163f8e49725a1d442c7223799fad4764b1e07b18fd8218d6a4f9b2ac3096f844'
+    '756b3eb2060ac1a0ca02d36be4c2bb711b4dda2b154c4878eeb44401126c64c5'
+    '923e5b52ec9bdec021204777a85ec2d7d3aec66f5bf6bbbf1fa4c63a86242da5'
+)
+
+prepare() {
+    cd "wireplumber-$pkgver"
+    patch -Np1 -i "$srcdir/0001-mixer-api-quadratic-volume-scale.patch"
+}
+
+build() {
+    cd "wireplumber-$pkgver"
+
+    # Build only the mixer-api module. The historic "cubic" enum is kept for
+    # config compatibility and now implements the quadratic mapping.
+    meson setup build \
+        --prefix=/usr \
+        --libdir=/usr/lib \
+        --buildtype=plain \
+        -D doc=disabled \
+        -D introspection=disabled \
+        -D tests=false \
+        -D dbus-tests=false \
+        -D system-lua=true \
+        -D systemd=disabled \
+        -D elogind=disabled \
+        -D systemd-system-service=false \
+        -D systemd-user-service=false
+
+    ninja -C build modules/libwireplumber-module-mixer-api.so
+}
+
+package() {
+    tar -xf "$srcdir/wireplumber-$pkgver-1-base.pkg" \
+        -C "$pkgdir" \
+        --exclude='.PKGINFO' \
+        --exclude='.BUILDINFO' \
+        --exclude='.MTREE' \
+        --exclude='.INSTALL'
+
+    install -Dm755 \
+        "$srcdir/wireplumber-$pkgver/build/modules/libwireplumber-module-mixer-api.so" \
+        "$pkgdir/usr/lib/wireplumber-0.5/libwireplumber-module-mixer-api.so"
+}
