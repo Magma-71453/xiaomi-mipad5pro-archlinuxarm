@@ -122,11 +122,11 @@ and point their `devicetree` lines at the panel's DTB.
 
 Host-side checks:
 
-- `scripts/build-kernel.sh`: all 25 patches apply at `--fuzz=0` to a fresh
+- `scripts/build-kernel.sh`: all 27 patches apply at `--fuzz=0` to a fresh
   7.3.8 extraction (patchset
-  `c4b7c91ab085921dd9a4999100e9aa0bd483a47670e807b0d94386211ec7cd7f`);
-  four DTBs build; the 23 `config-requirements` hold; checkpatch is 23
-  findings, 23 baselined, 0 new, 0 stale; binding/DTB schema gates are run
+  `62f0dfeae0259e12baa9e4ebef9463b146f63a846d016fa65d660abfc3f456a3`);
+  four DTBs build; the 28 `config-requirements` hold; checkpatch is 28
+  findings, 28 baselined, 0 new, 0 stale; binding/DTB schema gates are run
   with baselines.
 - `scripts/build-local-pkgs.sh`: `linux-elish`/`linux-elish-headers`
   7.3.8-15 (four DTBs; FPC DTB `interrupts = <0x17 0x03>`),

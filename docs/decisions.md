@@ -16,6 +16,7 @@ current pipeline are kept here.
 | D-021 | Boot critical path: BT address/autoconnect units are timer-triggered, systemd-boot menu timeout is 3 s for manual Debug Mode selection (amended 2026-12-18; originally 1 s), U-Boot `BOOTDELAY=0`, and `alsa-restore`/`archlinux-keyring-wkd-sync` are masked | `elish-bt-*.timer`, `scripts/make-esp-image.sh`, `configs/uboot/elish.config`, `scripts/build-rootfs.sh` |
 | D-022 | Kernel basis moves to `elish-7.3.8` (mainline v7.3.8 + fork sm8250-7.3.0 delta); HDR helper uses the atomic commit passed to `atomic_begin` | `scripts/build-kernel.sh`, `packages/local/linux-elish/PKGBUILD`, `configs/kernel/patches/0006` |
 | D-023 | SM8250 compile profile (`configs/makepkg/90-elish.conf`, ThinLTO fragment, `KCFLAGS=-mtune=cortex-a77`) and the GPG-signed thirteen-package `[elish]` pacman repository on `pacman-latest` | `configs/makepkg/90-elish.conf`, `configs/kernel/fragments/95-elish-thinlto.config`, `scripts/build-kernel.sh`, `.github/workflows/publish-pacman.yml`, `scripts/publish-pacman-repo.sh` |
+| D-024 | Airoha AG3335 GNSS on QUP0 SE5 with a panel-independent DT, `drivers/misc` power driver, GeoClue NMEA Unix socket and nonvolatile-write confirmation gate | `configs/kernel/patches/0026`–`0027`, `packages/local/elish-airoha-gnss`, `configs/rootfs/etc/geoclue/conf.d/50-airoha-gps.conf`, `docs/gps.md` |
 
 ## D-009: a single gated `erase dtbo_b`, and a strict flash whitelist
 
@@ -363,3 +364,54 @@ upload. Because ThinLTO changes the kernel image globally, it must be validated
 with a fresh full-flash boot, audio/display/suspend checks before the profile is
 considered device-verified. On-device `pacman -Sy`/install from `pacman-latest`
 was not performed in the 2026-12-19 verification.
+
+
+## D-024: Airoha AG3335 GNSS (QUP0 SE5) and GeoClue NMEA socket
+
+**Status:** implemented, host-verified and device-verified 2026-12-21 on
+`linux-elish 7.3.8-18` (PM8150 GPIO3 clock applied automatically, daemon and
+NMEA socket active at boot; GeoClue consumes the socket when GNOME Location
+Services are enabled).
+
+**Context.** The Wi-Fi elish has no MPSS baseband or SDX55 modem. LineageOS
+device files and downstream DTS identify an Airoha AG3335 on QUP0 SE5
+(`uart5`/0x994000): four-wire UART GPIO12–15, GPIO46 LDO, GPIO158 chip
+enable, and proprietary firmware loaded by the vendor anld stack. The mainline
+sm8250 tree has no `uart5` node and no Airoha power driver; GeoClue 2.8.2
+supports `[network-nmea] nmea-socket` and `/etc/geoclue/conf.d/`.
+
+**Decision.**
+
+- Add `uart5: serial@994000`, `qup_uart5_default` and
+  `serial1 = &uart5` so the receiver is `/dev/ttyHS1`; keep Bluetooth on
+  `uart6`/`ttyHS0`. Enable the GPS DT in
+  `sm8250-xiaomi-elish-common.dtsi` so all four elish DTBs (CSOT/BOE x
+  Goodix/FPC) carry it; CSOT and BOE remain separate three-entry ESP images.
+- Provide `/dev/airoha_gps` through a mainline-style driver in
+  `drivers/misc/airoha_gps.c`, not `drivers/gnss/`: `drivers/Makefile`
+  descends into `drivers/gnss/` only for `CONFIG_GNSS=y`, while elish uses
+  `CONFIG_GNSS=m` (B-219). Keep the vendor ioctl numbers (0xc0ad/0xc0ae/
+  0xc0af) so probe/download tools share one interface; GPIO46/GPIO158 follow
+  the downstream active-high sequence. Apply `gps_clk_default` on PM8150
+  GPIO3 (`function = "func1"`, `output-low`, `bias-disable`,
+  `power-source = <0>`) through `pinctrl-0` on the `airoha-gps` node; without
+  that clock the GNSS firmware jumps but stays silent (B-220).
+- Ship `elish-airoha-gnss` as a default local package: `--daemon` opens
+  `/dev/ttyHS1` at 921600, sends `$PAIR382,1*2E` (sleep-lock wake) and
+  `$PAIR002*38` (GNSS subsystem power-on), validates/filters standard NMEA and
+  serves `/run/elish-airoha-gnss/nmea.sock`;
+  `--probe` and `--no-write` are non-destructive diagnostics;
+  `--provision` requires `--confirm-write` before any nonvolatile GNSS
+  flash write. Configure GeoClue's `[network-nmea]` drop-in and enable the
+  service with a suspend/resume hook.
+- Never commit Airoha firmware or vendor blobs. Stage them from the user's own
+  Android vendor partition or an ignored local mirror under
+  `/usr/lib/firmware/airoha/`; the tests and CI do not fetch or publish
+  proprietary GNSS firmware.
+
+**Consequences.** GPS becomes panel- and fingerprint-independent for all elish
+variants, Bluetooth on `ttyHS0` is untouched, and an unprogrammed AG3335
+degrades to a visible service error rather than blocking GNOME. A nonvolatile
+GNSS flash write stays an explicit, user-approved maintenance action; the
+current device's `super` partition is LVM-backed so `vendor_a` cannot be
+used as a firmware source (local test blobs came from the ignored build tree).

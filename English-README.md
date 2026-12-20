@@ -317,6 +317,7 @@ Every other maintenance action updates the affected files only — never reparti
 | [docs/device-verification.md](docs/device-verification.md) | Device verification record |
 | [docs/audio.md](docs/audio.md) | Speaker/microphone kernel patches, UCM gain, compressor and volume curve |
 | [docs/fingerprint.md](docs/fingerprint.md) | Goodix/FPC fingerprint kernel, packages, firmware and test procedure |
+| [docs/gps.md](docs/gps.md) | Airoha AG3335 GPS kernel/UART, firmware handling, service and GeoClue integration |
 | [docs/decisions.md](docs/decisions.md) | Technical decisions and their reasoning |
 | [bug.md](bug.md) | Known issues and the defect ledger |
 

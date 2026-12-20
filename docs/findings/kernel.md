@@ -141,6 +141,31 @@ extraction all 25 patches apply at `--fuzz=0` (patchset
 `DT_SCHEMA_FILES`), and `--dtbs-check` reported 80 findings, 80 baselined
 (20 per DTB), 0 new, 0 stale.
 
+The 2026-12-21 GPS port expands the series to 27 patches (`0026`–`0027`):
+`0026-gnss-airoha-gps-power.patch` adds `drivers/misc/airoha_gps.c` and
+the `airoha,ag3335-gps.yaml` binding; `0027-elish-airoha-gps-dts.patch`
+adds `uart5@994000`, `qup_uart5_default`, `serial1 = &uart5` and the
+`airoha-gps` node to the shared elish DTSI. The driver was originally
+placed under `drivers/gnss`; because `drivers/Makefile` descends into
+that directory only for `CONFIG_GNSS=y` while elish keeps `CONFIG_GNSS=m`,
+it was not linked into the 7.3.8-16 kernel even though `/proc/config.gz`
+reported `CONFIG_AIROHA_GPS=y` (B-219). It now lives under `drivers/misc`
+and is built into 7.3.8-17; patch 0027 was then extended with the PM8150
+GPIO3 `gps_clk_default` pinctrl state (`func1`, `output-low`, `bias-disable`,
+`power-source = <0>`) referenced from the `airoha-gps` node, fixing the silent
+GNSS firmware in 7.3.8-18 (B-220), device-verified on the CSOT unit after the
+7.3.8-18 reboot (docs/gps.md). On a fresh 7.3.8 extraction all 27 patches apply at
+`--fuzz=0` (patchset `62f0dfeae0259e12baa9e4ebef9463b146f63a846d016fa65d660abfc3f456a3`); checkpatch reports 28 findings, 28
+baselined, 0 new, 0 stale; dt-binding check passes; `--dtbs-check` reports
+80 findings, 80 baselined, 0 new, 0 stale (the new root node shifted the
+fuel-gauge phandle byte strings from F/G to G/H, refreshed in
+`configs/kernel/dtbs-check-baseline.txt`); 28 config requirements hold and
+the Image sha256 is `42a537e18abac6ffac5d82c9068091687a9c4699cc0f56e3ae95852f0933ffd2`. The
+rebuilt 7.3.8-18 DTBs carry `gps_clk_default` as the `airoha-gps`
+`pinctrl-0` phandle (CSOT FPC DTB sha256
+`4231468d1c41177c8b362f375909f30c60afb8cc6a9afebbea59d2f9756e2bc7`); the
+dtbs_check baseline stayed 80/80 with 0 new and 0 stale.
+
 ## Device status (2026-12-17)
 
 On the CSOT unit, the rebuilt 7.3.8 package (`linux-elish` `586b9f48…`, Image

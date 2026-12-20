@@ -2229,6 +2229,119 @@ on 2026-12-20 (backup `/root/boot-loader-backup-20261220-232409`; no reboot).
   `sm8250-xiaomi-elish-csot-fpc.dtb`, and the previous 12-entry loader was backed
   up to `/root/boot-loader-backup-20261220-232409`; no reboot was performed.
 
+### B-218 — GPS/GNSS absent (Airoha AG3335 on QUP0 SE5)
+
+**Status:** fixed — device-verified on 7.3.8-18 (2026-12-21).
+
+- Symptom: the elish image exposed no GPS serial port, power control or
+  location source; the only HS UART was Bluetooth (`ttyHS0`). The untested
+  GNSS chip booted into BROM and had no usable firmware in its own 4 MiB SPI
+  flash.
+- Root cause: mainline `sm8250.dtsi` had no `uart5` node or pinctrl state
+  for `0x994000`, the elish DTS had no Airoha power/enable or PMIC clock
+  node, and no userspace service read NMEA or fed GeoClue. LineageOS `elish`
+  vendor files identify an Airoha AG3335 on `ttyHS1`; downstream DTS enables
+  `&qupv3_se5_4uart`, and downstream `airoha_gps_driver.c` uses GPIO46
+  (`gps-ldo`) and GPIO158 (enable) through `/dev/airoha_gps`.
+- Fix: patches `0026-gnss-airoha-gps-power.patch` (mainline-style power
+  driver in `drivers/misc/airoha_gps.c` + DT binding) and
+  `0027-elish-airoha-gps-dts.patch` (`uart5`/`qup_uart5_default`,
+  `serial1 = &uart5`, `airoha-gps` node, PM8150 GPIO3 `gps_clk_default`),
+  fragment `96-gps-airoha.config`, local package `elish-airoha-gnss`
+  1.0.0-1 (daemon/probe/no-write/provision with explicit `--confirm-write`
+  and 921600-baud PAIR382/PAIR002 initialization, systemd unit and sleep
+  hook), GeoClue `[network-nmea]` socket drop-in, rootfs/CI package lists,
+  tests and docs/gps.md.
+- Verification: `tests/test-gps-airoha.sh` passes (daemon wake/power-on
+  handshake, standard-NMEA forwarding and proprietary-line drop, timeout
+  preview, probe, no-write BROM/DA handshake and 18-byte flash report,
+  `--provision` protocol/4 KiB padding/checksums, provision refusal without
+  confirmation); checkpatch 28/28 baseline (0 new), dt-binding check,
+  dtbs_check 80/80 (0 new/0 stale), 28 config requirements, all 27 patches
+  apply at `--fuzz=0` on a fresh 7.3.8 extraction (patchset
+  `62f0dfeae0259e12baa9e4ebef9463b146f63a846d016fa65d660abfc3f456a3`), and
+  14-package local cache provenance passes. Device: 7.3.8-16 booted
+  `ttyHS1`/GPIO12–15 but lacked `/dev/airoha_gps` (B-219); 7.3.8-17 booted
+  with the driver bound (B-219 verified). `--no-write` proved the BROM/DA
+  path and reported `manufacturer=00ef device=0060/0016 mount=00000000
+  base=08000000 size=00400000`; with explicit user approval
+  `--provision --format --confirm-write` wrote partition table, bootloader,
+  firmware and config. Bootloader logs and `$PAIR021,AG3335M_V1.3.0...`
+  appeared at 921600, then NMEA stayed silent until the missing PM8150 GPIO3
+  clock state was supplied live (B-220). With that clock, `$PAIR382,1*2E`
+  + `$PAIR002*38` produced a clean `$GNGGA`/`$GNRMC`/... no-fix stream on
+  `/run/elish-airoha-gnss/nmea.sock` while the service stayed active.
+  `linux-elish` 7.3.8-18 with permanent `gps_clk_default` then passed the
+  post-reboot check (2026-12-21): PM8150 `gpio3` reads back
+  `out low func1 vin-0 no pull` automatically; the enabled service is active
+  from boot at 921600 and serves `$GNGGA`/`$GNRMC`/... on the NMEA socket;
+  stop removes the socket and drives GPIO46/158 low, start restores them and
+  the stream; standalone `--probe` reports NMEA at 921600 and exits 0;
+  `bluetooth`/`hci0`, NetworkManager and GDM stay active with zero failed
+  units; with GNOME Location Services temporarily enabled, GeoClue logged a
+  client connection to the socket (the default setting is off and was
+  restored after the test). B-220 records the clock root cause.
+
+### B-219 — Airoha GPS driver not linked when placed under drivers/gnss
+
+**Status:** fixed — device-verified on 7.3.8-17 (2026-12-21).
+
+- Symptom: after installing 7.3.8-16 and rebooting, `/dev/ttyHS1` existed and
+  the DTB contained `airoha-gps`, but `/dev/airoha_gps` did not, no
+  `airoha_gps` driver was registered, and the platform device stayed
+  unbound.
+- Root cause: patch 0026 placed `airoha_gps.o` under `drivers/gnss` while
+  `drivers/Makefile` descends into `drivers/gnss/` only for
+  `obj-$(CONFIG_GNSS)`; elish keeps `CONFIG_GNSS=m`, so the
+  `CONFIG_AIROHA_GPS=y` object was never built or linked even though
+  `/proc/config.gz` reported it enabled.
+- Fix: move the driver and its Kconfig/Makefile wiring to `drivers/misc`
+  (always descended), update the build-kernel guard and bump
+  `linux-elish` to 7.3.8-17.
+- Verification: patch 0026 applies at `--fuzz=0` and builds under
+  `drivers/misc`. On the 7.3.8-17 boot (2026-12-21): `/dev/airoha_gps`
+  exists (`crw------- 1 root root 10,263`),
+  `/sys/bus/platform/devices/airoha-gps/driver -> airoha_gps`, dmesg logs
+  `airoha_gps airoha-gps: Airoha AG3335 GPS power controller ready`;
+  `/dev/ttyHS1` is the GNSS UART; `998000.serial` registers `ttyHS0` for the
+  serdev Bluetooth path, `hci0` is present and `bluetooth` is active.
+
+### B-220 — GNSS firmware silent after bootloader jump without PM8150 GPIO3 clock
+
+**Status:** fixed — device-verified on 7.3.8-18 (2026-12-21); live-clock
+workaround had been verified on 7.3.8-17 the same day.
+
+- Symptom: after GNSS flash provisioning, the bootloader ran at 921600 and
+  logged `Jump to addr 0x8013000`, but `gnss_demo.bin` produced no NMEA and
+  ignored UART commands; the chip was silent.
+- Root cause: downstream `elish-sm8250.dtsi` gives its `bcm4775` node
+  `pinctrl-0 = <&gps_clk_default>`; that state configures PM8150 GPIO3 as
+  `function = "func1"`, `output-low`, `bias-disable`, `power-source = <0>`
+  to supply the GNSS clock. Mainline elish DTS did not configure PM8150
+  GPIO3, leaving it `normal/input/low`; the GNSS firmware did not start its
+  DSP/RF/core and stayed silent.
+- Fix: patch 0027 adds `gps_clk_default: gps-clk-default-state` under
+  `&pm8150_gpios` and `pinctrl-names = "default";` /
+  `pinctrl-0 = <&gps_clk_default>;` on the `airoha-gps` node; the driver core
+  applies it at probe. `elish-airoha-gnss` now opens 921600 baud and sends
+  `$PAIR382,1*2E` (sleep-lock wake) followed by `$PAIR002*38` (GNSS
+  subsystem power-on).
+- Verification: with PM8150 GPIO3 set live to `func1` + output-low on
+  7.3.8-17, the GNSS firmware immediately emitted its boot banner
+  (`$PAIR021,AG3335M_V1.3.0.tms_1_20210628,...`); after `$PAIR382` ack
+  (`$PAIR001,382,0`) and `$PAIR002` completion (`$PAIR001,002,0`), standard
+  NMEA (`$GNGGA`, `$GNRMC`, `$GNGLL`, `$GNGSA`, `$GSV`, `$GNVTG`, `$GNZDA`)
+  streamed once per second and the daemon served clean NMEA on
+  `/run/elish-airoha-gnss/nmea.sock` while filtering proprietary
+  `$DACFOC_info`/`$PAIR` lines. The new DTB (all four variants) contains
+  `gps_clk_default` as `pinctrl-0` phandle. After the 7.3.8-18 reboot,
+  `/sys/kernel/debug/gpio` shows PM8150 `gpio3 : out low func1 vin-0 no pull`
+  without any helper; `elish-airoha-gnss.service` is enabled/active from boot
+  and delivers clean NMEA on `/run/elish-airoha-gnss/nmea.sock`; the
+  non-destructive `--probe` exits 0 with NMEA at 921600; GeoClue connects to
+  the socket once GNOME Location Services are enabled. See
+  `docs/device-verification.md`.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |

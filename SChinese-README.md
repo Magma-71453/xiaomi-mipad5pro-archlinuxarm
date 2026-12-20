@@ -317,6 +317,7 @@ sudo pacman -Q linux-elish linux-elish-headers
 | [docs/device-verification.md](docs/device-verification.md) | 实机验证记录                         |
 | [docs/audio.md](docs/audio.md)                             | 扬声器/麦克风内核补丁、UCM 增益、压缩与音量曲线 |
 | [docs/fingerprint.md](docs/fingerprint.md)                 | Goodix/FPC 指纹内核、软件包、固件与测试流程 |
+| [docs/gps.md](docs/gps.md)                                 | Airoha AG3335 GPS 内核/UART、固件处理、服务与 GeoClue 接入 |
 | [docs/decisions.md](docs/decisions.md)                     | 技术决策及设计依据                   |
 | [bug.md](bug.md)                                           | 已知问题与缺陷记录                   |
 

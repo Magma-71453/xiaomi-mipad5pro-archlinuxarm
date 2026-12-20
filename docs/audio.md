@@ -28,12 +28,12 @@ protection path and do not raise the fixed UCM gain "to be safe".
 
 ## The kernel patch series
 
-`scripts/build-kernel.sh` applies `0001`–`0025` in filename order with
+`scripts/build-kernel.sh` applies `0001`–`0027` in filename order with
 `-p1 --fuzz=0` to a fresh 7.3.8 extraction (current patchset digest
-`c4b7c91ab085921dd9a4999100e9aa0bd483a47670e807b0d94386211ec7cd7f`).
+`62f0dfeae0259e12baa9e4ebef9463b146f63a846d016fa65d660abfc3f456a3`).
 `0003`/`0004`/`0008`–`0011` cover camera, `0005`–`0007` display/HDR,
 `0012`–`0016` fastrpc/charging, `0017`–`0021` the speaker fixes below, and
-`0022`–`0025` fingerprint support (see [fingerprint.md](fingerprint.md)).
+`0022`–`0025` fingerprint support (see [fingerprint.md](fingerprint.md)); `0026`–`0027` add Airoha GPS power/UART DT support (see [gps.md](gps.md)).
 
 | Patch | Purpose |
 |---|---|
@@ -123,7 +123,7 @@ arecord -f S16_LE -r 48000 -c 2 -d 5 /tmp/elish-mic.wav && aplay /tmp/elish-mic.
 
 | Check | Criterion | State |
 |---|---|---|
-| Kernel build | 25 patches apply at fuzz 0; 4 DTBs; 23 config requirements; 2 pre-existing warnings in untouched upstream `qcom_fg.c` (0 in patched files / W=1 gate) | host pass 2026-12-20 |
+| Kernel build | 27 patches apply at fuzz 0; 4 DTBs; 28 config requirements; 2 pre-existing warnings in untouched upstream `qcom_fg.c` (0 in patched files / W=1 gate) | host pass 2026-12-20 |
 | Live install | packages 7.3.8-15 (FPC dual-edge DTB follow-up; audio patches unchanged), compressor 0.1.0-1, pipewire-pulse 1:1.6.12-4, wireplumber 0.5.21-3, libpulse -5, UCM/compressor rule synced; hashes/modes verified | installed 2026-12-20; user reported louder volume; full audio checklist pending |
 | UCM fixed gain | 8 × `Digital=800`, 8 × `Analog=20`, DSP preload/DRE on, source DSP | host test pass; device readback pending |
 | dmesg speaker path | no `Enable(0) failed: -110` and no `Wake failed, re-enter hibernate: -42` at boot/play; PUP/PLL state healthy | pending device |

@@ -1084,6 +1084,108 @@ removed; `fprintd-list elish` lists `left-index-finger`. The final install
 was verified without a further reboot; a post-reboot verify and cold-boot
 re-enrollment retest remain recommended. Goodix remains pending.
 
+## 2026-12-21 Airoha AG3335 GNSS bring-up (B-218–B-220)
+
+Host gates:
+
+- 27-patch series applies at `--fuzz=0` on a fresh pinned 7.3.8 extraction;
+  patchset `62f0dfeae0259e12baa9e4ebef9463b146f63a846d016fa65d660abfc3f456a3`.
+- checkpatch 28 findings / 28 baselined (0 new, 0 stale); dt-binding check
+  passes; dtbs_check 80 findings / 80 baselined (0 new, 0 stale); 28
+  `config-requirements` hold; Image sha256 unchanged
+  `42a537e18abac6ffac5d82c9068091687a9c4699cc0f56e3ae95852f0933ffd2`; the
+  four DTBs were rebuilt (CSOT FPC sha256
+  `4231468d1c41177c8b362f375909f30c60afb8cc6a9afebbea59d2f9756e2bc7`).
+- `tests/test-gps-airoha.sh` passes all PTY/static checks;
+  `tests/run.sh` passes `9 step(s), 0 failed`. `elish-airoha-gnss 1.0.0-1`
+  built in the aarch64 chroot; local package cache and provenance checks pass.
+
+Device observations (CSOT unit):
+
+- 7.3.8-16 boot: `994000.serial: ttyHS1` appeared, pinctrl GPIO12–15 moved
+  to `qup5`, `ttyHS0` (Bluetooth) stayed `998000.serial`, and all four DTBs
+  carried the `airoha-gps`/UART nodes. `/dev/airoha_gps` was absent and
+  `/sys/bus/platform/devices/airoha-gps/driver` did not exist (B-219).
+- 7.3.8-17 boot: `airoha_gps` bound, `/dev/airoha_gps` was created, and
+  dmesg logged `airoha_gps airoha-gps: Airoha AG3335 GPS power controller
+  ready`. A short raw capture on `/dev/ttyHS1` at 115200/921600 showed the
+  AG3335 BROM banner and `Leaving the BROM`; the chip had no usable
+  firmware in its own flash.
+- `--no-write` verified the BROM/DA protocol against the live receiver:
+  DA upload, 4-byte complement challenge (`c0 0c 3f f3`), DA baud switch to
+  921600, and the 18-byte flash report
+  `manufacturer=00ef device=0060/0016 mount=00000000 base=08000000
+  size=00400000`. The helper's DA sync sequence and 4 KiB `0xff` padding
+  were corrected against the live protocol and covered by the PTY test.
+- With explicit user approval, `elish-airoha-gnss --provision --format
+  --confirm-write --verbose` erased the GNSS chip's 4 MiB SPI flash and
+  wrote `partition_table.bin` (0x08000000), `ag3335_bootloader.bin`
+  (0x08003000), `gnss_demo.bin` (0x08013000) and `gnss_config.bin`
+  (0x083ff000). Flash content is not exposed by `/dev/ttyHS1`; the
+  provisioning completion is proven by the bootloader running from flash.
+- After the receiver reset, a raw capture at 921600 showed the bootloader log
+  (`set CP10 and CP11 Full Access`, `hal_clock_set_pll_dcm_init`,
+  `hal_emi_configure`, `rising freq to 384m level pass!`,
+  `hal_flash_init`, `Jump to addr 0x8013000`). The GNSS firmware then
+  emitted its banner `$PAIR021,AG3335M_V1.3.0.tms_1_20210628,...`, but
+  stayed silent and produced no NMEA.
+- Root cause of the silence (B-220): downstream `bcm4775` selects
+  `gps_clk_default` on PM8150 GPIO3 (`func1`, `output-low`,
+  `bias-disable`); mainline left PM8150 GPIO3 as `normal/input/low`.
+  Setting `gpio3 func1` via `pinmux-select` and claiming it as a GPIO
+  output-low live on 7.3.8-17 made the firmware operational: `$PAIR382,1*2E`
+  returned `$PAIR001,382,0`, `$PAIR002*38` returned
+  `$PAIR001,002,0`, and standard NMEA (`$GNGGA`, `$GNRMC`, `$GNGLL`,
+  `$GNGSA`, `$GSV`, `$GNVTG`, `$GNZDA`; no-fix indoors) streamed once
+  per second. Proprietary `$DACFOC_info`/`$TCFOC`/`$PAIR` lines were
+  present on the wire and correctly dropped by the daemon filter.
+- With the live clock workaround and the updated `elish-airoha-gnss`
+  package, `elish-airoha-gnss.service` ran at 921600, logged
+  `NMEA stream started ($GNGG)`, and served clean NMEA on
+  `/run/elish-airoha-gnss/nmea.sock` (`$GNGGA,235945.012,...,0,0,,...`
+  and subsequent sentences) while remaining `active (running)`.
+- Patch 0027 now carries the permanent `gps_clk_default` state and
+  `pinctrl-0` reference on `airoha-gps`; `linux-elish` and headers
+  `7.3.8-18` were built and installed (`/boot/vmlinuz-linux-elish` sha256
+  `42a537e1…`, CSOT FPC DTB sha256 `4231468d…`).
+
+Post-reboot verification on 7.3.8-18 (2026-12-21):
+
+- Device booted `linux-elish 7.3.8-18` / `linux-elish-headers 7.3.8-18` with
+  `/boot/dtbs/qcom/sm8250-xiaomi-elish-csot-fpc.dtb` sha256 `4231468d…`.
+  `airoha_gps` bound and `/dev/airoha_gps` existed.
+- Without any helper, `/sys/kernel/debug/gpio` showed
+  `gpio3 : out  low  func1   vin-0 no pull  push-pull  low  atest-1 dtest-0`
+  on the PM8150 controller; the driver-core `pinctrl-0` application works.
+- `elish-airoha-gnss.service` was enabled and active from boot, logging
+  `serving NMEA on /run/elish-airoha-gnss/nmea.sock (tty /dev/ttyHS1, 921600
+  baud)` and `NMEA stream started ($GNGG)`. A socket client received
+  `$GNGGA,235944.012,,,,,0,0,,,M,,M,,*58` followed by `$GNGLL`, `$GNGSA`,
+  `$GSV`, `$GNRMC`, `$GNVTG` and `$GNZDA` sentences; no proprietary
+  `$PAIR`/`$DACFOC_info` lines appeared.
+- Stop/start cycle: `systemctl stop elish-airoha-gnss.service` removed
+  `/run/elish-airoha-gnss/nmea.sock` and drove GPIO46/GPIO158 low; starting
+  again restored both high, logged the NMEA stream, and the socket again
+  delivered `$GNGGA`. Stop/start leaves `gpio3` at `out low func1`.
+- Probe: with the service stopped, `elish-airoha-gnss --probe --seconds 2`
+  reported `DCXO type: 1`, `baud 921600: 2591 byte(s), NMEA detected`, other
+  baud rates without NMEA, and exit 0. (Running probe while the daemon is
+  active shares ttyHS1 and reconfigures its baud, so it must be run with the
+  service stopped.)
+- GeoClue: `gsettings get org.gnome.system.location enabled` defaulted to
+  `false`, so `where-am-i` initially failed with `AccessDenied: Geolocation
+  disabled for UID 1000`. With the GNOME location settings temporarily enabled
+  (then restored to `false`), `where-am-i` ran, the daemon logged
+  `client connected`, and GeoClue returned its GeoIP/WiFi fallback location
+  (indoors, no GNSS fix). This confirms GeoClue consumes the NMEA socket once
+  location services are enabled; GNSS fix acquisition itself still needs an
+  outdoor sky view.
+- Regressions: `bluetooth` active with `hci0` under `998000.serial`,
+  NetworkManager and GDM active, zero failed systemd units; the 7.3.8-18
+  Image is byte-identical to 7.3.8-17 (`42a537e1…`, only the DTBs changed).
+  Audio playback was not re-exercised in this pass. Outdoor fix acquisition
+  and GNSS suspend/resume remain to be tested.
+
 ## Still uncovered
 
 - Camera: M2 device checks (2026-12-15) verify both sensors, libcamera
