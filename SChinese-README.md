@@ -37,10 +37,10 @@ cd xiaomi-mipad5pro-archlinuxarm
 
 1. `bash scripts/build-rootfs.sh --resolve-only`：下载并验签 bootstrap、解析软件包闭包（不生成 rootfs）。
 2. `sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages '…'`：建立 ARM64 chroot，软件包列表见指南。
-3. `bash scripts/build-kernel.sh`：内核 `Image`、`Image.gz`、两块面板 DTB、`modules.tar.zst`、headers 归档。
+3. `bash scripts/build-kernel.sh`：内核 `Image`、`Image.gz`、四份面板/指纹 DTB（CSOT/BOE × Goodix/FPC）、`modules.tar.zst`、headers 归档。
 4. `PKG_BACKEND=chroot bash scripts/build-kernel-pkg.sh`：`linux-elish` 与 `linux-elish-headers` 软件包。
 5. `bash scripts/build-uboot.sh`：`u-boot.img`（含 elish 补丁与横屏控制台）。
-6. `build-local-pkgs.sh` / `build-hexagonrpcd.sh` / `build-schedplace.sh` / `build-qbootctl.sh`：设备专用程序，随后由 `sudo … bash scripts/build-rootfs.sh …` 组装 GNOME rootfs、initramfs 与两个 ESP 镜像（内部调用 `make-esp-image.sh`）。
+6. `build-local-pkgs.sh` / `build-hexagonrpcd.sh` / `build-schedplace.sh` / `build-qbootctl.sh`：设备专用程序（含音量曲线与指纹相关本地包），随后由 `sudo … bash scripts/build-rootfs.sh …` 组装 GNOME rootfs、initramfs 与两个 ESP 镜像（内部调用 `make-esp-image.sh`）。
 7. `make-f2fs-image-root.sh`：F2FS 系统镜像，含首次启动的 fsck 门禁。
 8. `bash scripts/collect-manifest.sh --date YYYYMMDD`：聚合 `MANIFEST` 与 `SHA256SUMS`。
 
@@ -260,7 +260,7 @@ sudo /usr/local/bin/qbootctl -n 1
 
 ### 首次启动
 
-- **ESP 菜单与面板：** `loader/loader.conf` 使用 `timeout 3`，默认启动所选面板的 Daily 项（`arch-elish-csot.conf` 或 `arch-elish-boe.conf`），共携带 6 个引导项：CSOT 与 BOE 各自包含 Daily、Debug Mode（`arch-elish-<panel>-debug.conf`，由 cmdline `elish.debug=1` 门控）与 fallback-initramfs（`arch-elish-<panel>-fallback.conf`）。默认进入 Daily；Debug Mode 需在 systemd-boot 菜单中手动选择（音量键）。如果刷错面板镜像，请重刷匹配的 `esp-<panel>.img`。
+- **ESP 菜单、面板与指纹：** `loader/loader.conf` 使用 `timeout 3`，当前默认启动所选面板的 FPC Daily 项（`arch-elish-<panel>-fpc.conf`；构建时传 `--fp-variant goodix` 可改为默认 `arch-elish-<panel>.conf`）。每个镜像同时包含两种面板与两种指纹变体，共 12 个引导项：CSOT 与 BOE 各自包含 Goodix（`arch-elish-<panel>*.conf`）与 FPC（`arch-elish-<panel>-fpc*.conf`）的 Daily、Debug Mode（`...-debug.conf`，由 cmdline `elish.debug=1` 门控）与 fallback-initramfs（`...-fallback.conf`）。可在 systemd-boot 菜单中手动选择 Debug Mode 或另一指纹变体（音量键）。如果刷错面板镜像，请重刷匹配的 `esp-<panel>.img`；若指纹供电轨为 Goodix，请选择 Goodix 启动项或使用 `--fp-variant goodix` 重新构建镜像。
 - **F2FS 自动扩容：** initramfs 的 `elish-f2fs-resize` 钩子先运行离线 `fsck.f2fs` 门禁，通过后才执行 `resize.f2fs -f -F` 将根文件系统扩展到整个 `linux` 分区；日志位于 `/tmp/resize.log` 并持久化到 `/var/log/resize.log`。门禁失败时不会以读写方式挂载根文件系统并停止启动；处理方式见 [docs/flash-guide.md](docs/flash-guide.md)。
 - **首次启动 keyring：** `elish-pacman-keyring.service` 初始化 pacman keyring（Arch Linux 密钥与 drzee 源密钥），并写入 `/etc/pacman.d/gnupg/.elish-initialized`。首次启动后确认该标记存在，并查看 `systemctl status elish-pacman-keyring --no-pager`；成功的 oneshot 可能显示 inactive，标记存在后重试定时器也会停止。
 - **桌面与口令：** GDM 自动登录会启动 Wayland 上的 GNOME 51.2；请按第 3 节提示在首次启动后立即修改默认 `elish` / `root` 口令。
@@ -298,7 +298,7 @@ sudo pacman -Q linux-elish linux-elish-headers
 - `elish` 用户默认具有免密 sudo 权限。
 - GNOME 51.2，Wayland 会话。
 - 提供 CSOT 与 BOE 两种面板对应的 ESP 引导镜像；**仅 CSOT 已在真机验证**，BOE 链路仍待验证。
-- 内核、设备程序和固件针对 `xiaomi-elish` 定制。
+- 内核、设备程序和固件针对 `xiaomi-elish` 定制；2026-12-20 的音频/指纹移植已通过主机侧验证。FPC 指纹路径已在设备端验证（37/37 录入、`verify-match`）；音频音量增大已获用户确认，完整音频检查与 Goodix 指纹测试仍待进行。
 - 镜像默认**已启用** `sshd.service`，且使用公开默认口令（`elish` / `elish`、`root` / `1234`）。
 
 **首次启动后必须立即修改这两个口令**，再接入网络或启用远程访问；暂不需要远程登录时可以先 `sudo systemctl mask --now sshd`。
@@ -315,6 +315,8 @@ sudo pacman -Q linux-elish linux-elish-headers
 | [docs/partitioning.md](docs/partitioning.md)               | GPT 分区布局与文件系统               |
 | [docs/gnome-desktop.md](docs/gnome-desktop.md)             | GNOME 配置与首次启动                 |
 | [docs/device-verification.md](docs/device-verification.md) | 实机验证记录                         |
+| [docs/audio.md](docs/audio.md)                             | 扬声器/麦克风内核补丁、UCM 增益、压缩与音量曲线 |
+| [docs/fingerprint.md](docs/fingerprint.md)                 | Goodix/FPC 指纹内核、软件包、固件与测试流程 |
 | [docs/decisions.md](docs/decisions.md)                     | 技术决策及设计依据                   |
 | [bug.md](bug.md)                                           | 已知问题与缺陷记录                   |
 

@@ -37,10 +37,10 @@ Exact commands are in the [clean host build guide](docs/rebuild.md#clean-host-bu
 
 1. `bash scripts/build-rootfs.sh --resolve-only` — download and verify the bootstrap, resolve the package closure (no rootfs yet).
 2. `sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages '…'` — build the ARM64 chroot; the package list is in the guide.
-3. `bash scripts/build-kernel.sh` — kernel `Image`, `Image.gz`, both panel DTBs, `modules.tar.zst`, headers archive.
+3. `bash scripts/build-kernel.sh` — kernel `Image`, `Image.gz`, four panel/fingerprint DTBs (CSOT/BOE × Goodix/FPC), `modules.tar.zst`, headers archive.
 4. `PKG_BACKEND=chroot bash scripts/build-kernel-pkg.sh` — the `linux-elish` and `linux-elish-headers` packages.
 5. `bash scripts/build-uboot.sh` — `u-boot.img` with the elish patches and the landscape console.
-6. `build-local-pkgs.sh` / `build-hexagonrpcd.sh` / `build-schedplace.sh` / `build-qbootctl.sh` — device binaries, after which `sudo … bash scripts/build-rootfs.sh …` assembles the GNOME rootfs, the initramfs and both ESP images (it calls `make-esp-image.sh`).
+6. `build-local-pkgs.sh` / `build-hexagonrpcd.sh` / `build-schedplace.sh` / `build-qbootctl.sh` — device binaries (including the audio volume-curve and fingerprint package rebuilds), after which `sudo … bash scripts/build-rootfs.sh …` assembles the GNOME rootfs, the initramfs and both ESP images (it calls `make-esp-image.sh`).
 7. `make-f2fs-image-root.sh` — the F2FS system image with the first-boot fsck gate.
 8. `bash scripts/collect-manifest.sh --date YYYYMMDD` — the aggregate `MANIFEST` and `SHA256SUMS`.
 
@@ -260,7 +260,7 @@ sudo /usr/local/bin/qbootctl -n 1
 
 ### First boot
 
-- **ESP menu and panel:** `loader/loader.conf` uses `timeout 3`, defaults to the Daily entry for the selected panel (`arch-elish-csot.conf` or `arch-elish-boe.conf`), and carries six entries: Daily, Debug Mode (`arch-elish-<panel>-debug.conf`, cmdline-gated `elish.debug=1`) and fallback-initramfs (`arch-elish-<panel>-fallback.conf`) for both CSOT and BOE. The default boot is Daily; select Debug Mode manually from the systemd-boot menu (Volume Up/Down). If the wrong panel image was flashed, reflash the matching `esp-<panel>.img`.
+- **ESP menu, panel and fingerprint:** `loader/loader.conf` uses `timeout 3` and defaults to the selected panel's FPC Daily entry (`arch-elish-<panel>-fpc.conf`; build with `--fp-variant goodix` to default to `arch-elish-<panel>.conf` instead). Each image carries both panels and both fingerprint variants — 12 entries: Daily, Debug Mode (`...-debug.conf`, cmdline-gated `elish.debug=1`) and fallback-initramfs (`...-fallback.conf`) for Goodix (`arch-elish-<panel>*.conf`) and FPC (`arch-elish-<panel>-fpc*.conf`) on CSOT and BOE. Select Debug Mode or the other fingerprint variant from the systemd-boot menu (Volume Up/Down). If the wrong panel image was flashed, reflash the matching `esp-<panel>.img`; if the fingerprint rail is Goodix, use the Goodix entry or rebuild the image with `--fp-variant goodix`.
 - **F2FS auto-resize:** the initramfs `elish-f2fs-resize` hook runs an offline `fsck.f2fs` gate, then grows the root filesystem to the full `linux` partition with `resize.f2fs -f -F`; logs go to `/tmp/resize.log` and persist as `/var/log/resize.log`. If the gate fails, boot stops without mounting root read-write; see [docs/flash-guide.md](docs/flash-guide.md) for recovery.
 - **First-boot keyring:** `elish-pacman-keyring.service` initializes pacman’s keyring (Arch Linux keys plus the drzee key) and writes `/etc/pacman.d/gnupg/.elish-initialized`. Confirm the marker and `systemctl status elish-pacman-keyring --no-pager` after first boot; a successful oneshot may show inactive, and the retry timer stops once the marker exists.
 - **Desktop and credentials:** GDM auto-login starts GNOME 51.2 on Wayland; change the default `elish` / `root` passwords immediately as noted in section 3.
@@ -298,7 +298,7 @@ Every other maintenance action updates the affected files only — never reparti
 - The `elish` user has passwordless sudo.
 - GNOME 51.2 on a Wayland session.
 - Both a CSOT and a BOE ESP image are built; **only CSOT was tested on hardware**, the BOE chain is still pending.
-- Kernel, device binaries and firmware are specific to `xiaomi-elish`.
+- Kernel, device binaries and firmware are specific to `xiaomi-elish`; the 2026-12-20 speech/audio and fingerprint port is host-verified. The FPC fingerprint path is device-verified (37/37 enrollment, `verify-match`); audio volume increase was reported by the user and the full audio checklist plus Goodix fingerprint testing remain pending.
 - The image **enables** `sshd.service` and ships public default passwords (`elish` / `elish`, `root` / `1234`).
 
 **Change both passwords immediately after the first boot**, before the tablet reaches a network or you enable remote access; if you do not need SSH yet, `sudo systemctl mask --now sshd` first.
@@ -315,6 +315,8 @@ Every other maintenance action updates the affected files only — never reparti
 | [docs/partitioning.md](docs/partitioning.md) | GPT partition layout and filesystems |
 | [docs/gnome-desktop.md](docs/gnome-desktop.md) | GNOME configuration and first boot |
 | [docs/device-verification.md](docs/device-verification.md) | Device verification record |
+| [docs/audio.md](docs/audio.md) | Speaker/microphone kernel patches, UCM gain, compressor and volume curve |
+| [docs/fingerprint.md](docs/fingerprint.md) | Goodix/FPC fingerprint kernel, packages, firmware and test procedure |
 | [docs/decisions.md](docs/decisions.md) | Technical decisions and their reasoning |
 | [bug.md](bug.md) | Known issues and the defect ledger |
 

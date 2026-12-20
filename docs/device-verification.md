@@ -895,6 +895,179 @@ the `elish-charge-control` `depends`. The fixes and guards are recorded in
 [AGENTS.md](../AGENTS.md), [pacman-repo.md](pacman-repo.md) and
 [rebuild.md](rebuild.md).
 
+## 2026-12-20 speaker and fingerprint port: host verification and live install (device test pending)
+
+Follow-up: the fingerprint portion was subsequently brought up on the FPC
+unit and verified (see the 2026-12-20 FPC fingerprint section below,
+B-212-B-214); the audio and fresh full-flash device checks remain pending.
+
+This run was host build/package verification plus an in-place install of the
+affected packages and files on the live CSOT unit. The device was **not**
+rebooted, no slot was switched and no partition was erased or written; booted
+kernel, audio, fingerprint and suspend/power acceptance remain pending the
+user's reboot test (B-210, B-211).
+
+Host evidence:
+
+- Kernel: fresh `linux-elish-7.3.8.tar.gz` extraction; all 25 patches applied
+  with `--fuzz=0`, patchset
+  `c9ea803b749e367b47e72ae150a9d253540e118c0603d89e5f4d6f1c8dccd7ed`; clean
+  rebuild 878 s (under concurrent package builds), four DTBs, all 23
+  `config-requirements` hold; checkpatch 23 findings / 23 baselined / 0 new /
+  0 stale; W=1 patched-file gate 0/0. The two compiler warnings were
+  pre-existing upstream `qcom_fg.c` missing-prototype warnings in a file not
+  touched by this series. `Image` sha256
+  `9815786eba5f7d28dfb8d002cbf0137c2f382be8c3a84d62589045a93582d248`
+  (51,376,640 B), `Image.gz` sha256
+  `00308f886de98bf8ab42f7dd4f7f7d3aab3758a3cd32d2183edfe4833d79dc66`
+  (16,271,498 B); `linux-elish`/`linux-elish-headers` 7.3.8-14 built and
+  passed `check-package-quality.sh`/namcap.
+- DTB gates (2026-12-20, local dtschema venv): `--dt-binding-check` passed for
+  the touched `input/goodix-fingerprint.yaml` and
+  `input/xiaomi,elish-fpc-qsee.yaml` (scoped with `DT_SCHEMA_FILES`, rc 0);
+  `--dtbs-check` reported 80 findings, 80 baselined, 0 new, 0 stale (20 per
+  DTB across the four DTBs). DTB inspection: CSOT/BOE carry `fingerprint {
+  compatible = "goodix,gf3626"; firmware-name = "gfenu"; }`; the `-fpc`
+  variants keep that node `status = "disabled"` and add `fingerprint-fpc {
+  compatible = "xiaomi,elish-fpc-qsee"; firmware-name = "fpcenu"; }`.
+- Local packages (aarch64 chroot): `qsee-supplicant 0.1.1-1` (make check
+  passed), `libfprint 1.94.100-7` (5 tests OK, 1 skipped `fpi-assembling`, 0
+  failed; local `0004` include fix; LTO stripped for `--wrap`),
+  `elish-speaker-compressor 0.1.0-1`, `pipewire-pulse 1:1.6.12-4` (RUNPATH
+  restored to `/usr/lib/pipewire-0.3`), `wireplumber 0.5.21-3`, `libpulse
+  17.0+r134+g77d25a1e6-5`. Local package cache: 10 checked, 0 need rebuild.
+  Namcap/quality gate: OK for the six new packages and both kernel packages
+  (the split-package `pipewire-pulse -> pipewire` symlink is allowlisted).
+- Host regression: `TMPDIR=/tmp bash tests/run.sh` -> `9 step(s), 0 failed`.
+- Device firmware staging (ignored, never committed): 9 `fpcenu.*` + 9
+  `gfenu.*` extracted read-only from `modem_a` (identical hashes in
+  `modem_b`). On this unit `fpcenu.mdt` (`5d227ee6...`) and `fpcenu.b01`
+  (`f1bea519...`) differ from arch4elish's reference hashes; the other seven
+  `fpcenu` files match. The unit's own TA is used for the test.
+
+Live-device install (no reboot):
+
+- Installed with `pacman -U`: `linux-elish 7.3.8-14`, `linux-elish-headers
+  7.3.8-14`, `qsee-supplicant 0.1.1-1`, `libfprint 1.94.100-7`, `fprintd
+  1.94.5-2`, `elish-speaker-compressor 0.1.0-1`, `pipewire-pulse
+  1:1.6.12-4`, `wireplumber 0.5.21-3`, `libpulse 17.0+r134+g77d25a1e6-5`.
+  The kernel hook copied `/usr/lib/modules/7.3.8/vmlinuz` to
+  `/boot/vmlinuz-linux-elish` (sha256 `9815786e...`) and mkinitcpio rebuilt
+  both initramfs images (18,592,657 B each).
+- Synced overlay/firmware files: `HiFi.conf`, udev rules 60/61,
+  `/etc/pam.d/gdm-fingerprint`, `/etc/polkit-1/rules.d/50-elish-fprint.rules`,
+  and all 18 `fpcenu.*`/`gfenu.*` firmware files; modes 0644 root:root
+  (`/usr/libexec/fpcqsee-fprintd` 0755), SHA-256 values equal the repository
+  and build artifacts. `pacman -Qkk` shows only the expected `/boot` vfat
+  mode/mtime differences and depmod metadata mtimes.
+- `/boot/dtbs/qcom` carries all four DTBs with hashes matching the build:
+  csot `f41fe1924f233c5cb49dfe129544bbbd94fc025f72d794c3d298f37758639d3c`,
+  boe `eff69668714e2af0fad2850789bc16d33234861c7be1a7c8935dd9a386002fa8`,
+  csot-fpc `6ad6974bbdfb69ae902a1da43c0cb33d82f6c8ff72acf9e08cd5d7588c22b10a`,
+  boe-fpc `40f5f4a679886e59873567070867adb9d31e0a419e26007f4087f7ecdb1fe985`.
+- Loader: six existing Goodix entries kept; six FPC entries added
+  (`arch-elish-{csot,boe}-fpc{-debug,-fallback}.conf`) with matching
+  options/initrds; `loader.conf` default is now
+  `arch-elish-csot-fpc.conf`. Backups: `/root/elish-backup-20261220/` on the
+  device and `.build/device-backup/20261220/` on the host.
+- The running kernel stayed the pre-reboot 7.3.8 `#20`; the device was not
+  rebooted. Device verification of fingerprint enrollment/GDM unlock, audio,
+  volume curve and suspend/resume is **pending**.
+
+## 2026-12-20 FPC fingerprint bring-up, fixes and device verification (B-212-B-214)
+
+Follow-up to the host-install section above, run on the live CSOT FPC unit.
+No partition, slot or image was written; reboots were performed by the user,
+and the temporary fprintd debug drop-in was removed before the final state
+check. The unit's FPC TA is `fpcenu` from its own modem partition
+(`HWID 0x1811`); `fpc_qsee_hw` binds the `xiaomi,elish-fpc-qsee` node.
+
+Fixes landed during bring-up:
+
+- Kernel `0025-elish-fpc-qsee-hw.patch`: FPC DTSI GPIO23 interrupt changed
+  from `IRQ_TYPE_EDGE_RISING` to `IRQ_TYPE_EDGE_BOTH` so both press and lift
+  edges notify; `scripts/build-kernel.sh` asserts the property and
+  `tests/run.sh` guards it. `linux-elish`/`linux-elish-headers` rebuilt as
+  `7.3.8-15` (25-patch series, patchset
+  `c4b7c91ab085921dd9a4999100e9aa0bd483a47670e807b0d94386211ec7cd7f`;
+  `Image` 51,376,640 B, sha256
+  `35ebf8aedcf60d41b9d47c969c709b6f9b4a1f504441ba9842f2fd18e5c09d5e`).
+- Local `libfprint` `0005-fpcqsee-wait-hardening.patch`: re-check the TA
+  finger-lost state in 100 ms slices, re-read `irq_count` after poll
+  timeouts, acquire with `WAKEUP_SETUP -> CAPTURE(wait_for_finger=1)` directly
+  (no interleaved `CHECK_FINGER_LOST` and no blocking initial lift wait), and
+  confirm both positive and zero `CHECK_FINGER_LOST` results with a
+  capture-probe presence query. Retry scans report
+  `FP_DEVICE_RETRY_REMOVE_FINGER`.
+- Local `libfprint` `0006-fpcqsee-always-on.patch`: set
+  `dev_class->temp_hot_seconds = -1`, matching upstream FPC/Goodix drivers,
+  so the generic 3-minute temperature model no longer disables the sensor
+  during long enrollment or lock-screen verification. Requires
+  `libfprint 1.94.100-18`; the installed package is that release.
+- `packages/local/libfprint/fpcqsee-fprintd`: retry
+  `systemctl restart qsee-app-loader@fpcenu.service` up to 10 times, 1 s
+  apart, and warn rather than abort if the loader restart transiently fails
+  with `errno=22`; fprintd then starts.
+- `tests/run.sh` static guard now checks the dual-edge DTS property, `0005`
+  capture-probe strings, `0006` `temp_hot_seconds = -1` and the wrapper
+  retry.
+
+Device observations and results (2026-12-20):
+
+- Running kernel after the user's reboot: `Linux version 7.3.8 ... Sun Dec
+  20 19:02:37 CST 2026`, package `linux-elish 7.3.8-15` with headers
+  `7.3.8-15`; FPC DTB interrupt flags read back as `0x17 0x03`
+  (`IRQ_TYPE_EDGE_BOTH`).
+- FPC SDK probes on the device (static aarch64 binaries under `/tmp`, not
+  committed) established: `WAKEUP_SETUP + CAPTURE(wait_for_finger=1)` returns
+  status 1 with no finger and 0 while a finger is down; `CHECK_FINGER_LOST`
+  can stay latched at 0 after a capture even when the finger is removed.
+- Before `0006`, libfprint logged repeated `Device disabled to prevent
+  overheating` / `verify-disconnected` during lock-screen verification and
+  interrupted enrollment; after deploying 17/18 every fprintd start logs
+  `Not updating temperature model, device can run continuously!`, and long
+  enrollment/verification no longer trips the thermal model.
+- Enrollment on the FPC path completed all 37 stages (`Enroll result=0
+  remaining=0`, `enroll_cb: result enroll-completed`) and persisted
+  `left-index-finger` (`fprintd-list elish`). An earlier saved test print
+  failed verification and was backed up to `/root/fprint-backup-20261220-202914`
+  on the device and cleared before the successful enrollment.
+- Final verification with `libfprint 1.94.100-18`: `fprintd-verify elish`
+  returned `Verify result: verify-match (done)` and `VERIFY_RC=0`; fprintd
+  logged `Identify status=0 matched=1 update_flag=660 result_flag=1` and
+  `fpc finger-lost wait: capture probe confirms finger gone`, followed by
+  `verify_cb: result verify-match`.
+- Loader wrapper retry was exercised live: at 20:35:31 the first
+  `qsee-app-loader@fpcenu` restart logged `stage=acquire errno=22 message="Invalid
+  argument"`; the wrapper retried and the loader was `application_loaded` at
+  20:35:33 with fprintd active. Later `systemctl restart fprintd` runs at
+  20:36:21 and 20:42:40 started cleanly.
+- Residual: with `libfprint 1.94.100-17`, a cold-boot first enrollment attempt
+  once returned TA `0xe9c2813f` at BIO_ENROLL (`FPC enrollment failed at
+  enroll sample: -373128897`) before reopening enrollment succeeded.
+  `1.94.100-18` adds capture-probe confirmation when `cmd1 > 0` to rule out a
+  false lift; the final verify passed, but a fresh cold-boot enrollment
+  retest is still recommended for closure.
+
+Host gates after the fixes (2026-12-20):
+
+- Kernel: 25 patches at `--fuzz=0`; 4 DTBs; 23 config requirements hold;
+  `--dt-binding-check` rc 0; `--dtbs-check` 80 findings, 80 baselined, 0 new,
+  0 stale; checkpatch 23 findings, 23 baselined, 0 new, 0 stale.
+- Packages: `libfprint 1.94.100-18` tests 5 OK / 1 skipped / 0 failed and
+  namcap OK; `linux-elish`/headers 7.3.8-15 namcap OK earlier; local package
+  cache 10 checked, 0 need rebuild.
+- Regression: `TMPDIR=/tmp bash tests/run.sh` -> `9 step(s), 0 failed`.
+
+Final device state: `fprintd`, `qsee-supplicant` and
+`qsee-app-loader@fpcenu.service` active (no `fpcmenu` unit); packages
+`linux-elish 7.3.8-15`, `linux-elish-headers 7.3.8-15`, `libfprint
+1.94.100-18`, `fprintd 1.94.5-2`, `qsee-supplicant 0.1.1-1`; both
+`/etc/systemd/system/fprintd.service.d` and `/run/systemd/system/fprintd.service.d`
+removed; `fprintd-list elish` lists `left-index-finger`. The final install
+was verified without a further reboot; a post-reboot verify and cold-boot
+re-enrollment retest remain recommended. Goodix remains pending.
+
 ## Still uncovered
 
 - Camera: M2 device checks (2026-12-15) verify both sensors, libcamera
@@ -911,10 +1084,11 @@ the `elish-charge-control` `depends`. The fixes and guards are recorded in
   The post-install warm-reboot black-screen hang (B-205) was fixed by patch
   `0012` on 7.3.8-2 and device-verified on 2026-12-18 with two clean warm
   reboots plus Debug and Daily Mode stress (B-208; see the 2026-12-18
-  section). Fresh full-flash image acceptance of the 16-patch ThinLTO kernel
-  and Debug Mode remains pending; the 2026-12-18/19 checks were package
-  updates (`linux-elish 7.3.8-8` through `7.3.8-13` on 2026-12-19). See
-  `docs/camera-bringup.md` sections 7-10.
+  section). Fresh full-flash image acceptance of the ThinLTO kernel and
+  Debug Mode remains pending for the current 25-patch, four-DTB set
+  (7.3.8-15; B-210/B-211) as well as for the earlier 16-patch image; the
+  2026-12-18/19 checks were package updates (`linux-elish 7.3.8-8` through
+  `7.3.8-13` on 2026-12-19). See `docs/camera-bringup.md` sections 7-10.
 - Full acoustic metrics (noise floor, full duplex). Charge power/temperature
   rise is now measured for 7.3.8-8 (see the 2026-12-19 7.3.8-8 section);
   natural plugged discharge below 75 % topoff re-arm remains unmeasured.

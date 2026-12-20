@@ -4,7 +4,7 @@
 
 Build an Arch Linux aarch64 + GNOME tablet system for the Xiaomi Mi Pad 5 Pro
 (`xiaomi-elish`, SM8250 / Snapdragon 870). The kernel contract (`configs/kernel`:
-baseline config, `0001`–`0016`, fragments) is carried over and extended from `main`;
+baseline config, `0001`–`0025`, fragments) is carried over and extended from `main`;
 the user space is rewritten as **drzee core/extra/forge → GNOME → GDM on Wayland
 with auto-login as `elish`**.
 
@@ -15,7 +15,7 @@ boot_b      mainline U-Boot v2026.10   (no kernel, no initramfs)
    │  EFI loader
    ▼
 esp         4K-sector FAT32, mounted /boot, 384 MiB image, systemd-boot
-   │  loader/entries/arch-elish-{csot,boe}.conf → vmlinuz-linux-elish + initramfs
+   │  loader/entries/arch-elish-{csot,boe}{,-fpc}.conf → vmlinuz-linux-elish + initramfs
    ▼
 mkinitcpio  hooks elish-firmware → elish-f2fs-resize → block → filesystems
    │  fsck gate → resize.f2fs → switch_root  (B-173 contract)
@@ -71,13 +71,13 @@ restore them.
 
 | Path | Purpose |
 |---|---|
-| `configs/kernel/` | baseline config, `patches/0001`–`0016` (`0012` fixes fastrpc reusable-CMA SCM assignment and warm reboot, B-208/B-205; `0013` enables the SC8551 fast-charge path with thermal/OCP/suspend safety and SMB5 static ICL control, B-209; `0014` adds charge pause and 50/80/90 % limit controls, charge_hold and suspend hold; `0015` adds simulated-bypass SMB5 current regulation for holds, charge_bypass/bypass_icl and suspend/gauge fail-safe; `0016` exposes BQ27Z561 instantaneous Current() as battery/current_now and AverageCurrent() as current_avg through dual_fuel_gauge), `fragments/` (including `91-camera-support.config`, whose camera M3 symbols with `0010`–`0011` passed device tests T1–T3/T5–T7 on CSOT 2026-12-17 with T4 VCM probe inconclusive; `92-debug-observability.config` for cmdline-gated Debug Mode; `95-elish-thinlto.config` device-verified via package update in Debug + Daily Mode and two warm reboots on 2026-12-18, fresh full-flash verification pending), `config-requirements`, quality baselines |
+| `configs/kernel/` | baseline config, `patches/0001`–`0025` (`0012` fixes fastrpc reusable-CMA SCM assignment and warm reboot, B-208/B-205; `0013` enables the SC8551 fast-charge path with thermal/OCP/suspend safety and SMB5 static ICL control, B-209; `0014` adds charge pause and 50/80/90 % limit controls, charge_hold and suspend hold; `0015` adds simulated-bypass SMB5 current regulation for holds, charge_bypass/bypass_icl and suspend/gauge fail-safe; `0016` exposes BQ27Z561 instantaneous Current() as battery/current_now and AverageCurrent() as current_avg through dual_fuel_gauge; `0017`–`0021` adapt the arch4elish CS35L41 PUP-timeout diagnostics/PDN/hibernate/FE-BE bitwidth/S32_LE speaker fixes (the reference drop-GLOBAL_EN retry is not ported); `0022`–`0025` add QSEECOM TEE, Goodix GF3626 and FPC QSEE support; host-verified 2026-12-20, FPC path device-verified 2026-12-20 (enrollment + verify-match, B-212–B-214), Goodix device test pending), `fragments/` (including `91-camera-support.config`, whose camera M3 symbols with `0010`–`0011` passed device tests T1–T3/T5–T7 on CSOT 2026-12-17 with T4 VCM probe inconclusive; `92-debug-observability.config` for cmdline-gated Debug Mode; `95-elish-thinlto.config` device-verified via package update in Debug + Daily Mode and two warm reboots on 2026-12-18, fresh full-flash verification pending), `config-requirements`, quality baselines |
 | `configs/makepkg/90-elish.conf` | SM8250 makepkg compile profile (`-march=armv8.2-a+fp16+rcpc+dotprod+crypto -mtune=cortex-a77`, LTO), synced into the aarch64 chroot as `/etc/makepkg.conf.d/90-elish.conf` by `make-aarch64-chroot.sh` and `build-local-pkgs.sh` |
 | `configs/uboot/elish.config` | U-Boot delta merged on top of `qcom_defconfig` + `board/qualcomm/qcom-phone.config` (linked with GNU `ld.bfd`, never `ld.lld`) |
 | `configs/rootfs/packages.list` | explicit package list; dependencies go to the resolver |
 | `configs/rootfs/{etc,usr,home}/` | rootfs overlay source of truth |
 | `configs/rootfs/etc/mkinitcpio.d/linux-elish.preset`, `usr/lib/initcpio/{install,hooks}/` | initramfs generation |
-| `packages/local/` | locally patched packages: default `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, the `linux-elish` PKGBUILD and opt-in `mesa-turnip-git` |
+| `packages/local/` | locally patched packages: default `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`, the `linux-elish` PKGBUILD and opt-in `mesa-turnip-git` |
 | `parted-arm64` | sole whitelisted tracked binary: static aarch64 GNU Parted 3.8 for manual Recovery partitioning (SHA-256 `01f78cae475222fd96cf556eaf38b8c4fc7016138cabd2bbd6cf1cf6fca54609`); enforced by `scripts/audit-hygiene.sh` ELF and status gates |
 | `perf/schedplace/` | thread-placement daemon |
 | `scripts/`, `scripts/lib/` | build, resolve, verify, flash tooling |
@@ -107,12 +107,12 @@ rolls, so that hash cannot be pinned forever).
 |---|---|
 | resolve | `build-rootfs.sh --resolve-only`: verify the drzee key, resolve the closure (historical: 126 bootstrap records, 451 pending packages, 0 of 52 explicit packages missing); rerun for current evidence |
 | keyring | fingerprint `9B2C213B21883BB65CE2FB900CF25682E6BA0751`; `elish-pacman-keyring.service` runs init/populate/add/lsign and writes the `/etc/pacman.d/gnupg/.elish-initialized` marker |
-| kernel | `build-kernel.sh` → `Image`, `Image.gz`, both panel DTBs, `modules.tar.zst`, headers, `config-<krel>`; `config-requirements` asserted by `check-kernel-config.sh`; `95-elish-thinlto.config` enables ThinLTO (7.3.8-2 device-verified via package update in Debug + Daily Mode and two warm reboots 2026-12-18, B-205/B-208; fresh full-flash device verification pending); `ELISH_KCFLAGS` defaults to `-mtune=cortex-a77`; patch/DTB gates in `check-kernel-quality.sh` |
+| kernel | `build-kernel.sh` → `Image`, `Image.gz`, four panel/fingerprint DTBs, `modules.tar.zst`, headers, `config-<krel>`; `config-requirements` asserted by `check-kernel-config.sh`; `95-elish-thinlto.config` enables ThinLTO (7.3.8-2 device-verified via package update in Debug + Daily Mode and two warm reboots 2026-12-18, B-205/B-208; fresh full-flash device verification pending); `ELISH_KCFLAGS` defaults to `-mtune=cortex-a77`; patch/DTB gates in `check-kernel-quality.sh` |
 | kernel packages | `build-kernel-pkg.sh` → `linux-elish` and `linux-elish-headers`; stages the boot-kernel hook and asserts both files are in the package; metadata + namcap checked by `check-package-quality.sh` |
 | boot kernel copy | `80-elish-boot-kernel.hook` + `usr/lib/elish/elish-sync-boot-kernel` (shipped in `linux-elish`) copy `/usr/lib/modules/<krel>/vmlinuz` to `/boot/vmlinuz-linux-elish` before `90-mkinitcpio-install` regenerates the initramfs — the bootloader starts the ESP copy, so nothing else may own that write (B-195) |
 | U-Boot | `build-uboot.sh` → `u-boot.img` (pinned `v2026.10`, no-padding DTB, D-018) |
-| local packages | `build-local-pkgs.sh` (`libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`; opt-in `mesa-turnip-git` carries `.opt-in` and is skipped by default) inside `.build/aarch64-chroot` with `configs/makepkg/90-elish.conf`; copies every non-`.opt-in` package file into the chroot and records its digest in `.build/local-pkgs/.source-<name>` |
-| pacman repo | GPG-signed 7-package `[elish]` repository (`linux-elish`, `linux-elish-headers`, `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, opt-in `mesa-turnip-git`) via `publish-pacman.yml` + `publish-pacman-repo.sh` (`--sign-key`, `--require-signed`, ephemeral GNUPGHOME); flat `ELISH_PKG_REPO_SERVER` entry before `[core]`, incremental `push`/`workflow_dispatch` with fail-closed verified reuse ([docs/pacman-repo.md](docs/pacman-repo.md)) |
+| local packages | `build-local-pkgs.sh` (`libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`; opt-in `mesa-turnip-git` carries `.opt-in` and is skipped by default) inside `.build/aarch64-chroot` with the extended build dependencies with `configs/makepkg/90-elish.conf`; copies every non-`.opt-in` package file into the chroot and records its digest in `.build/local-pkgs/.source-<name>` |
+| pacman repo | GPG-signed 13-package `[elish]` repository (`linux-elish`, `linux-elish-headers`, `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`, opt-in `mesa-turnip-git`) via `publish-pacman.yml` + `publish-pacman-repo.sh` (`--sign-key`, `--require-signed`, ephemeral GNUPGHOME); flat `ELISH_PKG_REPO_SERVER` entry before `[core]`, incremental `push`/`workflow_dispatch` with fail-closed verified reuse ([docs/pacman-repo.md](docs/pacman-repo.md)) |
 | rootfs | `build-rootfs.sh --kernel-pkg <dir> --firmware <dir> --overlay <dir> --tar-only`: bootstrap, closure, overlay, users, systemd, dconf, keyring, kernel package, firmware, hexagonfs; then `mkinitcpio -p linux-elish` and `make-esp-image.sh` |
 | root image | `make-f2fs-image-root.sh`: root/loop/`tar` rebuild, default 8 GiB, host-side fsck gate |
 | manifest | `collect-manifest.sh --date YYYYMMDD`; refuses stale module fragments |
@@ -190,8 +190,8 @@ legacy IPC or an external keyboard.
 
 | Area | Files and constraints |
 |---|---|
-| UCM2 | `usr/share/alsa/ucm2/Xiaomi/elish/HiFi.conf`: 8 amps `Digital=865` / `Analog=20`, DSP + DRE; B-036 protection must not be raised or removed (B-174 explains the +6 dB choice) |
-| Kernel patches | sixteen patches `0001`–`0016` (`0001`–`0002` audio, `0003`/`0004`/`0008`–`0011` camera — `0010`–`0011` and `91-camera-support.config` device-tested on CSOT 2026-12-17: T1–T3/T5–T7 pass, T4 VCM probe inconclusive; `0005`–`0007` display/HDR; `0012` fastrpc CMA/XPU + reboot fix — 7.3.8-2 passed Debug Mode, two warm reboots (B-205 fixed) and Standard Daily Mode stress on CSOT 2026-12-18, B-208; `0013` SC8551 fast charge + thermal/OCP/suspend safety + SMB5 ICL override, B-209, device-verified on 7.3.8-8; `0014` charge pause/limit controls with 2-point limit hysteresis and suspend hold; `0015` simulated-bypass SMB5 current regulation for charge holds; `0016` BQ27Z561 Current()/AverageCurrent() split for responsive battery current); the merged `0001` sets the TDM channel map **and** the CS35L41 component sysclk in a single `for_each_rtd_codec_dais` loop inside `TERTIARY_TDM_RX_0`, with `right_slot=2` and `TDM_BCLK_RATE` 12.288 MHz (B-176) |
+| UCM2 | `usr/share/alsa/ucm2/Xiaomi/elish/HiFi.conf`: 8 amps `Digital=800` / `Analog=20`, DSP + DRE, with `elish-speaker-compressor` (threshold −15 dB, ceiling −2 dB) and the quadratic PipeWire/WirePlumber/libpulse volume curve; B-036 protection must not be raised or removed. B-174's historical `865` (+6 dB) is superseded by B-210 (host-verified 2026-12-20, device audio retest pending) |
+| Kernel patches | 25 patches `0001`–`0025` (`0001`–`0002` audio, `0017`–`0021` CS35L41 PUP-diag/PDN/hibernate/bitwidth/S32_LE speaker fixes, `0022`–`0025` QSEECOM TEE + Goodix GF3626 + FPC QSEE fingerprint support; host-verified 2026-12-20 with four DTBs, FPC path device-verified 2026-12-20 (enrollment + verify-match, B-212–B-214), Goodix device test pending; `0003`/`0004`/`0008`–`0011` camera — `0010`–`0011` and `91-camera-support.config` device-tested on CSOT 2026-12-17: T1–T3/T5–T7 pass, T4 VCM probe inconclusive; `0005`–`0007` display/HDR; `0012` fastrpc CMA/XPU + reboot fix — 7.3.8-2 passed Debug Mode, two warm reboots (B-205 fixed) and Standard Daily Mode stress on CSOT 2026-12-18, B-208; `0013` SC8551 fast charge + thermal/OCP/suspend safety + SMB5 ICL override, B-209, device-verified on 7.3.8-8; `0014` charge pause/limit controls with 2-point limit hysteresis and suspend hold; `0015` simulated-bypass SMB5 current regulation for charge holds; `0016` BQ27Z561 Current()/AverageCurrent() split for responsive battery current); the merged `0001` sets the TDM channel map **and** the CS35L41 component sysclk in a single `for_each_rtd_codec_dais` loop inside `TERTIARY_TDM_RX_0`, with `right_slot=2` and `TDM_BCLK_RATE` 12.288 MHz (B-176) |
 | Microphone | ADC1/ADC4 switches, separate MultiMedia2 FE (B-131/B-132); `61-elish-mic-format.conf` forces S16LE for the mic source only |
 | TDM | `0001` and UCM are one contract; preserve B-034/B-059 right-channel behaviour; `0002` adds WCD938x capture |
 | Wi-Fi | `etc/NetworkManager/conf.d/10-mac-random.conf`: `cloned-mac-address=permanent` (the interface's own serial-derived address) + scan randomisation; `stable-ssid` is retired because it depended on a per-install `secret_key` and never covered connections created in GNOME |
@@ -326,7 +326,7 @@ device photo exists, say so instead of substituting a config diff.
   except `.opt-in` (PKGBUILD, patches and payload), so editing the service,
   app, unit, config or desktop entry invalidates `.build/local-pkgs`. Keep the
   default list/count in lockstep across `build-local-pkgs.sh`, the
-  `build-rootfs.sh` inventory, `.github/workflows/publish-pacman.yml` (7
+  `build-rootfs.sh` inventory, `.github/workflows/publish-pacman.yml` (13
   packages, path maps, reuse and verification), `build-full-image.yml`, tests
   and docs.
 - Clean-chroot namcap needs explicit `glib2` in `elish-charge-control`
@@ -334,6 +334,19 @@ device photo exists, say so instead of substituting a config diff.
   can report it implicitly satisfied and hide the `E:`. Keep
   `depends=('python' 'python-gobject' 'glib2' 'gtk4' 'libadwaita')`;
   `tests/test-charge-control.sh` asserts the dependency.
+- `libfprint` strips `-flto=auto` in `build()` because its hardware-free TA
+  tests use `ld --wrap`; GCC LTO internalizes those wrapped calls before the
+  linker can intercept them. Other local packages keep the shared profile's
+  LTO flag.
+- `pipewire-pulse` rewrites its two rebuilt module RUNPATHs to the stock
+  `/usr/lib/pipewire-0.3` with `patchelf` (keep `patchelf` in `makedepends`, the
+  chroot package lists and docs): copying Meson build outputs without
+  `meson install` leaves the padded build-tree RUNPATH (`:XX`). The
+  split-package `/usr/bin/pipewire-pulse -> pipewire` symlink is the only
+  namcap allowlist entry for that package.
+- Uncommon SPDX licenses (`BSD-2-Clause`, `MIT`) need a shipped
+  `/usr/share/licenses/<pkg>/LICENSE`; otherwise namcap raises `E:` despite
+  valid metadata.
 - PyGObject portability: use `GLib.unix_signal_add`, not
   `GLibUnix.signal_add`. Ubuntu 24.04 lacks the latter on `GLibUnix`, so the
   service raised `AttributeError` and the D-Bus checks failed there; the
@@ -341,20 +354,25 @@ device photo exists, say so instead of substituting a config diff.
   `configs/rootfs/usr/local/bin/elish-powerprofiles` still contains
   `GLibUnix.signal_add` and is not exercised by the Ubuntu D-Bus tests; migrate
   it when touching that script.
+- Local `libfprint` fpcqsee carries `0005-fpcqsee-wait-hardening.patch` (capture-loop and lift-wait fixes, B-212), `0006-fpcqsee-always-on.patch` (`temp_hot_seconds = -1`, matching upstream FPC/Goodix drivers, B-213) and a retrying `fpcqsee-fprintd` loader wrapper (B-214). `tests/run.sh` guards all three; keep the wrapper checksum in sync when editing it.
 - Kernel patches must be verified on a freshly extracted pinned
   `elish-7.3.8` tarball, not only `.build/kbuild/src`: patch `0013` duplicated
   the baseline `CHARGING_ENABLE_CMD` ordering hunks, so 2/6 hunks failed on
   pristine CI source. `0013` now leaves baseline ordering untouched and
-  `tests/run.sh` rejects `CHARGING_ENABLE_CMD` in it; the 16-patch series
-  applies with `--fuzz=0` (patchset
+  `tests/run.sh` rejects `CHARGING_ENABLE_CMD` in it; the then-16-patch
+  series applied with `--fuzz=0` (patchset
   `269768cff644b3c21c91ca96097ae8adb34460cd5cc172d2f6b19020dbd3aab6`).
+  The current 25-patch series was re-verified on a fresh 7.3.8 extraction
+  on 2026-12-20 (`--fuzz=0`, patchset
+  `c4b7c91ab085921dd9a4999100e9aa0bd483a47670e807b0d94386211ec7cd7f`).
 - `configs/kernel/dtbs-check-baseline.txt` stores exact DTS byte warnings.
   Patch `0013` changed `max-temp-decidegrees` 480 -> 500
-  (`b'\x00\x00\x01\xe0'` -> `b'\x00\x00\x01\xf4'`) in both panel DTBs;
-  the local host lacks `python-dtschema`, so `tests/run.sh` skipped
-  `--dtbs-check` and CI failed with 2 new / 2 stale entries until both lines
-  were updated. Refresh the baseline with any DTS numeric change and rely on
-  CI `--dtbs-check` (or a host with dtschema).
+  (`b'\x00\x00\x01\xe0'` -> `b'\x00\x00\x01\xf4'`) in the panel DTBs.
+  The 2026-12-20 four-DTB run with a local `dtschema` install passed
+  `--dt-binding-check` (only touched YAML via `DT_SCHEMA_FILES`) and
+  `--dtbs-check` with 80 findings all baselined (20 per DTB), 0 new, 0 stale.
+  Refresh the baseline with any DTS or DTB-set change and rely on CI
+  `--dtbs-check` when `python-dtschema` is absent locally.
 
 ## 9. Documentation, verification discipline and commits
 
