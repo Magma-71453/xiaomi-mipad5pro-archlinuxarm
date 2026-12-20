@@ -18,7 +18,7 @@ source=('elish-airoha-gnss.c'
         'elish-airoha-gnss.service'
         'elish-airoha-gnss-sleep'
         'LICENSE')
-sha256sums=('76bcc2c11a0ddc14ce30c506a9d1730f0051a0f722904d85c9c949d35514be80'
+sha256sums=('f2d276e63e6feb08e2a7a921a39bd6ef8d5447d8d5e97d25860f78fda714d2a5'
             '40a9130c1f1a2742e8779869791785992cffb0f7287ed14e9fcea1637b4ed291'
             'd132de817343c4f5cd71c4a601ffb1c1718bf5809819aeb78e13099691548590'
             '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986')

@@ -1375,13 +1375,15 @@ static int daemon_mode(struct options *opts)
 		log_msg("open %s at %d: %s", opts->tty, opts->baud, strerror(errno));
 		goto out;
 	}
-	d.listen_fd = create_socket(opts->socket_path);
-	if (d.listen_fd < 0)
-		goto out;
 	if (init_receiver(d.tty_fd) < 0) {
 		log_msg("run 'elish-airoha-gnss --probe' or '--no-write' to diagnose the receiver");
 		goto out;
 	}
+	/* Publish the socket only after receiver initialization so a present
+	 * socket implies the NMEA loop is ready to serve. */
+	d.listen_fd = create_socket(opts->socket_path);
+	if (d.listen_fd < 0)
+		goto out;
 	log_msg("serving NMEA on %s (tty %s, %d baud)", opts->socket_path,
 		opts->tty, opts->baud);
 	wait_deadline = now_seconds() + opts->wait_seconds;
