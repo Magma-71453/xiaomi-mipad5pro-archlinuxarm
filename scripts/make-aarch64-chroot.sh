@@ -95,8 +95,25 @@ Server = https://arch-linux-repo.drzee.net/arch/$repo/os/aarch64
 EOF
 
 echo "==> installing: $PKGS"
-# shellcheck disable=SC2086  # the package list is word split on purpose
-bash "$REPO_ROOT/scripts/chroot-dev.sh" "$CHROOT" -- pacman -Sy --noconfirm --needed $PKGS
+# The drzee bootstrap pulls in base -> systemd-sysvcompat, which pins
+# systemd=<exact version>.  When the rolling repository moves systemd to a
+# newer release (e.g. 262.2 -> 262.3) before base is upgraded, listing only
+# "systemd" makes pacman refuse the transaction:
+#   installing systemd (262.3-1) breaks dependency 'systemd=262.2'
+#   required by systemd-sysvcompat
+# Ask for the matching sysvcompat whenever systemd is requested so an existing
+# chroot upgrades both split packages together.  Do not add it unconditionally:
+# a caller that does not touch systemd should not drag the systemd chain in.
+CHROOT_PKGS=()
+wants_systemd=0
+for pkg in $PKGS; do
+    CHROOT_PKGS+=("$pkg")
+    [ "$pkg" = "systemd" ] && wants_systemd=1
+done
+if [ "$wants_systemd" -eq 1 ]; then
+    CHROOT_PKGS+=(systemd-sysvcompat)
+fi
+bash "$REPO_ROOT/scripts/chroot-dev.sh" "$CHROOT" -- pacman -Sy --noconfirm --needed "${CHROOT_PKGS[@]}"
 
 if [[ " $PKGS " == *" base-devel "* ]]; then
     [ -x "$CHROOT/usr/bin/makepkg" ] ||

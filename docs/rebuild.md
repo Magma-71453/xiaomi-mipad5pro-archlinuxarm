@@ -118,6 +118,14 @@ The `--packages` list is required for a full build, not just convenience:
 2026-12-14; re-running `make-aarch64-chroot.sh` with the list above adds the
 missing packages to an existing chroot without rebuilding it).
 
+When a `--packages` list names `systemd`,
+`scripts/make-aarch64-chroot.sh` also adds `systemd-sysvcompat` to the same
+`pacman -Sy` transaction: the drzee bootstrap's `systemd-sysvcompat` dependency
+pins `systemd=<exact version>`, so a rolling repository bump of `systemd`
+(`262.2` -> `262.3`) would otherwise fail with
+`installing systemd (262.3-1) breaks dependency 'systemd=262.2' required by
+systemd-sysvcompat`.
+
 `configs/makepkg/90-elish.conf` is the shared SM8250 makepkg compile profile:
 `CFLAGS`/`CXXFLAGS` target `-march=armv8.2-a+fp16+rcpc+dotprod+crypto
 -mtune=cortex-a77 -O2`, with `-flto=auto` and zstd packaging. Both

@@ -2406,6 +2406,36 @@ workaround had been verified on 7.3.8-17 the same day.
   timeout is demoted to a rate-limited warning as intended (the earlier hunk
   landed in the SHD_BOOST branch).
 
+### B-222 — CI chroot setup aborts when drzee rolls systemd past the bootstrap's systemd-sysvcompat pin (2026-12-21)
+
+**Status:** fixed — host-tested and CI-pending (rerun after push).
+
+- Symptom: after pushing the `elish-speaker-dsp` and B-221 commits and
+  dispatching `build-full-image`, both `publish-pacman` and
+  `build-full-image` (job 2) failed in `Prepare the aarch64 makepkg chroot` /
+  `Build locally patched packages`:
+  `error: failed to prepare transaction (could not satisfy dependencies)`
+  `:: installing systemd (262.3-1) breaks dependency 'systemd=262.2' required
+  by systemd-sysvcompat`.
+- Root cause: the drzee bootstrap ships `base-3-3` with `systemd-262.2-1`,
+  `systemd-libs-262.2-1` and `systemd-sysvcompat-262.2-1`; the fresh rolling
+  `core.db` had moved to `systemd-262.3-1`/`systemd-sysvcompat-262.3-1`.
+  `scripts/make-aarch64-chroot.sh` runs `pacman -Sy --noconfirm --needed`
+  once with the caller's package list, and the workflow lists only `systemd`,
+  so pacman tries to upgrade `systemd` while the installed
+  `systemd-sysvcompat` still requires `systemd=262.2`. Adding
+  `systemd-sysvcompat` to the same transaction resolves it (verified locally
+  with `pacman -Sy --print`).
+- Fix: `scripts/make-aarch64-chroot.sh` appends `systemd-sysvcompat` whenever
+  the requested package list names `systemd`, keeping it in the same
+  transaction; `docs/rebuild.md` documents the rule.
+- Verification: local chroot dry run
+  `sudo bash scripts/chroot-dev.sh .build/aarch64-chroot -- pacman -Sy --print --noconfirm --needed systemd`
+  failed with the same message, while adding `systemd-sysvcompat` planned
+  `systemd-libs-262.3-1`, `systemd-262.3-1`, `systemd-sysvcompat-262.3-1`;
+  the full CI package list dry-runs cleanly. `tests/run.sh` and
+  `tests/test-build-parity.sh` re-run after the edit. CI re-run pending.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |
