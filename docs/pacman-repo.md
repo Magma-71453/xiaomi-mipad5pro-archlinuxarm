@@ -9,7 +9,7 @@ publication, and consumed by the image through a local key at
 
 ## Published packages
 
-The repository publishes fourteen packages:
+The repository publishes fifteen packages:
 
 | Package | Source | Notes |
 |---|---|---|
@@ -22,6 +22,7 @@ The repository publishes fourteen packages:
 | `qsee-supplicant` | `packages/local/qsee-supplicant` | `0.1.1-1` QSEE trusted-application loader and listener supplicant with RPMB/Gatekeeper support for the FPC TA |
 | `libfprint` | `packages/local/libfprint` | `1.94.100-18` local rebuild replacing the drzee `libfprint`; Goodix GF3626 and elish FPC QSEE backends, local `0005` wait/capture and `0006` always-on thermal fixes plus retrying fprintd wrapper (B-212–B-214), provides `libfprint-2.so=2-64`, fprintd wrapper and device-policy drop-ins |
 | `elish-speaker-compressor` | `packages/local/elish-speaker-compressor` | `0.1.0-1` LADSPA compressor/limiter and WirePlumber speaker-sink filter rule |
+| `elish-speaker-dsp` | `packages/local/elish-speaker-dsp` | `0.1.0-1` opt-in Audio X speaker DSP LADSPA plugin, live CLI and GTK4/Libadwaita app (`Speaker DSP` / `扬声器音效`); conflicts with and provides `elish-speaker-compressor` (no `replaces`), carries `.opt-in` so default images stay on the compressor |
 | `pipewire-pulse` | `packages/local/pipewire-pulse` | `1:1.6.12-4` pulse protocol/tunnel modules with the piecewise quadratic volume mapping |
 | `wireplumber` | `packages/local/wireplumber` | `0.5.21-3` mixer-api module with the piecewise quadratic volume mapping |
 | `libpulse` | `packages/local/libpulse` | `17.0+r134+g77d25a1e6-5` client library with the piecewise quadratic volume mapping |
@@ -54,7 +55,7 @@ installs the normalized filename (B-216).
   `elish-airoha-gnss`),
   the rootfs inventory in `scripts/build-rootfs.sh`,
   `.github/workflows/publish-pacman.yml` (`LOCAL_PKGS`/`ALL_PKGS`, path maps,
-  reuse lists and the fourteen-package database check),
+  reuse lists and the fifteen-package database check),
   `.github/workflows/build-full-image.yml`, tests and docs in sync when adding
   or removing a package.
 - `elish-charge-control` deliberately keeps its former overlay paths
@@ -77,7 +78,7 @@ installs the normalized filename (B-216).
 | `elish.db.tar.gz` | package database (real file) |
 | `elish.files.tar.gz` | file-list database (real file) |
 | `elish.db`, `elish.files` | symlinks to the real databases, created by `repo-add` |
-| `*.pkg.tar.zst` | the fourteen published packages |
+| `*.pkg.tar.zst` | the fifteen published packages |
 | `*.pkg.tar.zst.sig` | detached package signatures (signed or verified during publish) |
 | `elish.db.tar.gz.sig`, `elish.files.tar.gz.sig` | database signatures from `repo-add -s` |
 | `elish.db.sig`, `elish.files.sig` | symlinks to the real database signatures when signed |
@@ -363,7 +364,7 @@ plus `scripts/make-aarch64-chroot.sh`, `scripts/build-kernel-pkg.sh`,
 `scripts/build-local-pkgs.sh` and `scripts/check-package-quality.sh`
 (`--require-namcap`). The workflow then runs `publish-pacman-repo.sh` with
 `--sign-key`, `--require-signed` and (when the passphrase secret is set)
-`--gpg-passphrase-file`, verifies all package entries in `elish.db.tar.gz` (seven in the original publication; fourteen in the current set)
+`--gpg-passphrase-file`, verifies all package entries in `elish.db.tar.gz` (seven in the original publication; fifteen in the current set)
 and verifies every package and database/files signature with `gpg --batch
 --status-fd 1 --verify`, requiring a `VALIDSIG` fingerprint matching
 `ELISH_GPG_KEY_FPR`. It uploads a 90-day rollback artifact
@@ -443,3 +444,12 @@ run `50637797119` passed; `build-full-image` run `50637815270` (commit
 `elish-flashable-rootfs-20261220` with the three-entry ESP menu (B-217). An
 on-device `pacman -Sy`/install from the published Release has not been
 executed; device updates used `pacman -U`.
+
+On 2026-12-21 the repository set was extended to fifteen packages with the
+opt-in `elish-speaker-dsp` (`0.1.0-1`, Audio X LADSPA plugin + CLI +
+GTK4/Libadwaita app, mutually exclusive with `elish-speaker-compressor` via
+`conflicts`/`provides` and no `replaces`, carrying `.opt-in`), alongside
+`linux-elish`/headers `7.3.8-19` (B-221). The first `publish-pacman` run on
+this set built and signed all packages but failed the hardcoded 14-package
+verification check (B-223); the count and documentation were updated to 15
+and the rerun is pending.

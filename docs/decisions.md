@@ -15,7 +15,7 @@ current pipeline are kept here.
 | D-020 | Diagnostic boot cmdline: `loglevel=7`, no `quiet`, read from one shared `scripts/lib/boot-cmdline` | `scripts/lib/boot-cmdline`, the three boot generators |
 | D-021 | Boot critical path: BT address/autoconnect units are timer-triggered, systemd-boot menu timeout is 3 s for manual Debug Mode selection (amended 2026-12-18; originally 1 s), U-Boot `BOOTDELAY=0`, and `alsa-restore`/`archlinux-keyring-wkd-sync` are masked | `elish-bt-*.timer`, `scripts/make-esp-image.sh`, `configs/uboot/elish.config`, `scripts/build-rootfs.sh` |
 | D-022 | Kernel basis moves to `elish-7.3.8` (mainline v7.3.8 + fork sm8250-7.3.0 delta); HDR helper uses the atomic commit passed to `atomic_begin` | `scripts/build-kernel.sh`, `packages/local/linux-elish/PKGBUILD`, `configs/kernel/patches/0006` |
-| D-023 | SM8250 compile profile (`configs/makepkg/90-elish.conf`, ThinLTO fragment, `KCFLAGS=-mtune=cortex-a77`) and the GPG-signed thirteen-package `[elish]` pacman repository on `pacman-latest` | `configs/makepkg/90-elish.conf`, `configs/kernel/fragments/95-elish-thinlto.config`, `scripts/build-kernel.sh`, `.github/workflows/publish-pacman.yml`, `scripts/publish-pacman-repo.sh` |
+| D-023 | SM8250 compile profile (`configs/makepkg/90-elish.conf`, ThinLTO fragment, `KCFLAGS=-mtune=cortex-a77`) and the GPG-signed fifteen-package `[elish]` pacman repository on `pacman-latest` | `configs/makepkg/90-elish.conf`, `configs/kernel/fragments/95-elish-thinlto.config`, `scripts/build-kernel.sh`, `.github/workflows/publish-pacman.yml`, `scripts/publish-pacman-repo.sh` |
 | D-024 | Airoha AG3335 GNSS on QUP0 SE5 with a panel-independent DT, `drivers/misc` power driver, packaged firmware, GeoClue NMEA Unix socket and automatic BROM provisioning | `configs/kernel/patches/0026`–`0027`, `packages/local/elish-airoha-gnss`, `docs/gps.md` |
 
 ## D-009: a single gated `erase dtbo_b`, and a strict flash whitelist
@@ -247,7 +247,9 @@ The entries are `arch-elish-<panel>.conf`, `-debug.conf` and `-fallback.conf`;
 `--fp-variant fpc|goodix` chooses which fingerprint DTB those three entries
 boot, with FPC as the default. The publication set is now thirteen packages
 (adds qsee-supplicant, libfprint, elish-speaker-compressor, pipewire-pulse,
-wireplumber, libpulse); lists, path maps and docs carry that set.
+wireplumber, libpulse); lists, path maps and docs carry that set. The
+2026-12-21 opt-in audio addition extends the set to fifteen packages with
+`elish-speaker-dsp`.
 
 ## D-022: kernel basis 7.3.8 and HDR helper state
 
@@ -279,10 +281,10 @@ with the fixed `linux-elish` package (no rootfs reflash).
 
 **Status:** active (local compile/config gates verified; the signed seven-package
 Release publication was verified on 2026-12-19 in `publish-pacman` run
-50503882472 and `build-full-image` run 50503924206; the 2026-12-20 set expands the repository to thirteen packages
+50503882472 and `build-full-image` run 50503924206; the 2026-12-20 set expands the repository to fifteen packages
 (`linux-elish`, `linux-elish-headers`, `libssc`, `iio-sensor-proxy`,
 `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`,
-`elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`,
+`elish-speaker-compressor`, `elish-speaker-dsp`, `pipewire-pulse`, `wireplumber`, `libpulse`,
 opt-in `mesa-turnip-git`); ThinLTO kernel device verification is still
 pending a fresh full-flash test).
 
@@ -314,10 +316,10 @@ changes safely.
   `packages/local/linux-elish/PKGBUILD` pass
   `KCFLAGS="${ELISH_KCFLAGS:--mtune=cortex-a77}"` to the kernel build.
   **ThinLTO kernel device verification is pending a fresh full-flash test.**
-- **Signed thirteen-package repository.** The `[elish]` repository publishes
+- **Signed fifteen-package repository.** The `[elish]` repository publishes
   `linux-elish`, `linux-elish-headers`, `libssc`, `iio-sensor-proxy`,
   `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`,
-  `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse` and
+  `elish-speaker-compressor`, `elish-speaker-dsp`, `pipewire-pulse`, `wireplumber`, `libpulse` and
   opt-in `mesa-turnip-git` to the moving GitHub Release tag `pacman-latest`. `scripts/publish-pacman-repo.sh` requires `--sign-key` with
   `--require-signed`, signs or re-verifies every package, signs the databases
   with `repo-add -s`, verifies every `.sig` fail-closed, records `signed=yes`
@@ -342,8 +344,8 @@ changes safely.
   keep the old `/usr/local/bin` and `/etc` paths and
   `backup=('etc/elish-charge-control.conf')`. The local-package source digest
   covers all non-`.opt-in` files, the rootfs inventory and publish/full-image
-  workflow lists carry the current package list (seven at the 2026-12-19 checkpoint; thirteen
-  with the 2026-12-20 additions), and `publish-pacman.yml` verifies every
+  workflow lists carry the current package list (seven at the 2026-12-19 checkpoint; fifteen
+  with the 2026-12-20 FPC/audio additions and the 2026-12-21 opt-in `elish-speaker-dsp`), and `publish-pacman.yml` verifies every
   database entry and signature. Clean-chroot namcap requires explicit `glib2`
   in the charge-control `depends`; the D-Bus service uses portable
   `GLib.unix_signal_add` (Ubuntu 24.04 runner lacks
@@ -351,8 +353,8 @@ changes safely.
   the pinned baseline `CHARGING_ENABLE_CMD` ordering untouched and
   `dtbs-check-baseline.txt` to use the current 500 (0.1 °C unit)
   `max-temp-decidegrees` byte encoding (`\xf4`). These fixes produced the
-  first verified seven-package signed publish (2026-12-19; now thirteen packages
-  including the FPC/audio additions); on-device repository install remains
+  first verified seven-package signed publish (2026-12-19; now fifteen packages
+  including the FPC/audio additions and opt-in `elish-speaker-dsp`); on-device repository install remains
   untested.
 
 **Consequences.** Kernel and local-package artifacts are tuned for SM8250 and

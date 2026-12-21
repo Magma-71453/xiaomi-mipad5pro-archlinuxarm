@@ -2408,7 +2408,8 @@ workaround had been verified on 7.3.8-17 the same day.
 
 ### B-222 — CI chroot setup aborts when drzee rolls systemd past the bootstrap's systemd-sysvcompat pin (2026-12-21)
 
-**Status:** fixed — host-tested and CI-pending (rerun after push).
+**Status:** fixed — host-tested and verified in CI (`publish-pacman` and
+`build-full-image` both passed the chroot step after the fix).
 
 - Symptom: after pushing the `elish-speaker-dsp` and B-221 commits and
   dispatching `build-full-image`, both `publish-pacman` and
@@ -2435,6 +2436,30 @@ workaround had been verified on 7.3.8-17 the same day.
   `systemd-libs-262.3-1`, `systemd-262.3-1`, `systemd-sysvcompat-262.3-1`;
   the full CI package list dry-runs cleanly. `tests/run.sh` and
   `tests/test-build-parity.sh` re-run after the edit. CI re-run pending.
+
+### B-223 — publish-pacman repository verification still expects 14 packages after adding opt-in elish-speaker-dsp (2026-12-21)
+
+**Status:** fixed — host-tested and CI rerun pending.
+
+- Symptom: on the first successful build of all packages after adding
+  `elish-speaker-dsp` to `publish-pacman.yml` (`LOCAL_PKGS`/`ALL_PKGS`), the
+  workflow built and signed every package and database successfully, then
+  failed in `Verify signed repository tree` with
+  `expected 14 packages in .../.build/pacman-repo/aarch64, found 15`.
+- Root cause: `.github/workflows/publish-pacman.yml` added
+  `elish-speaker-dsp` to `LOCAL_PKGS`, `ALL_PKGS`, path maps, reuse list and
+  build/stage lists, but the hardcoded package-count check remained
+  `[ "${#repo_pkgs[@]}" -eq 14 ]` (and `tests/test-charge-control.sh` asserted
+  the same literal). The signed repository contains 15 packages: the 14
+  previously published plus `elish-speaker-dsp`.
+- Fix: update the `Verify signed repository tree` check and its error message
+  to 15, update `tests/test-charge-control.sh` to assert 15, and update the
+  package count/list references in `AGENTS.md`, `docs/pacman-repo.md`,
+  `docs/rebuild.md`, `docs/decisions.md` and the `publish-pacman.yml` header
+  comment to include `elish-speaker-dsp` / fifteen packages.
+- Verification (host, 2026-12-21): `bash tests/test-charge-control.sh`,
+  `bash tests/test-speaker-dsp.sh` and `TMPDIR=/tmp bash tests/run.sh` pass;
+  `bash scripts/audit-hygiene.sh` reports 0 failures. CI rerun pending.
 
 ## Closed records kept for traceability
 

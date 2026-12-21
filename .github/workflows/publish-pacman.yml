@@ -18,7 +18,8 @@
 #   scripts/build-local-pkgs.sh      libssc / iio-sensor-proxy / libgtop /
 #                                    elish-charge-control / qsee-supplicant /
 #                                    libfprint / elish-speaker-compressor /
-#                                    pipewire-pulse / wireplumber / libpulse /
+#                                    elish-speaker-dsp / pipewire-pulse /
+#                                    wireplumber / libpulse /
 #                                    elish-airoha-gnss, opt-in mesa-turnip-git
 #   scripts/check-package-quality.sh package metadata / namcap gate
 #   scripts/publish-pacman-repo.sh   signed repo-add database tree + REPO-INFO
@@ -735,8 +736,8 @@ jobs:
             || { echo 'REPO-INFO does not record signed=yes' >&2; exit 1; }
 
           mapfile -t repo_pkgs < <(find "$repo_dir" -maxdepth 1 -type f -name '*.pkg.tar.zst' -print | LC_ALL=C sort)
-          [ "${#repo_pkgs[@]}" -eq 14 ] \
-            || { echo "expected 14 packages in $repo_dir, found ${#repo_pkgs[@]}" >&2; exit 1; }
+          [ "${#repo_pkgs[@]}" -eq 15 ] \
+            || { echo "expected 15 packages in $repo_dir, found ${#repo_pkgs[@]}" >&2; exit 1; }
 
           db_extract="$RUNNER_TEMP/elish-db"
           rm -rf -- "$db_extract"
