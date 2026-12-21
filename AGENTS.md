@@ -373,6 +373,63 @@ device photo exists, say so instead of substituting a config diff.
   Refresh the baseline with any DTS or DTB-set change and rely on CI
   `--dtbs-check` when `python-dtschema` is absent locally.
 
+### Remote push and Actions failure traps (2026-12-21)
+
+The 2026-12-21 push that published opt-in `elish-speaker-dsp` plus the B-221
+speaker fix exposed two remote-only failures. Both were fixed and the final
+commit `7414e32` passed all three workflows: `ci` run `50750687672`,
+`publish-pacman` run `50750687746` (signed `REPO-INFO` `generated_utc=20261221`,
+`signed=yes`, 15 package entries including
+`elish-speaker-dsp-0.1.0-1-aarch64.pkg.tar.zst` and
+`linux-elish-7.3.8-19-aarch64.pkg.tar.zst`) and `build-full-image` run
+`50750723776` (both jobs; artifacts `elish-flashable-boot-20261221`,
+`elish-flashable-rootfs-20261221`, `elish-boot-stage-20261221`).
+
+- **Rolling drzee `systemd` vs bootstrap `systemd-sysvcompat` pin (B-222).**
+  After the first push, `publish-pacman` and `build-full-image` job 2 failed
+  in the chroot setup with
+  `installing systemd (262.3-1) breaks dependency 'systemd=262.2' required by systemd-sysvcompat`.
+  The drzee bootstrap carried `systemd-262.2-1` / `systemd-sysvcompat-262.2-1`
+  while the rolling `core.db` had moved to `262.3-1`; the workflow package lists
+  named `systemd` but not `systemd-sysvcompat`. `scripts/make-aarch64-chroot.sh`
+  now appends `systemd-sysvcompat` whenever `systemd` is requested so pacman
+  upgrades both in one transaction. If a fresh CI chroot fails on a split
+  package version pin, treat it as rolling-repo drift, reproduce with
+  `sudo bash scripts/chroot-dev.sh .build/aarch64-chroot -- pacman -Sy --print --noconfirm --needed systemd`
+  versus adding `systemd-sysvcompat`, and fix the shared chroot script rather
+  than pinning stale packages or skipping the step.
+- **Hardcoded `[elish]` repository package count (B-223).** After the chroot
+  fix, `publish-pacman` built and signed everything but failed in
+  `Verify signed repository tree` with
+  `expected 14 packages in .../.build/pacman-repo/aarch64, found 15`.
+  Adding `elish-speaker-dsp` to `LOCAL_PKGS`/`ALL_PKGS`, path maps, reuse lists
+  and build/stage lists left `[ "${#repo_pkgs[@]}" -eq 14 ]` and the literal
+  assertion in `tests/test-charge-control.sh` at 14. When adding or removing
+  any package published in `[elish]` (including `.opt-in` packages such as
+  `elish-speaker-dsp` that are excluded from the default rootfs), update the
+  package count and lists in lockstep across
+  `.github/workflows/publish-pacman.yml` (`LOCAL_PKGS`, `ALL_PKGS`, path maps,
+  `verify_and_reuse`, `build-local-pkgs.sh` arguments, staging names,
+  `Verify signed repository tree` count/error and header comment),
+  `tests/test-charge-control.sh`, `docs/pacman-repo.md`, `docs/rebuild.md`,
+  `docs/decisions.md` and this file. Before pushing, grep for stale counts
+  (`eq 14`, `fourteen`, `thirteen`, `13 packages`) and run the host tests.
+- **Workflow trigger and rerun rules.** `ci` runs on every push to `main`;
+  `publish-pacman` runs on path-filtered pushes (global build files such as
+  `scripts/make-aarch64-chroot.sh` and `.github/workflows/publish-pacman.yml`
+  force all groups to rebuild) and on `workflow_dispatch`; `build-full-image`
+  only runs on `workflow_dispatch` or `v*` tags, so after pushing a fix it must
+  be dispatched explicitly
+  (`gh workflow run build-full-image.yml -f output_date=$(date -u +%Y%m%d) -f jobs=4`).
+  A green `ci` run does not prove the publish or image workflows passed; check
+  all three. `publish-pacman` uses `concurrency: publish-pacman` with
+  `cancel-in-progress: false`, so do not cancel an in-progress publish. Any new
+  commit invalidates `reuse_boot_run_id` from an earlier run because
+  `build-full-image` checks `boot-stage.commit` against `HEAD`; dispatch a
+  fresh full run after a fix commit. Before reporting success, inspect the
+  `pacman-latest` release assets and `REPO-INFO` package entries and confirm
+  the expected `build-full-image` artifacts exist.
+
 ## 9. Documentation, verification discipline and commits
 
 Body text is English. `SChinese-README.md` is the sole Chinese mirror of
