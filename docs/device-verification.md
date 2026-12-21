@@ -1213,6 +1213,74 @@ Packaged firmware and automatic configuration (after the 7.3.8-18 reboot):
   confirmed, so no fix could be computed; outdoor/window fix acquisition is
   still pending.
 
+## 2026-12-21 speaker DSP port, B-221 fix and 7.3.8-19 verification (CSOT)
+
+Root cause (B-221) and kernel fix:
+
+- During the `elish-speaker-dsp` device pass, only the left speaker produced
+  sound. `sm8250_amp_addr()` parsed `cs35l41.N-004X` by reading `p[1],p[2]`
+  (`"00"` for every amplifier), so all eight amps fell back to DAI order
+  (`j<4` left = i2c3, `j>=4` right = i2c1) and `right_slot=2` selected TDM slot
+  2 outside `rx_mask=0x03` (slots 0/1). Live module-parameter A/B and I2C
+  readback proved `left_slot=0 right_slot=1` restores both channels.
+- Patch `0001-sm8250-per-codec-tdm-slots.patch` now takes the speaker side
+  from `codec_dai->component->name_prefix[1]` (`L` → left, else right), defaults
+  `right_slot=1` and removes `sm8250_amp_addr()`.
+  `configs/rootfs/etc/modprobe.d/50-snd-soc-sm8250.conf` uses `right_slot=1`.
+  Patch `0019-cs35l41-ignore-pdn-done-timeout.patch` was corrected to land in
+  the `CS35L41_INT_BOOST` branch, so the PDN timeout is a rate-limited warning
+  instead of `Enable(0) failed: -110`. `linux-elish` / `linux-elish-headers`
+  `7.3.8-19` built with patchset
+  `69dba24b8293b29d0f021543f43bc6a9d2daf7b430f3584f867d724814f1aa11`
+  (`Image` sha256 `3174a99b4f5aa27912df38ed0bd5be7a59e07f2ee4b73082014c4292c96814dc`).
+
+Device verification (CSOT, 7.3.8-19 kernel package update, no rootfs reflash):
+
+- Packages installed over SSH: `linux-elish 7.3.8-19`,
+  `linux-elish-headers 7.3.8-19`; `/boot/vmlinuz-linux-elish` sha256
+  `3174a99b…` equals `/usr/lib/modules/7.3.8/vmlinuz`; both initramfs images
+  were rebuilt by `90-mkinitcpio-install`. `/etc/modprobe.d/50-snd-soc-sm8250.conf`
+  has `tdm_slots=8 tdm_width=32 rx_mask=3 left_slot=0 right_slot=1 tx_mask=0`.
+- Rebooted into `Linux 7.3.8 #9 SMP PREEMPT Mon Dec 21 12:54:33 CST 2026`
+  (`uname -v`), booted the normal `arch-elish-csot.conf` entry (`/proc/cmdline`
+  has no `elish.debug=1`; debug entry is still available in
+  `/boot/loader/entries`). Boot backup of the previous `/boot` files is in
+  `/root/elish-backup-20261221-audio/` on the device, and the stock
+  `elish-speaker-compressor 0.1.0-1` package was copied to
+  `/home/elish/` for easy rollback.
+- Module parameters read back: `amp_slot_mode=0 left_slot=0 right_slot=1
+  rx_mask=3 tdm_slots=8 tdm_width=32 tx_mask=0`. During stereo playback
+  (`pw-play` 440 Hz left / 1200 Hz right, 4 s) all eight amps showed
+  `0x2014=00000001` (GLOBAL_PWR), `0x2018=00003721`, `0x2c04=00000670`,
+  `0x6000=0000bf7c`; `0x4820=00000100` on all four `L`-prefixed amps
+  (TLH/TLL/BLH/BLL) and `0x4820=00000101` on all four `R`-prefixed amps
+  (TRH/TRL/BRH/BRL), independent of the I2C bus (matches DT
+  `sound-name-prefix`: `L` slot 0, `R` slot 1).
+- `journalctl -k -b`: 0 `Enable(0) failed`, 0 `PUP timed out`, 0
+  `Wake failed, re-enter hibernate: -42`, 8 demoted `Disable handshake timed
+  out: -110` warnings at boot; all eight DSP firmwares loaded (`TLH/TLL/TRH/TRL/BLH/BLL/BRH/BRL`).
+- UCM readback: all eight `Digital PCM Volume=800`, all eight
+  `Analog PCM Volume=20`.
+- `elish-speaker-dsp 0.1.0-1` remains installed with `elish-speaker-compressor`
+  absent (`/usr/lib/ladspa/` contains only `elish-speaker-dsp.so`, WirePlumber
+  has `99-elish-speaker-dsp.conf` and `61-elish-mic-format.conf`). PipeWire
+  mapped `/usr/lib/ladspa/elish-speaker-dsp.so` (`maps=4`), and after a clean
+  restart the filter node wired to `alsa_output.platform-sound.HiFi__Speaker__sink`.
+- Acoustic spectral test (`pw-record` mono mic): 440 Hz left-only tone gave
+  440 Hz peak 0.019 (Audio X active) / 0.025 (bypassed), 1200 Hz right-only
+  tone gave 1200 Hz peak 0.031 / 0.041, stereo tone gave both peaks
+  (0.019 + 0.031 active; 0.025 + 0.040 bypassed). Live CLI `elish-speaker-dsp-ctl`
+  (`status`, `bypass`, `set`, `eq`, `reset`, `restore`) updated the shared SHM
+  and `~/.config/elish-speaker-dsp/config.json`; GUI binary
+  `elish-speaker-dsp-app` stayed running under the GNOME Wayland session
+  (timeout rc 124) and its desktop entry points to
+  `/usr/local/bin/elish-speaker-dsp-app`.
+- Left post-test in Audio X `ACTIVE` mode (`bypass_dsp: false`, defaults
+  intensity/Virtual Bass 100 %, GEQ flat) with speaker volume 0.25 unmuted;
+  `elish-speaker-dsp-restore.service` ran successfully at boot; no failed
+  system and user units, GDM active. Full acoustic loudness/THD and
+  suspend/resume audio checks remain unmeasured.
+
 ## Still uncovered
 
 - Camera: M2 device checks (2026-12-15) verify both sensors, libcamera

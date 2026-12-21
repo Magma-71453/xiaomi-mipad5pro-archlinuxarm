@@ -10,7 +10,7 @@ historical evidence for the older stack.
 
 | Issue | Root cause | Fix | Source of truth |
 |---|---|---|---|
-| Left channel only (B-034 / B-159 / B-168) | RX selector is not a slot index; the fix once sat in the unexecuted PRIMARY branch | loop inside `TERTIARY_TDM_RX_0`, left group slot 0, right group slot 2 | `configs/kernel/patches/0001-sm8250-per-codec-tdm-slots.patch` |
+| Left channel only (B-034 / B-159 / B-168 / B-221) | RX selector is not a slot index; the fix once sat in the unexecuted PRIMARY branch. B-221: `sm8250_amp_addr()` read `00` from `cs35l41.N-004X` so every amp fell back to DAI order (`j<4` = i2c3 slot 0, `j>=4` = i2c1 slot 2/1), and `right_slot=2` selected a TDM slot outside `rx_mask=0x03` (slots 0/1), muting the right group | loop inside `TERTIARY_TDM_RX_0`; speaker side from DT `sound-name-prefix` (`L`→left_slot=0, else right_slot=1); 8 slots × 32 bit, `rx_mask=0x03` | `configs/kernel/patches/0001-sm8250-per-codec-tdm-slots.patch`; `configs/rootfs/etc/modprobe.d/50-snd-soc-sm8250.conf` |
 | Volume too low (B-036) | amplifier gain initialised too low and reset when a stream started | `Analog=20` (+20.5 dB ceiling) carries loudness, DSP preload + DRE | `configs/rootfs/usr/share/alsa/ucm2/Xiaomi/elish/HiFi.conf` |
 | CS35L41 `Enable(0) failed: -110`, missing `PUP_DONE` | `0001` already fixes the component sysclk/PLL root cause (B-176); a `PDN_DONE` timeout is still treated as fatal and the reference drop-GLOBAL_EN retry is forbidden | log PUP-timeout registers (`0017`); tolerate `PDN_DONE` timeout on elish (`0019`) | `0017-cs35l41-pup-timeout-diag.patch`, `0019-cs35l41-ignore-pdn-done-timeout.patch` |
 | CS35L41 `Wake failed, re-enter hibernate: -42` | runtime hibernate wake handshake is unreliable on elish | default `no_hibernate=true` (runtime param restores upstream behaviour) (`0018`) | `0018-cs35l41-disable-runtime-hibernate.patch` |
@@ -30,14 +30,14 @@ protection path and do not raise the fixed UCM gain "to be safe".
 
 `scripts/build-kernel.sh` applies `0001`–`0027` in filename order with
 `-p1 --fuzz=0` to a fresh 7.3.8 extraction (current patchset digest
-`62f0dfeae0259e12baa9e4ebef9463b146f63a846d016fa65d660abfc3f456a3`).
+`69dba24b8293b29d0f021543f43bc6a9d2daf7b430f3584f867d724814f1aa11`).
 `0003`/`0004`/`0008`–`0011` cover camera, `0005`–`0007` display/HDR,
 `0012`–`0016` fastrpc/charging, `0017`–`0021` the speaker fixes below, and
 `0022`–`0025` fingerprint support (see [fingerprint.md](fingerprint.md)); `0026`–`0027` add Airoha GPS power/UART DT support (see [gps.md](gps.md)).
 
 | Patch | Purpose |
 |---|---|
-| `0001-sm8250-per-codec-tdm-slots.patch` | TDM per-codec slots, `right_slot=2` default, channel map **and** CS35L41 component sysclk in one `for_each_rtd_codec_dais` loop inside `TERTIARY_TDM_RX_0` |
+| `0001-sm8250-per-codec-tdm-slots.patch` | TDM per-codec slots, `right_slot=1` default (left=0, rx_mask=0x03 slots 0/1), speaker side from DT `sound-name-prefix` (`L`/`R`), channel map **and** CS35L41 component sysclk in one `for_each_rtd_codec_dais` loop inside `TERTIARY_TDM_RX_0` |
 | `0002-sm8250-xiaomi-elish-wcd938x-capture.patch` | WCD938x analogue capture on an independent MultiMedia2 front-end |
 | `0017-cs35l41-pup-timeout-diag.patch` | log `PWR_CTRL1`, `IRQ1_STATUS1`, `PLL_CLK_CTRL` and `SP_FORMAT` if the PUP handshake times out; no retry and no `drop_global_en` (B-176 already fixed the sysclk root cause and forbids that retry) |
 | `0018-cs35l41-disable-runtime-hibernate.patch` | skip the broken runtime hibernate wake cycle by default (`no_hibernate` module parameter) |
@@ -127,7 +127,8 @@ Live control without restarting PipeWire uses the GTK4/Libadwaita GUI
 (`elish-speaker-dsp-app`, desktop entry `Speaker DSP` / `扬声器音效`) or the CLI
 `elish-speaker-dsp-ctl` (both share `~/.config/elish-speaker-dsp/config.json`
 and lock-free seqlock SHM at `$XDG_RUNTIME_DIR/elish-speaker-dsp.shm`),
-verified on host by `tests/test-speaker-dsp.sh` (device acoustic retest pending).
+verified on host by `tests/test-speaker-dsp.sh` and on the device (Audio X
+active and bypassed, both channels audible; see the checklist below).
 
 ## Verification
 
@@ -151,13 +152,13 @@ arecord -f S16_LE -r 48000 -c 2 -d 5 /tmp/elish-mic.wav && aplay /tmp/elish-mic.
 
 | Check | Criterion | State |
 |---|---|---|
-| Kernel build | 27 patches apply at fuzz 0; 4 DTBs; 28 config requirements; 2 pre-existing warnings in untouched upstream `qcom_fg.c` (0 in patched files / W=1 gate) | host pass 2026-12-20 |
-| Live install | packages 7.3.8-15 (FPC dual-edge DTB follow-up; audio patches unchanged), compressor 0.1.0-1, pipewire-pulse 1:1.6.12-4, wireplumber 0.5.21-3, libpulse -5, UCM/compressor rule synced; hashes/modes verified | installed 2026-12-20; user reported louder volume; full audio checklist pending |
-| UCM fixed gain | 8 × `Digital=800`, 8 × `Analog=20`, DSP preload/DRE on, source DSP | host test pass; device readback pending |
-| dmesg speaker path | no `Enable(0) failed: -110` and no `Wake failed, re-enter hibernate: -42` at boot/play; PUP/PLL state healthy | pending device |
-| Compressor loaded | WirePlumber filter graph attached to `HiFi__Speaker__sink`; no filter on mic | pending device |
-| Slider curve | 25 % ≈ −24 dB, 50 % ≈ −12 dB, 100 % = 0 dB; raise to 100 % without old clipping | pending device |
-| Playback/record | `speaker-test` audible both channels; mic recording usable | pending device |
+| Kernel build | 27 patches apply at fuzz 0; 4 DTBs; 28 config requirements; 2 pre-existing warnings in untouched upstream `qcom_fg.c` (0 in patched files / W=1 gate) | host pass 2026-12-21 for 7.3.8-19 (B-221; patchset `69dba24b8293b29d0f021543f43bc6a9d2daf7b430f3584f867d724814f1aa11`, Image sha256 `3174a99b…`) |
+| Live install | packages 7.3.8-19 (`linux-elish`/headers; B-221 right_slot=1/DT prefix fix) + opt-in `elish-speaker-dsp 0.1.0-1` (replaces stock `elish-speaker-compressor 0.1.0-1`); `/boot/vmlinuz-linux-elish` `3174a99b…` and modules synced | installed + rebooted 2026-12-21; Audio X active, DSP filter graph loaded in PipeWire |
+| UCM fixed gain | 8 × `Digital=800`, 8 × `Analog=20`, DSP preload/DRE on, source DSP | host test pass; device readback 8×800/8×20 on 2026-12-21 |
+| dmesg speaker path | no `Enable(0) failed: -110` and no `Wake failed, re-enter hibernate: -42` at boot/play; PUP/PLL state healthy | device 2026-12-21: 0 `Enable(0) failed`, 0 PUP timeout, 0 Wake failed, 8 demoted non-fatal `Disable handshake timed out` warnings; amps `0x2014=1`, `0x2018=3721`, `0x2c04=670` during playback |
+| Compressor / DSP loaded | WirePlumber filter graph attached to `HiFi__Speaker__sink` (LADSPA `elish_speaker_dsp`); no filter on mic | device 2026-12-21: `elish-speaker-dsp` installed instead of stock compressor; `.so` mapped in PipeWire, live SHM/CLI/GUI verified |
+| Slider curve | 25 % ≈ −24 dB, 50 % ≈ −12 dB, 100 % = 0 dB; raise to 100 % without old clipping | not re-measured in 7.3.8-19 device pass |
+| Playback/record | `speaker-test` audible both channels; mic recording usable | device 2026-12-21: 440 Hz left / 1200 Hz right / stereo mic spectral peaks both present with Audio X active and bypassed; Auto-rotation/OSK etc. unchanged |
 | Suspend/resume | audio survives `systemctl suspend` and resume with `no_hibernate=true`; no wake failure | pending device (power draw retest) |
 
 Before touching the driver, confirm which `reg` case the DTS actually uses:

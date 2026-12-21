@@ -87,7 +87,9 @@ static_checks() {
     # PUP_DONE never asserted (8/8 amps at 0x2c04 = 0x10, sound only after retries).
     # The merged 0001 patch now sets the component clock inside the SINGLE
     # TERTIARY_TDM_RX_0 codec loop, checks both return values and defaults the
-    # measured right_slot=2. The discarded "drop GLOBAL_EN and retry" patch acted on
+    # measured right_slot=1 (B-221: rx_mask=0x03 owns TDM slots 0/1, left=0,
+    # right=1; the side comes from the DT sound-name-prefix L/R). The discarded
+    # "drop GLOBAL_EN and retry" patch acted on
     # that false timeout and left every amp powered down: never ship it again.
     local slots_patch="$REPO/configs/kernel/patches/0001-sm8250-per-codec-tdm-slots.patch"
     local old_pup="$REPO/configs/kernel/patches/0008-cs35l41-retry-pup-after-dsp-start.patch"
@@ -100,7 +102,9 @@ static_checks() {
             "$(basename "$old_pup")" "$(basename "$split_patch")"
         rc=1
     elif [ -s "$slots_patch" ] \
-        && grep -q 'right_slot = 2' "$slots_patch" \
+        && grep -q 'right_slot = 1' "$slots_patch" \
+        && grep -q "prefix\[1\] == 'L'" "$slots_patch" \
+        && ! grep -q 'sm8250_amp_addr' "$slots_patch" \
         && grep -q 'snd_soc_component_set_sysclk' "$slots_patch" \
         && grep -q 'CS35L41_CLKID_SCLK' "$slots_patch" \
         && grep -q 'TDM_BCLK_RATE' "$slots_patch" \
@@ -108,9 +112,9 @@ static_checks() {
         && grep -q '^+++ b/sound/soc/qcom/sm8250.c' "$slots_patch" \
         && [ "$loops" -le 2 ] && [ "$added_loops" -le 1 ] \
         && ! grep -rq 'drop_global_en' "$REPO/configs/kernel/patches"; then
-        printf '  ok  merged per-codec TDM patch: right_slot=2, checked DAI sysclk, component sysclk in one loop (B-176)\n'
+        printf '  ok  merged per-codec TDM patch: right_slot=1, DT prefix L/R, checked DAI sysclk, component sysclk in one loop (B-176/B-221)\n'
     else
-        printf '  FAIL 0001 is missing right_slot=2 / checked set_sysclk / component sysclk in one TERTIARY loop (loops=%s added=%s)\n' \
+        printf '  FAIL 0001 is missing right_slot=1 / DT prefix L/R / checked set_sysclk / component sysclk in one TERTIARY loop (loops=%s added=%s)\n' \
             "${loops:-0}" "${added_loops:-0}"
         rc=1
     fi

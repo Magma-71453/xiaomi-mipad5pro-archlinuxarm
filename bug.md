@@ -107,11 +107,11 @@ instruction to restore a removed desktop.
   silent.
 - Root cause: the RX selector is not a slot index; the codec channel map was not
   set per left/right group by the machine driver.
-- Fix: left group slot 0, right group slot 2 in the merged
-  `configs/kernel/patches/0001-sm8250-per-codec-tdm-slots.patch`; `right_slot=2`
-  is the default and is asserted by `build-kernel.sh`.
-- Verification: after playing two seconds of stereo, i2c1 amps read back
-  `00000102` and i2c3 amps `00000100` — the historically correct values.
+- Fix (historical; updated by B-221): left group slot 0, right group slot 1 in
+  the merged `configs/kernel/patches/0001-sm8250-per-codec-tdm-slots.patch`;
+  `right_slot=1` is the default and is asserted by `build-kernel.sh`.
+- Verification: after playing two seconds of stereo, left/right amps read back
+  `00000100` / `00000101` (slot 0/1) — see B-221.
 
 ### B-036 — speaker volume too low
 
@@ -152,7 +152,7 @@ and reconnection.
   only on the device and in an older local tree.
 - Fix: every hardware disposition (UCM, modprobe parameters, kernel patches,
   services) lives in `configs/`; `modprobe.d/50-snd-soc-sm8250.conf` carries
-  `right_slot=2`; the 74-file overlay was compared file by file with the device.
+  `right_slot=1` (B-221); the 74-file overlay was compared file by file with the device.
 - Verification: overlay comparison passed (B-163); only two build-time files
   (`packages.list`, `locale.gen.wanted`) are absent on the device, and
   `resolv.conf`/`locale.conf` are runtime/device-specific.
@@ -244,9 +244,9 @@ front and rear cameras deliver RAW frames; continuous capture no longer reboots)
   `cpu/sound-dai` is 56 = `TERTIARY_TDM_RX_0`, so the code never ran. Same class as
   B-159: the patch exists but is not on an executed path.
 - Fix: regenerate `0001` against the real source so the loop sits inside
-  `TERTIARY_TDM_RX_0`; left/right groups come from the amp I2C address
-  (0x40/0x43 right, 0x41/0x42 left, same address on two buses); default
-  `left_slot=0 right_slot=2`. `build-kernel.sh` asserts after patching that the
+  `TERTIARY_TDM_RX_0`; left/right groups now come from the DT `sound-name-prefix`
+  (B-221 corrected this from the broken I2C address parser); default
+  `left_slot=0 right_slot=1`. `build-kernel.sh` asserts after patching that the
   channel map and the component sysclk are inside `TERTIARY_TDM_RX_0` and that
   the file contains exactly one `for_each_rtd_codec_dais` in that branch.
 - Verification: device registers as above; the awk guard fails the build when the
@@ -2351,6 +2351,60 @@ workaround had been verified on 7.3.8-17 the same day.
   non-destructive `--probe` exits 0 with NMEA at 921600; GeoClue connects to
   the socket once GNOME Location Services are enabled. See
   `docs/device-verification.md`.
+
+### B-221 — speaker right channel silent after speaker-stack port: amp address parser and TDM slot mismatch (2026-12-21)
+
+**Status:** fixed — host-verified and device-verified on 7.3.8-19 (2026-12-21).
+
+- Symptom: after installing `elish-speaker-dsp` and rebooting into debug mode,
+  only the left speaker produced sound; right-channel tones were inaudible
+  (mic RMS ~0.006 vs ~0.23 for left); `SP_FRAME_RX_SLOT` (`0x4820`) was
+  `00000102` on all i2c1 amps and `00000100` on all i2c3 amps.
+- Root cause 1: `sm8250_amp_addr()` parsed `cs35l41.N-004X` by reading only
+  `p[1],p[2]` after the last `-`, i.e. `"00"` for every amplifier. All eight
+  amps returned address `0x00` and fell back to the DAI-order branch
+  (`j < 4` left_slot, `j >= 4` right_slot), grouping by I2C bus instead of
+  physical speaker side.
+- Root cause 2: default `right_slot=2` conflicted with the configured TDM
+  frame: `rx_mask=0x03` enables only TDM slots 0 and 1 in
+  `q6tdm_set_tdm_slot()` (`slot_mask = rx_mask & 0xFF`), and the CPU channel
+  map writes channel 0 at slot 0 and channel 1 at slot 4; slot 2 carries no
+  channel data, so right-group amplifiers selected ASP RX slot 2 and stayed
+  silent. On-device A/B tests with module parameters proved
+  `left_slot=0 right_slot=1` gives both channels (mic 440 Hz and 1200 Hz peaks
+  present) while `right_slot=2` and `right_slot=0` do not; both `bypass on`
+  and Audio X `ACTIVE` produced identical slot readbacks and audible output on
+  both channels.
+- Fix: `configs/kernel/patches/0001-sm8250-per-codec-tdm-slots.patch` now
+  derives left/right from `codec_dai->component->name_prefix[1]` (`L` → left,
+  otherwise right; same layout as the arch4elish reference), defaults
+  `right_slot=1`, and removes `sm8250_amp_addr()`.
+  `configs/rootfs/etc/modprobe.d/50-snd-soc-sm8250.conf` sets
+  `right_slot=1`. `scripts/build-kernel.sh`, `tests/run.sh`, docs and
+  `AGENTS.md` assert the new parser and default.
+- Verification (device, 2026-12-21): `linux-elish` / `linux-elish-headers`
+  `7.3.8-19` installed over `7.3.8-18` and booted (`Linux 7.3.8 #9 SMP PREEMPT
+  Mon Dec 21 12:54:33 CST 2026`); `/boot/vmlinuz-linux-elish` sha256
+  `3174a99b…` matches `/usr/lib/modules/7.3.8/vmlinuz`; module parameters
+  `left_slot=0 right_slot=1 rx_mask=3 tdm_slots=8 tdm_width=32 tx_mask=0`.
+  During stereo playback (`pw-play` 440 Hz left / 1200 Hz right) I2C readback:
+  all 8 amps `0x2014=00000001` (GLOBAL_PWR), `0x2018=00003721`,
+  `0x2c04=00000670`, `0x6000=0000bf7c`; `0x4820=00000100` on all four
+  `L`-prefixed amps (TLH/TLL/BLH/BLL) and `0x4820=00000101` on all four
+  `R`-prefixed amps (TRH/TRL/BRH/BRL), independent of which I2C bus an amp
+  sits on. Microphone spectral tests (`pw-record`)
+  with 440 Hz left / 1200 Hz right / stereo tones showed both peaks with
+  Audio X active (440 Hz 0.019, 1200 Hz 0.031) and with DSP bypassed
+  (440 Hz 0.025, 1200 Hz 0.041); the filter graph loaded
+  `/usr/lib/ladspa/elish-speaker-dsp.so` into PipeWire (`4` mappings) and
+  `elish-speaker-dsp-ctl` live SHM/config updates (`set`, `bypass`, `restore`,
+  `reset`) and the GTK app launch were exercised. `journalctl -k -b` shows
+  0 `Enable(0) failed`, 0 `PUP timed out`, 0 `Wake failed`, and 8 demoted
+  `Disable handshake timed out: -110` warnings (no longer fatal errors).
+  UCM readback is 8× `Digital PCM Volume=800` and 8× `Analog PCM Volume=20`.
+  Also corrected patch `0019`'s `cs35l41-lib.c` hunk so the INT_BOOST disable
+  timeout is demoted to a rate-limited warning as intended (the earlier hunk
+  landed in the SHD_BOOST branch).
 
 ## Closed records kept for traceability
 

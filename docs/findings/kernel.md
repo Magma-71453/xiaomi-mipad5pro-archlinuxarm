@@ -7,7 +7,7 @@ hardware verification; do not touch the kernel contract when changing user space
 | File | Purpose |
 |---|---|
 | `config-postmarketos-qcom-sm8250.aarch64` | postmarketOS SM8250 baseline |
-| `patches/0001-sm8250-per-codec-tdm-slots.patch` | TDM slots, `right_slot=2`, channel map **and** CS35L41 component sysclk in one loop inside `TERTIARY_TDM_RX_0` (B-034 / B-159 / B-168 / B-176) |
+| `patches/0001-sm8250-per-codec-tdm-slots.patch` | TDM slots, `right_slot=1` (DT prefix L/R, rx_mask=0x03 slots 0/1), channel map **and** CS35L41 component sysclk in one loop inside `TERTIARY_TDM_RX_0` (B-034 / B-159 / B-168 / B-176 / B-221) |
 | `patches/0002-sm8250-xiaomi-elish-wcd938x-capture.patch` | WCD938x analogue capture, separate MultiMedia2 (B-131) |
 | `patches/0003-ov13b10-dt-match.patch` | OV13B10 device-tree match |
 | `patches/0004-elish-depth-detach.patch` | detach the depth-camera node and its endpoints |
@@ -69,7 +69,8 @@ an unusable generic one.
 - `build-kernel.sh` exports both `Image.gz` (packing) and the uncompressed `Image`
   (the `linux-elish` EFI payload) and asserts after patching that the channel map
   and the component sysclk are inside `TERTIARY_TDM_RX_0`, that exactly one
-  `for_each_rtd_codec_dais` exists there, that `right_slot = 2` is the default,
+  `for_each_rtd_codec_dais` exists there, that `right_slot = 1` is the default
+  and the side comes from the DT `sound-name-prefix` (`L`/`R`),
   that `0010` wires `flash-leds = <&rear_flash>;` under `camera_wide` and
   `rear_flash: led-0` under `&pm8150l_flash`, that `0011` wires
   `ov13b10_get_selection` / `ov8856_get_selection`, and that every symbol in
@@ -155,12 +156,12 @@ GPIO3 `gps_clk_default` pinctrl state (`func1`, `output-low`, `bias-disable`,
 `power-source = <0>`) referenced from the `airoha-gps` node, fixing the silent
 GNSS firmware in 7.3.8-18 (B-220), device-verified on the CSOT unit after the
 7.3.8-18 reboot (docs/gps.md). On a fresh 7.3.8 extraction all 27 patches apply at
-`--fuzz=0` (patchset `62f0dfeae0259e12baa9e4ebef9463b146f63a846d016fa65d660abfc3f456a3`); checkpatch reports 28 findings, 28
+`--fuzz=0` (patchset `69dba24b8293b29d0f021543f43bc6a9d2daf7b430f3584f867d724814f1aa11`); checkpatch reports 28 findings, 28
 baselined, 0 new, 0 stale; dt-binding check passes; `--dtbs-check` reports
 80 findings, 80 baselined, 0 new, 0 stale (the new root node shifted the
 fuel-gauge phandle byte strings from F/G to G/H, refreshed in
 `configs/kernel/dtbs-check-baseline.txt`); 28 config requirements hold and
-the Image sha256 is `42a537e18abac6ffac5d82c9068091687a9c4699cc0f56e3ae95852f0933ffd2`. The
+the Image sha256 is `3174a99b4f5aa27912df38ed0bd5be7a59e07f2ee4b73082014c4292c96814dc` (7.3.8-19, B-221; 7.3.8-18 was `42a537e1…`). The
 rebuilt 7.3.8-18 DTBs carry `gps_clk_default` as the `airoha-gps`
 `pinctrl-0` phandle (CSOT FPC DTB sha256
 `4231468d1c41177c8b362f375909f30c60afb8cc6a9afebbea59d2f9756e2bc7`); the

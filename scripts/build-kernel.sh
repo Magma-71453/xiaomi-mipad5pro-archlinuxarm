@@ -285,10 +285,15 @@ apply_patches() {
     ' "$SRC_DIR/sound/soc/qcom/sm8250.c" ||
       die "TERTIARY_TDM_RX_0 must hold exactly one codec loop with the RX-slot channel map and the CS35L41 component sysclk; TDM RX-slot setup is misplaced or duplicated (elish speakers)"
     # The compiled default has to match the values verified on the device
-    # (B-034/B-059: left group = ASP RX channel 0, right group = channel 2);
+    # (B-034/B-059/B-221: rx_mask=0x03 enables TDM slots 0/1, so left=0,
+    # right=1; side comes from the DT sound-name-prefix L/R).
     # configs/rootfs/etc/modprobe.d/50-snd-soc-sm8250.conf repeats them.
-    grep -q '^static int right_slot = 2;$' "$SRC_DIR/sound/soc/qcom/sm8250.c" ||
-      die "right_slot default is not 2 in sm8250.c (elish right-hand amplifiers)"
+    grep -q '^static int right_slot = 1;$' "$SRC_DIR/sound/soc/qcom/sm8250.c" ||
+      die "right_slot default is not 1 in sm8250.c (elish right-hand amplifiers)"
+    grep -q "prefix\[1\] == 'L'" "$SRC_DIR/sound/soc/qcom/sm8250.c" ||
+      die "sm8250.c does not select the speaker side from the DT sound-name-prefix (elish left/right groups)"
+    ! grep -q 'sm8250_amp_addr' "$SRC_DIR/sound/soc/qcom/sm8250.c" ||
+      die "broken sm8250_amp_addr I2C parser is back in sm8250.c"
   fi
   if [ -f "$SRC_DIR/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c" ]; then
     ! grep -q 'hdr: no atomic state' "$SRC_DIR/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c" ||

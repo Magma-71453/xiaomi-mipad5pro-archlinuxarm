@@ -14,7 +14,7 @@ Maintainers and lists below come from
 
 | Patch | File | List / maintainers (abridged) | Blockers before submission |
 |---|---|---|---|
-| `0001-sm8250-per-codec-tdm-slots.patch` | `sound/soc/qcom/sm8250.c` | linux-sound, linux-arm-msm; Srinivas Kandagatla, Liam Girdwood, Mark Brown | bare diff (no commit message/Signed-off-by); checkpatch warnings in baseline (retuned, indent, ENOTSUPP). Split the TDM channel map and CS35L41 sysclk into reviewable commits with the measured right_slot=2 evidence (B-176) |
+| `0001-sm8250-per-codec-tdm-slots.patch` | `sound/soc/qcom/sm8250.c` | linux-sound, linux-arm-msm; Srinivas Kandagatla, Liam Girdwood, Mark Brown | bare diff (no commit message/Signed-off-by); checkpatch warnings in baseline (retuned, indent, ENOTSUPP). Split the TDM channel map and CS35L41 sysclk into reviewable commits with the measured right_slot=1 evidence (B-176 / B-221) |
 | `0002-sm8250-xiaomi-elish-wcd938x-capture.patch` | `sm8250-xiaomi-elish-common.dtsi` | linux-arm-msm, devicetree; Bjorn Andersson, Konrad Dybcio, Rob Herring, Krzysztof Kozlowski, Conor Dooley | bare diff; needs binding-compatible property review and a real-device capture log (B-131/B-132) |
 | `0003-ov13b10-dt-match.patch` | `drivers/media/i2c/ov13b10.c` | linux-media; Sakari Ailus, Arec Kao, Mauro Carvalho Chehab | bare diff; compare with what mainline 7.3.8 already has (no OF match table) before proposing |
 | `0004-elish-depth-detach.patch` | `sm8250-xiaomi-elish-common.dtsi` | as 0002 | bare diff; depends on 0003 and the elish DTS shape |
