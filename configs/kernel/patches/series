@@ -25,3 +25,6 @@
 0025-elish-fpc-qsee-hw.patch
 0026-gnss-airoha-gps-power.patch
 0027-elish-airoha-gps-dts.patch
+0028-drm-msm-dpu-fix-ctm-s3-15-sign-conversion.patch
+0029-drm-panel-nt36523-add-elish-cabc-mode.patch
+0030-drm-msm-dpu-hdr-500nit-pq-p3-tonemap.patch
