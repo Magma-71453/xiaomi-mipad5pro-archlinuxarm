@@ -7,7 +7,7 @@ ConditionPathExists=/dev/airoha_gps
 [Service]
 Type=simple
 ExecStartPre=-/usr/bin/elish-airoha-gnss --ensure-firmware
-ExecStart=/usr/bin/elish-airoha-gnss --daemon --socket /run/elish-airoha-gnss/nmea.sock
+ExecStart=/usr/bin/elish-airoha-gnss --daemon --idle-timeout 30 --socket /run/elish-airoha-gnss/nmea.sock
 ExecStopPost=-/usr/bin/elish-airoha-gnss --power-off
 Restart=on-failure
 RestartSec=10

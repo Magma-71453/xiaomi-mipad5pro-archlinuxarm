@@ -9,7 +9,7 @@
 # never tracked in the repository.
 pkgname=elish-airoha-gnss
 pkgver=1.0.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Airoha AG3335 GNSS power, firmware helper, firmware and NMEA service for elish"
 arch=('aarch64')
 url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
@@ -29,8 +29,8 @@ source=('elish-airoha-gnss.c'
         'gnss_demo.bin'
         'partition_table.bin'
         'slave_da_UART.bin')
-sha256sums=('46bd4e3090e2ba4543caf0ce213f888602d18f89b14678f0271689dfda4d110a'
-            'e4888aa1731ac37e13b3712753ec01bd1885754424e3b6c2b0e77e4f0e6345ec'
+sha256sums=('4ee977b0c60806edec16f9e57fd9c970184cf2648f849b1de5d8e9f9aed9ab84'
+            '749366b485995fe23a76b199cfd6e78782b00374d9bed41ace06de03b6bc11ea'
             'd132de817343c4f5cd71c4a601ffb1c1718bf5809819aeb78e13099691548590'
             'cbd263528b1c817281f6096c77d725e8a206cbed46645baf36566d1c3456c41f'
             '9efdd7e38eb4b9579ef83ade5037a99decf4187e3ce51e35cf1358688c7d8d2e'

@@ -83,6 +83,7 @@ struct options {
 	int seconds;
 	int settle;
 	int wait_seconds;
+	int idle_timeout;
 	int wake;
 	bool power;
 	bool keep_power;
@@ -1476,11 +1477,69 @@ static int ensure_firmware_mode(struct options *opts)
 	return rc;
 }
 
+static int count_clients(const struct daemon_state *d)
+{
+	int n = 0;
+
+	for (int i = 0; i < MAX_CLIENTS; i++) {
+		if (d->clients[i].fd >= 0)
+			n++;
+	}
+	return n;
+}
+
+static void deactivate_receiver(struct daemon_state *d, const struct options *opts)
+{
+	if (d->tty_fd >= 0) {
+		close(d->tty_fd);
+		d->tty_fd = -1;
+	}
+	if (power_fd >= 0) {
+		if (opts->power && power_set(power_fd, false) < 0)
+			log_msg("power off failed: %s", strerror(errno));
+		close(power_fd);
+		power_fd = -1;
+	}
+	d->first_sentence = false;
+	d->line_len = 0;
+	d->in_sentence = false;
+	d->diag_len = 0;
+}
+
+static int activate_receiver(struct daemon_state *d, const struct options *opts)
+{
+	if (opts->power && power_fd < 0) {
+		power_fd = power_open(opts->power_dev);
+		if (power_fd < 0) {
+			log_msg("open %s: %s", opts->power_dev, strerror(errno));
+			return -1;
+		}
+	}
+	power_cycle(opts);
+	d->tty_fd = open_tty(opts->tty, opts->baud, opts->rtscts, true);
+	if (d->tty_fd < 0) {
+		log_msg("open %s at %d: %s", opts->tty, opts->baud, strerror(errno));
+		deactivate_receiver(d, opts);
+		return -1;
+	}
+	d->first_sentence = false;
+	d->line_len = 0;
+	d->in_sentence = false;
+	d->diag_len = 0;
+	if (init_receiver(d->tty_fd) < 0) {
+		log_msg("run 'elish-airoha-gnss --probe' or '--no-write' to diagnose the receiver");
+		deactivate_receiver(d, opts);
+		return -1;
+	}
+	return 0;
+}
+
 static int daemon_mode(struct options *opts)
 {
 	struct daemon_state d;
 	int ret = 1;
-	double wait_deadline;
+	double wait_deadline = 0;
+	double idle_since = 0;
 
 	memset(&d, 0, sizeof(d));
 	d.tty_fd = -1;
@@ -1494,46 +1553,46 @@ static int daemon_mode(struct options *opts)
 	signal(SIGINT, signal_handler);
 	signal(SIGPIPE, SIG_IGN);
 
-	if (opts->power) {
-		power_fd = power_open(opts->power_dev);
-		if (power_fd < 0) {
-			log_msg("open %s: %s", opts->power_dev, strerror(errno));
-			return 1;
-		}
+	if (opts->idle_timeout <= 0) {
+		if (activate_receiver(&d, opts) < 0)
+			goto out;
+		/* Publish the socket only after receiver initialization so a present
+		 * socket implies the NMEA loop is ready to serve. */
+		d.listen_fd = create_socket(opts->socket_path);
+		if (d.listen_fd < 0)
+			goto out;
+		log_msg("serving NMEA on %s (tty %s, %d baud)", opts->socket_path,
+			opts->tty, opts->baud);
+		wait_deadline = now_seconds() + opts->wait_seconds;
+	} else {
+		d.listen_fd = create_socket(opts->socket_path);
+		if (d.listen_fd < 0)
+			goto out;
+		log_msg("serving NMEA on-demand on %s (idle timeout %d s)",
+			opts->socket_path, opts->idle_timeout);
 	}
-	power_cycle(opts);
-	d.tty_fd = open_tty(opts->tty, opts->baud, opts->rtscts, true);
-	if (d.tty_fd < 0) {
-		log_msg("open %s at %d: %s", opts->tty, opts->baud, strerror(errno));
-		goto out;
-	}
-	if (init_receiver(d.tty_fd) < 0) {
-		log_msg("run 'elish-airoha-gnss --probe' or '--no-write' to diagnose the receiver");
-		goto out;
-	}
-	/* Publish the socket only after receiver initialization so a present
-	 * socket implies the NMEA loop is ready to serve. */
-	d.listen_fd = create_socket(opts->socket_path);
-	if (d.listen_fd < 0)
-		goto out;
-	log_msg("serving NMEA on %s (tty %s, %d baud)", opts->socket_path,
-		opts->tty, opts->baud);
-	wait_deadline = now_seconds() + opts->wait_seconds;
 
 	while (!stop_requested) {
 		struct pollfd fds[2 + MAX_CLIENTS];
 		int map[2 + MAX_CLIENTS];
 		int nfds = 0;
+		int tty_idx = -1;
+		int client_start;
+		int timeout_ms;
 		int pr;
 
-		fds[nfds].fd = d.tty_fd;
-		fds[nfds].events = POLLIN;
-		fds[nfds].revents = 0;
-		nfds++;
 		fds[nfds].fd = d.listen_fd;
 		fds[nfds].events = POLLIN;
 		fds[nfds].revents = 0;
 		nfds++;
+		if (d.tty_fd >= 0) {
+			tty_idx = nfds;
+			fds[nfds].fd = d.tty_fd;
+			fds[nfds].events = POLLIN;
+			fds[nfds].revents = 0;
+			nfds++;
+		}
+		client_start = nfds;
 		for (int i = 0; i < MAX_CLIENTS; i++) {
 			if (d.clients[i].fd < 0)
 				continue;
@@ -1543,43 +1602,60 @@ static int daemon_mode(struct options *opts)
 			map[nfds] = i;
 			nfds++;
 		}
-		pr = poll(fds, (nfds_t)nfds, 1000);
+		timeout_ms = (d.tty_fd < 0) ? -1 : 1000;
+		pr = poll(fds, (nfds_t)nfds, timeout_ms);
 		if (pr < 0) {
 			if (errno == EINTR)
 				continue;
 			log_msg("poll: %s", strerror(errno));
 			break;
 		}
-		if (fds[0].revents & POLLIN) {
-			unsigned char buf[1024];
+		if (tty_idx >= 0) {
+			if (fds[tty_idx].revents & POLLIN) {
+				unsigned char buf[1024];
 
-			for (;;) {
-				ssize_t r = read(d.tty_fd, buf, sizeof(buf));
+				for (;;) {
+					ssize_t r = read(d.tty_fd, buf, sizeof(buf));
 
-				if (r > 0) {
-					if (opts->verbose) {
-						fprintf(stderr, "rx:");
-						for (ssize_t i = 0; i < r; i++)
-							fprintf(stderr, " %02x", buf[i]);
-						fprintf(stderr, "\n");
+					if (r > 0) {
+						if (opts->verbose) {
+							fprintf(stderr, "rx:");
+							for (ssize_t i = 0; i < r; i++)
+								fprintf(stderr, " %02x", buf[i]);
+							fprintf(stderr, "\n");
+						}
+						process_tty_bytes(&d, buf, (size_t)r);
+						continue;
 					}
-					process_tty_bytes(&d, buf, (size_t)r);
-					continue;
+					if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+						break;
+					if (r < 0 && errno == EINTR)
+						continue;
+					if (r == 0)
+						break;
+					log_msg("tty read: %s", strerror(errno));
+					if (opts->idle_timeout > 0) {
+						for (int i = 0; i < MAX_CLIENTS; i++)
+							close_client(&d.clients[i]);
+						deactivate_receiver(&d, opts);
+						idle_since = 0;
+						break;
+					}
+					goto out;
 				}
-				if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
-					break;
-				if (r < 0 && errno == EINTR)
-					continue;
-				if (r == 0)
-					break;
-				log_msg("tty read: %s", strerror(errno));
-				goto out;
+			} else if (fds[tty_idx].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+				log_msg("tty %s disconnected", opts->tty);
+				if (opts->idle_timeout > 0) {
+					for (int i = 0; i < MAX_CLIENTS; i++)
+						close_client(&d.clients[i]);
+					deactivate_receiver(&d, opts);
+					idle_since = 0;
+				} else {
+					goto out;
+				}
 			}
-		} else if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-			log_msg("tty %s disconnected", opts->tty);
-			goto out;
 		}
-		if (fds[1].revents & POLLIN) {
+		if (fds[0].revents & POLLIN) {
 			for (;;) {
 				int cfd = accept4(d.listen_fd, NULL, NULL,
 						  SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -1601,13 +1677,23 @@ static int daemon_mode(struct options *opts)
 				}
 				if (slot < 0) {
 					close(cfd);
-				} else {
-					d.clients[slot].fd = cfd;
-					log_msg("client connected");
+					continue;
+				}
+				d.clients[slot].fd = cfd;
+				idle_since = 0;
+				log_msg("client connected");
+				if (d.tty_fd < 0) {
+					log_msg("activating GNSS receiver for client");
+					if (activate_receiver(&d, opts) < 0) {
+						log_msg("failed to activate GNSS receiver; closing client");
+						close_client(&d.clients[slot]);
+						continue;
+					}
+					wait_deadline = now_seconds() + opts->wait_seconds;
 				}
 			}
 		}
-		for (int j = 2; j < nfds; j++) {
+		for (int j = client_start; j < nfds; j++) {
 			int ci = map[j];
 
 			if (d.clients[ci].fd < 0)
@@ -1626,13 +1712,34 @@ static int daemon_mode(struct options *opts)
 					close_client(&d.clients[ci]);
 			}
 		}
-		if (!d.first_sentence && now_seconds() > wait_deadline) {
+		if (d.tty_fd >= 0 && !d.first_sentence && now_seconds() > wait_deadline) {
 			d.diag[d.diag_len] = '\0';
 			log_msg("no NMEA received within %d s on %s; tty preview: %s",
 				opts->wait_seconds, opts->tty,
 				d.diag_len ? d.diag : "(no bytes)");
 			log_msg("run 'elish-airoha-gnss --probe' or '--no-write' to diagnose the receiver");
+			if (opts->idle_timeout > 0) {
+				for (int i = 0; i < MAX_CLIENTS; i++)
+					close_client(&d.clients[i]);
+				deactivate_receiver(&d, opts);
+				idle_since = 0;
+				continue;
+			}
 			goto out;
+		}
+		if (opts->idle_timeout > 0 && d.tty_fd >= 0) {
+			if (count_clients(&d) == 0) {
+				if (idle_since == 0) {
+					idle_since = now_seconds();
+				} else if (now_seconds() - idle_since >= opts->idle_timeout) {
+					log_msg("no clients for %d s; powering off GNSS receiver",
+						opts->idle_timeout);
+					deactivate_receiver(&d, opts);
+					idle_since = 0;
+				}
+			} else {
+				idle_since = 0;
+			}
 		}
 	}
 	ret = 0;
@@ -1665,6 +1772,7 @@ static void usage(const char *prog)
 		"  --seconds N         seconds per baud in probe mode (default 3)\n"
 		"  --settle N          seconds after power-on in probe mode (default 1)\n"
 		"  --wait N            daemon NMEA wait timeout seconds (default 15)\n"
+		"  --idle-timeout N    on-demand mode: power off after N s with 0 clients (0=always-on)\n"
 		"  --wake 0|1          drive the host wakeup line after power-on\n"
 		"  --no-power          do not touch the power control node\n"
 		"  --keep-power        leave GNSS powered on exit\n"
@@ -1700,6 +1808,7 @@ int main(int argc, char **argv)
 		.seconds = 3,
 		.settle = 1,
 		.wait_seconds = 15,
+		.idle_timeout = 0,
 		.wake = -1,
 		.power = true,
 		.keep_power = false,
@@ -1744,6 +1853,12 @@ int main(int argc, char **argv)
 			opts.settle = atoi(arg_value(argc, argv, &i, a));
 		} else if (!strcmp(a, "--wait")) {
 			opts.wait_seconds = atoi(arg_value(argc, argv, &i, a));
+		} else if (!strcmp(a, "--idle-timeout")) {
+			opts.idle_timeout = atoi(arg_value(argc, argv, &i, a));
+			if (opts.idle_timeout < 0) {
+				log_msg("--idle-timeout must be >= 0");
+				return 2;
+			}
 		} else if (!strcmp(a, "--wake")) {
 			opts.wake = atoi(arg_value(argc, argv, &i, a));
 		} else if (!strcmp(a, "--no-power")) {
