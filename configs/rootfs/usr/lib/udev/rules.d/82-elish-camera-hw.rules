@@ -1,0 +1,4 @@
+# Allow desktop users in the video group to read rear camera EEPROM calibration
+# data (17x13 LSC table) and drive the PM8150L flash/torch LED.
+SUBSYSTEM=="i2c", KERNEL=="20-0051", TEST=="eeprom", RUN+="/usr/bin/chgrp video /sys%p/eeprom", RUN+="/usr/bin/chmod 0440 /sys%p/eeprom"
+SUBSYSTEM=="leds", KERNEL=="white:flash", RUN+="/usr/bin/chgrp video /sys%p/brightness /sys%p/flash_brightness /sys%p/flash_timeout /sys%p/flash_strobe", RUN+="/usr/bin/chmod 0660 /sys%p/brightness /sys%p/flash_brightness /sys%p/flash_timeout /sys%p/flash_strobe"

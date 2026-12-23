@@ -1,0 +1,467 @@
+--- a/include/libcamera/internal/software_isp/debayer_params.h	2026-07-10 18:12:38.000000000 +0800
++++ b/include/libcamera/internal/software_isp/debayer_params.h	2026-12-23 20:37:20.044611410 +0800
+@@ -18,6 +18,9 @@
+ namespace libcamera {
+ 
+ struct DebayerParams {
++	static constexpr unsigned int kLscWidth = 17;
++	static constexpr unsigned int kLscHeight = 13;
++
+ 	Matrix<float, 3, 3> combinedMatrix = { { 1.0, 0.0, 0.0,
+ 						 0.0, 1.0, 0.0,
+ 						 0.0, 0.0, 1.0 } };
+@@ -25,6 +28,9 @@
+ 	float gamma = 1.0;
+ 	float contrastExp = 1.0;
+ 	RGB<float> gains = RGB<float>({ 1.0, 1.0, 1.0 });
++	uint32_t lscGeneration = 0;
++	uint8_t lscEnabled = 0;
++	uint8_t lscTable[kLscHeight * kLscWidth * 3] = {};
+ };
+ 
+ } /* namespace libcamera */
+--- a/src/ipa/simple/algorithms/af.cpp	2026-12-23 20:36:11.076123099 +0800
++++ b/src/ipa/simple/algorithms/af.cpp	2026-12-23 20:37:20.074610965 +0800
+@@ -22,7 +22,9 @@
+ 
+ static constexpr float kMaxDiopters = 10.0f;
+ static constexpr int32_t kWarmupStatsFrames = 4;
+-static constexpr int32_t kRetriggerFrames = 3;
++static constexpr int32_t kRetriggerFrames = 6;
++static constexpr int32_t kLockCooldownStatsFrames = 12;
++static constexpr double kShakeJitterRatio = 0.14;
+ static constexpr double kLowFomThreshold = 0.002;
+ static constexpr int32_t kMaxStepPerFrame = 48;
+ static constexpr int32_t kLocalProbeStep = 36;
+@@ -166,6 +168,8 @@
+ 	dropCount_ = 0;
+ 	sceneChangeCount_ = 0;
+ 	lowFomRecoveryCount_ = 0;
++	lockHoldFrames_ = 0;
++	prevFom_ = 0.0;
+ 	lastFomInt_ = 0;
+ 	phase_ = Phase::Warmup;
+ 	state_ = controls::AfStateScanning;
+@@ -347,6 +351,8 @@
+ 				targetPos_ = bestPos_;
+ 				lockedFom_ = bestFom_;
+ 				lockedMeanG_ = roiMeanG;
++				lockHoldFrames_ = 0;
++				prevFom_ = fom;
+ 				dropCount_ = 0;
+ 				sceneChangeCount_ = 0;
+ 				lowFomRecoveryCount_ = 0;
+@@ -364,6 +370,21 @@
+ 
+ 		case Phase::Locked:
+ 			if (mode_ == controls::AfModeContinuous) {
++				const double fomJitter =
++					std::abs(fom - prevFom_) / std::max(std::max(fom, prevFom_), 1e-6);
++				prevFom_ = fom;
++
++				if (lockHoldFrames_ < kLockCooldownStatsFrames) {
++					lockHoldFrames_++;
++					dropCount_ = 0;
++					sceneChangeCount_ = 0;
++					lowFomRecoveryCount_ = 0;
++					lockedMeanG_ = lockedMeanG_ * 0.9 + roiMeanG * 0.1;
++					if (fom > lockedFom_)
++						lockedFom_ = lockedFom_ * 0.8 + fom * 0.2;
++					break;
++				}
++
+ 				const bool brightnessJump =
+ 					std::abs(roiMeanG - lockedMeanG_) > std::max(8.0, 0.30 * lockedMeanG_);
+ 				const bool fomDrop =
+@@ -392,7 +413,10 @@
+ 				} else if (fomDrop) {
+ 					sceneChangeCount_ = 0;
+ 					lowFomRecoveryCount_ = 0;
+-					if (++dropCount_ >= kRetriggerFrames) {
++					if (fomJitter > kShakeJitterRatio) {
++						/* Active hand shake or panning: hold lock instead of hunting. */
++						dropCount_ = 0;
++					} else if (++dropCount_ >= kRetriggerFrames) {
+ 						if (lockedFom_ >= kLowFomThreshold)
+ 							startLocalSearch(fom);
+ 						else
+--- a/src/ipa/simple/algorithms/af.h	2026-12-23 20:36:11.075990890 +0800
++++ b/src/ipa/simple/algorithms/af.h	2026-12-23 20:37:20.059611187 +0800
+@@ -84,6 +84,8 @@
+ 	int32_t dropCount_ = 0;
+ 	int32_t sceneChangeCount_ = 0;
+ 	int32_t lowFomRecoveryCount_ = 0;
++	int32_t lockHoldFrames_ = 0;
++	double prevFom_ = 0.0;
+ 	int32_t lastFomInt_ = 0;
+ };
+ 
+--- a/src/ipa/simple/algorithms/lsc.cpp	1970-01-01 08:00:00.000000000 +0800
++++ b/src/ipa/simple/algorithms/lsc.cpp	2026-12-23 20:37:20.014611856 +0800
+@@ -0,0 +1,157 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2026, elish-archlinux
++ *
++ * Runtime EEPROM 17x13 Lens Shading Correction (LSC) for SoftISP
++ */
++
++#include "lsc.h"
++
++#include <algorithm>
++#include <cmath>
++#include <fstream>
++#include <vector>
++
++#include <libcamera/base/log.h>
++
++namespace libcamera {
++
++LOG_DEFINE_CATEGORY(IPASoftLsc)
++
++namespace ipa::soft::algorithms {
++
++int Lsc::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
++{
++	enabled_ = false;
++	generation_ = 0;
++
++	const std::string eepromPath = tuningData["eepromPath"].get<std::string>("");
++	if (eepromPath.empty())
++		return 0;
++
++	const uint32_t offset = tuningData["offset"].get<uint32_t>(0x6c);
++	const float strength = std::clamp(tuningData["strength"].get<float>(0.65f), 0.0f, 1.0f);
++	const float maxGain = std::clamp(tuningData["maxGain"].get<float>(2.3f), 1.0f, 3.8f);
++
++	std::ifstream file(eepromPath, std::ios::binary);
++	if (!file.is_open()) {
++		LOG(IPASoftLsc, Warning)
++			<< "Cannot open LSC EEPROM " << eepromPath << "; LSC disabled";
++		return 0;
++	}
++
++	file.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
++	std::vector<uint8_t> raw(kTableBytes);
++	file.read(reinterpret_cast<char *>(raw.data()), static_cast<std::streamsize>(kTableBytes));
++	if (file.gcount() != static_cast<std::streamsize>(kTableBytes)) {
++		LOG(IPASoftLsc, Warning)
++			<< "Short read from LSC EEPROM " << eepromPath
++			<< " at offset " << offset << "; LSC disabled";
++		return 0;
++	}
++
++	struct Cell {
++		float r, g, b;
++	};
++	std::array<Cell, kGridW * kGridH> cells{};
++
++	for (unsigned int y = 0; y < kGridH; y++) {
++		for (unsigned int x = 0; x < kGridW; x++) {
++			const size_t base = (y * kGridW + x) * kChannels * 2;
++			const uint16_t r = (static_cast<uint16_t>(raw[base + 0]) << 8) | raw[base + 1];
++			const uint16_t gr = (static_cast<uint16_t>(raw[base + 2]) << 8) | raw[base + 3];
++			const uint16_t gb = (static_cast<uint16_t>(raw[base + 4]) << 8) | raw[base + 5];
++			const uint16_t b = (static_cast<uint16_t>(raw[base + 6]) << 8) | raw[base + 7];
++
++			if (r < 64 || gr < 64 || gb < 64 || b < 64 ||
++			    r > 1024 || gr > 1024 || gb > 1024 || b > 1024) {
++				LOG(IPASoftLsc, Warning)
++					<< "Invalid LSC EEPROM cell (" << x << "," << y
++					<< ")=" << r << "," << gr << "," << gb << "," << b
++					<< "; LSC disabled";
++				return 0;
++			}
++
++			cells[y * kGridW + x] = {
++				static_cast<float>(r),
++				0.5f * (static_cast<float>(gr) + static_cast<float>(gb)),
++				static_cast<float>(b),
++			};
++		}
++	}
++
++	float maxR = 0.0f, maxG = 0.0f, maxB = 0.0f;
++	for (unsigned int y = 5; y <= 7; y++) {
++		for (unsigned int x = 7; x <= 9; x++) {
++			const Cell &c = cells[y * kGridW + x];
++			maxR = std::max(maxR, c.r);
++			maxG = std::max(maxG, c.g);
++			maxB = std::max(maxB, c.b);
++		}
++	}
++	if (maxR < 800.0f || maxG < 800.0f || maxB < 800.0f) {
++		LOG(IPASoftLsc, Warning)
++			<< "Invalid LSC EEPROM center peak (" << maxR << "," << maxG << "," << maxB
++			<< "); LSC disabled";
++		return 0;
++	}
++
++	auto encode = [](float gain) -> uint8_t {
++		const float q = std::round(std::clamp(gain, 0.5f, kGainScale) * (255.0f / kGainScale));
++		return static_cast<uint8_t>(std::clamp(q, 0.0f, 255.0f));
++	};
++
++	for (unsigned int i = 0; i < kGridW * kGridH; i++) {
++		const Cell &c = cells[i];
++		const float rawR = maxR / std::max(c.r, 64.0f);
++		const float rawG = maxG / std::max(c.g, 64.0f);
++		const float rawB = maxB / std::max(c.b, 64.0f);
++
++		/* Full color-shading neutrality with controlled luma vignette boost */
++		const float rRel = rawR / rawG;
++		const float bRel = rawB / rawG;
++		const float lumaGain = std::clamp(std::pow(rawG, strength), 1.0f, maxGain);
++
++		const float gainR = std::clamp(lumaGain * rRel, 0.5f, 3.8f);
++		const float gainG = std::clamp(lumaGain, 0.5f, 3.8f);
++		const float gainB = std::clamp(lumaGain * bRel, 0.5f, 3.8f);
++
++		table_[i * 3 + 0] = encode(gainR);
++		table_[i * 3 + 1] = encode(gainG);
++		table_[i * 3 + 2] = encode(gainB);
++	}
++
++	enabled_ = true;
++	generation_ = 1;
++
++	const float c0r = table_[0] * (kGainScale / 255.0f);
++	const float c0g = table_[1] * (kGainScale / 255.0f);
++	const float c0b = table_[2] * (kGainScale / 255.0f);
++	LOG(IPASoftLsc, Info)
++		<< "Loaded 17x13 EEPROM LSC table from " << eepromPath
++		<< " (strength=" << strength << ", maxGain=" << maxGain
++		<< ", corner gain R/G/B=" << c0r << "/" << c0g << "/" << c0b << ")";
++
++	return 0;
++}
++
++void Lsc::prepare([[maybe_unused]] IPAContext &context,
++		  [[maybe_unused]] const uint32_t frame,
++		  [[maybe_unused]] IPAFrameContext &frameContext,
++		  DebayerParams *params)
++{
++	if (!enabled_) {
++		params->lscEnabled = 0;
++		return;
++	}
++
++	params->lscEnabled = 1;
++	params->lscGeneration = generation_;
++	std::copy(table_.begin(), table_.end(), params->lscTable);
++}
++
++REGISTER_IPA_ALGORITHM(Lsc, "Lsc")
++
++} /* namespace ipa::soft::algorithms */
++
++} /* namespace libcamera */
+--- a/src/ipa/simple/algorithms/lsc.h	1970-01-01 08:00:00.000000000 +0800
++++ b/src/ipa/simple/algorithms/lsc.h	2026-12-23 20:37:19.999612078 +0800
+@@ -0,0 +1,48 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Copyright (C) 2026, elish-archlinux
++ *
++ * Runtime EEPROM 17x13 Lens Shading Correction (LSC) for SoftISP
++ */
++
++#pragma once
++
++#include <array>
++#include <stdint.h>
++#include <string>
++
++#include "libcamera/internal/software_isp/debayer_params.h"
++
++#include "algorithm.h"
++
++namespace libcamera {
++
++namespace ipa::soft::algorithms {
++
++class Lsc : public Algorithm
++{
++public:
++	Lsc() = default;
++	~Lsc() = default;
++
++	int init(IPAContext &context, const ValueNode &tuningData) override;
++	void prepare(IPAContext &context,
++		     const uint32_t frame,
++		     IPAFrameContext &frameContext,
++		     DebayerParams *params) override;
++
++private:
++	static constexpr unsigned int kGridW = DebayerParams::kLscWidth;
++	static constexpr unsigned int kGridH = DebayerParams::kLscHeight;
++	static constexpr unsigned int kChannels = 4;
++	static constexpr size_t kTableBytes = kGridW * kGridH * kChannels * 2;
++	static constexpr float kGainScale = 4.0f;
++
++	bool enabled_ = false;
++	uint32_t generation_ = 0;
++	std::array<uint8_t, kGridW * kGridH * 3> table_{};
++};
++
++} /* namespace ipa::soft::algorithms */
++
++} /* namespace libcamera */
+--- a/src/ipa/simple/algorithms/meson.build	2026-12-23 20:36:11.067614566 +0800
++++ b/src/ipa/simple/algorithms/meson.build	2026-12-23 20:37:20.029611633 +0800
+@@ -7,4 +7,5 @@
+     'agc.cpp',
+     'blc.cpp',
+     'ccm.cpp',
++    'lsc.cpp',
+ ])
+--- a/src/libcamera/shaders/bayer_1x_packed.frag	2026-12-23 20:36:11.075678072 +0800
++++ b/src/libcamera/shaders/bayer_1x_packed.frag	2026-12-23 20:37:20.120610281 +0800
+@@ -22,12 +22,25 @@
+ uniform vec2 tex_bayer_first_red;
+ 
+ uniform sampler2D tex_y;
++uniform sampler2D tex_lsc;
++uniform float lsc_enabled;
+ uniform vec3 awb;
+ uniform mat3 ccm;
+ uniform vec3 blacklevel;
+ uniform float gamma;
+ uniform float contrastExp;
+ 
++vec3 apply_oetf(vec3 c, float g)
++{
++	c = clamp(c, 0.0, 1.0);
++	if (abs(g - (1.0 / 2.2)) < 0.02) {
++		vec3 lo = c * 12.92;
++		vec3 hi = 1.055 * pow(max(c, vec3(0.0031308)), vec3(1.0 / 2.4)) - 0.055;
++		return mix(lo, hi, step(vec3(0.0031308), c));
++	}
++	return pow(c, vec3(g));
++}
++
+ float apply_contrast(float value)
+ {
+ 	// Apply simple S-curve
+@@ -117,14 +130,26 @@
+ 	 * \todo: Black level normalising, AWB and digital gain could be
+ 	 * reworked into a single multiplication.
+ 	 */
+-	rgb = (rgb - blacklevel) / (1.0 - blacklevel);
++	rgb = max((rgb - blacklevel) / (1.0 - blacklevel), vec3(0.0));
+ 
+-	/* Apply AWB gains, and saturate each channel at sensor range */
+-	rgb = clamp(rgb * awb, vec3(0.0), vec3(1.0));
++	/* Runtime 17x13 Lens Shading Correction (identity when lsc_enabled == 0) */
++	vec3 lsc_gain = mix(vec3(1.0), texture2D(tex_lsc, textureOut).rgb * 4.0, lsc_enabled);
++	rgb *= lsc_gain;
++
++	/* Apply AWB gains with a gentle highlight shoulder above 0.85 */
++	rgb = max(rgb * awb, vec3(0.0));
++	rgb = rgb / (vec3(1.0) + max(rgb - vec3(0.85), vec3(0.0)) * 0.65);
++	rgb = clamp(rgb, vec3(0.0), vec3(1.0));
+ 
+ 	/* Colour Correction Matrix */
+ 	rgb = ccm * rgb;
+ 
++	/* Subtle low-light chroma noise suppression in deep shadows */
++	rgb = max(rgb, vec3(0.0));
++	float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
++	float chroma_keep = mix(0.45, 1.0, smoothstep(0.008, 0.055, lum));
++	rgb = mix(vec3(lum), rgb, chroma_keep);
++
+ 	/*
+ 	 * Contrast
+ 	 * contrastExp 0..2 contrast to 0..infinity; avoid actual infinity at tan(pi/2)
+@@ -134,8 +159,8 @@
+ 	rgb.g = apply_contrast(rgb.g);
+ 	rgb.b = apply_contrast(rgb.b);
+ 
+-	/* Apply gamma after colour correction */
+-	rgb = pow(rgb, vec3(gamma));
++	/* Apply piecewise sRGB OETF (or custom gamma) after colour correction */
++	rgb = apply_oetf(rgb, gamma);
+ 
+ #if defined (SWAP_BLUE)
+ 	gl_FragColor = vec4(rgb.bgr, 1.0);
+--- a/src/libcamera/software_isp/debayer_egl.cpp	2026-12-23 20:36:11.075214466 +0800
++++ b/src/libcamera/software_isp/debayer_egl.cpp	2026-12-23 20:37:20.105610504 +0800
+@@ -121,6 +121,8 @@
+ 	blackLevelUniformDataIn_ = glGetUniformLocation(programId_, "blacklevel");
+ 	gammaUniformDataIn_ = glGetUniformLocation(programId_, "gamma");
+ 	contrastExpUniformDataIn_ = glGetUniformLocation(programId_, "contrastExp");
++	textureUniformLsc_ = glGetUniformLocation(programId_, "tex_lsc");
++	lscEnabledUniform_ = glGetUniformLocation(programId_, "lsc_enabled");
+ 
+ 	textureUniformStep_ = glGetUniformLocation(programId_, "tex_step");
+ 	textureUniformSize_ = glGetUniformLocation(programId_, "tex_size");
+@@ -528,6 +530,41 @@
+ 	glUniform1f(contrastExpUniformDataIn_, params.contrastExp);
+ 	LOG(Debayer, Debug) << " contrastExpUniformDataIn_ " << contrastExpUniformDataIn_ << " data " << params.contrastExp;
+ 
++	/*
++	 * Lens Shading Correction (GL_TEXTURE2, leaving 0/1 to EGL input/output)
++	 */
++	if (textureUniformLsc_ >= 0) {
++		glActiveTexture(GL_TEXTURE2);
++		if (!lscTextureId_) {
++			static const uint8_t kWhite[3] = { 64, 64, 64 };
++			glGenTextures(1, &lscTextureId_);
++			glBindTexture(GL_TEXTURE_2D, lscTextureId_);
++			glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 1, 0, GL_RGB,
++				     GL_UNSIGNED_BYTE, kWhite);
++			lscUploadedGen_ = 0;
++		} else {
++			glBindTexture(GL_TEXTURE_2D, lscTextureId_);
++		}
++		if (params.lscEnabled && params.lscGeneration != lscUploadedGen_) {
++			glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
++			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB,
++				     DebayerParams::kLscWidth,
++				     DebayerParams::kLscHeight,
++				     0, GL_RGB, GL_UNSIGNED_BYTE,
++				     params.lscTable);
++			lscUploadedGen_ = params.lscGeneration;
++		}
++		glUniform1i(textureUniformLsc_, 2);
++		if (lscEnabledUniform_ >= 0)
++			glUniform1f(lscEnabledUniform_, params.lscEnabled ? 1.0f : 0.0f);
++		glActiveTexture(GL_TEXTURE0);
++	}
++
+ 	return;
+ }
+ 
+@@ -720,6 +757,12 @@
+ 	eglImageOutCache_.clear();
+ 	eglImageInCache_.clear();
+ 
++	if (lscTextureId_) {
++		glDeleteTextures(1, &lscTextureId_);
++		lscTextureId_ = 0;
++		lscUploadedGen_ = 0;
++	}
++
+ 	if (programId_)
+ 		glDeleteProgram(programId_);
+ }
+--- a/src/libcamera/software_isp/debayer_egl.h	2026-12-23 20:36:11.074638696 +0800
++++ b/src/libcamera/software_isp/debayer_egl.h	2026-12-23 20:37:20.090610727 +0800
+@@ -111,6 +111,12 @@
+ 	/* Contrast */
+ 	GLint contrastExpUniformDataIn_;
+ 
++	/* Lens Shading Correction (17x13 RGB LUT on GL_TEXTURE2) */
++	GLuint lscTextureId_ = 0;
++	uint32_t lscUploadedGen_ = 0;
++	GLint textureUniformLsc_ = -1;
++	GLint lscEnabledUniform_ = -1;
++
+ 	Size nativeOutputSize_;
+ 	Rectangle window_;
+ 	GLfloat tcoordinates_[4][2];

@@ -33,6 +33,11 @@ algorithms:
           ccm: [ 1.6167, -0.6157, -0.0010,
                 -0.1985,  1.4528, -0.2543,
                 -0.0257, -0.5029,  1.5286 ]
+  - Lsc:
+      eepromPath: /sys/bus/i2c/devices/20-0051/eeprom
+      offset: 108
+      strength: 0.65
+      maxGain: 2.3
   - Adjust:
   - Agc:
   - Af:
@@ -42,5 +47,5 @@ algorithms:
       coarseStep: 48
       fineStep: 12
       settleFrames: 0
-      retriggerDropRatio: 0.20
+      retriggerDropRatio: 0.30
 ...
