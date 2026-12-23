@@ -26,7 +26,7 @@
 pkgbase=linux-elish
 pkgname=('linux-elish' 'linux-elish-headers')
 pkgver=7.3.8
-pkgrel=25
+pkgrel=26
 pkgdesc="Mainline Linux kernel for the Xiaomi Mi Pad 5 Pro (xiaomi-elish, SM8250)"
 
 # elish-7.3.8 = mainline v7.3.8 + the sm8250-7.3.0 fork device delta.

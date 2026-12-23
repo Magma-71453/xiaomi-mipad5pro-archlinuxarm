@@ -30,3 +30,5 @@
 0030-drm-msm-dpu-hdr-500nit-pq-p3-tonemap.patch
 0031-media-dw9768-add-chipnext-cn3927e-vcm.patch
 0032-elish-camera-cn3927e-vcm-and-eeprom.patch
+0033-drm-panel-nt36523-add-elish-60hz-mode.patch
+0034-power-sc8551-cp-manager-idle-offline-polling.patch
