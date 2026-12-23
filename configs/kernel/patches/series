@@ -28,3 +28,5 @@
 0028-drm-msm-dpu-fix-ctm-s3-15-sign-conversion.patch
 0029-drm-panel-nt36523-add-elish-cabc-mode.patch
 0030-drm-msm-dpu-hdr-500nit-pq-p3-tonemap.patch
+0031-media-dw9768-add-chipnext-cn3927e-vcm.patch
+0032-elish-camera-cn3927e-vcm-and-eeprom.patch

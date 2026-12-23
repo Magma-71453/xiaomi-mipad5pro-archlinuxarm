@@ -26,7 +26,7 @@
 pkgbase=linux-elish
 pkgname=('linux-elish' 'linux-elish-headers')
 pkgver=7.3.8
-pkgrel=23
+pkgrel=24
 pkgdesc="Mainline Linux kernel for the Xiaomi Mi Pad 5 Pro (xiaomi-elish, SM8250)"
 
 # elish-7.3.8 = mainline v7.3.8 + the sm8250-7.3.0 fork device delta.
@@ -109,6 +109,10 @@ prepare() {
 	}
 	grep -qx 'CONFIG_VIDEO_DW9714=m' .config || {
 		error "CONFIG_VIDEO_DW9714=m missing (camera VCM actuator module)"
+		return 1
+	}
+	grep -qx 'CONFIG_VIDEO_DW9768=m' .config || {
+		error "CONFIG_VIDEO_DW9768=m missing (CN3927E/DW9768 VCM actuator module)"
 		return 1
 	}
 	grep -qx 'CONFIG_DETECT_HUNG_TASK=y' .config || {

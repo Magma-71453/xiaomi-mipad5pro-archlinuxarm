@@ -10,9 +10,10 @@ CONFIG_SECURITY_LANDLOCK=y
 # GPU 冷却设备注册（DTS 的 gpu-top/bottom-thermal passive trip 依赖它）
 CONFIG_DEVFREQ_THERMAL=y
 
-# 相机 V4L2 闪光灯类与 CN3927/DW9714 对焦马达模块（B-203 / camera M3）
+# 相机 V4L2 闪光灯类与 CN3927E/DW9768/DW9714 对焦马达模块（B-203 / camera M3）
 CONFIG_V4L2_FLASH_LED_CLASS=y
 CONFIG_VIDEO_DW9714=m
+CONFIG_VIDEO_DW9768=m
 
 # 调试模式可观测性与带外控制台（92-debug-observability.config；日用默认关闭）
 CONFIG_DETECT_HUNG_TASK=y
