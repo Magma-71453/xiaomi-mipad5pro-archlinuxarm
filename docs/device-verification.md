@@ -1281,6 +1281,42 @@ Device verification (CSOT, 7.3.8-19 kernel package update, no rootfs reflash):
   system and user units, GDM active. Full acoustic loudness/THD and
   suspend/resume audio checks remain unmeasured.
 
+## Display color calibration, 166% scaling, and HDR acceptance (CSOT, 2026-12-23)
+
+Device: CSOT unit, GNOME 51.2 on Wayland, updated via `pacman -U` (no rootfs
+reflash) to `linux-elish 7.3.8-23`, `linux-elish-headers 7.3.8-23`, and
+`elish-display-color 1.0.0-3` (plus `elish-hdr` and `~/.config/monitors.xml`):
+
+- **EDID & kernel parameters:** `di-edid-decode` reports `EDID conformity: PASS`
+  with stock HyperOS 1 Display P3 primaries and
+  `Desired content max luminance: 106 (496.743 cd/m^2)` (patch `0005`).
+  `/sys/module/msm/parameters/hdr_curve = 4`, `/sys/module/msm/parameters/hdr_pcc = 0`
+  (`pcc=1` live-toggled and restored). `/usr/lib/modules/7.3.8/vmlinuz` and
+  `/boot/vmlinuz-linux-elish` SHA-256 matched; zero `/etc/polkit-1/rules.d/`
+  pacman warnings (`drwxr-x--- root polkitd`).
+- **DPU HDR tone-map path:** `dynamic_debug` on `_dpu_crtc_setup_cp_blocks`
+  confirmed `HDR tone map: curve 0 -> 4 (gc=hdr pcc=0)` on `elish-display-color hdr on`
+  (overriding Mutter 51.2's lingering `GAMMA_LUT` blob) and
+  `curve 4 -> 0 (gc=user pcc=0)` on `hdr off`, with zero DRM/DPU/panel errors
+  in `dmesg`. Row-major PCC fix (`0028`) and default `hdr_pcc=0` (`0030`)
+  eliminated the earlier neon-magenta tint.
+- **End-to-end HDR10 playback (**HDR accepted**):** 4K 10-bit HEVC HDR10
+  (`yuv420p10le`, `bt2020nc` / `bt2020` / `smpte2084`) played through
+  `mpv --profile=elish-hdr` negotiated `wp_color_manager_v1 v2` and
+  `VK_FORMAT_R16G16B16A16_UNORM`, reporting `VO: [gpu-next] 3840x1608 yuv420p10`,
+  `In: bt.2020/pq | Out: bt.2020/pq`, `A-V: 0.000`. Maintainer visually
+  confirmed neutral white balance, contrast, and accepted HDR output.
+- **Color calibration, CABC, GUI:** non-root `elish-display-color cabc ui/off`
+  (`-rw-rw-r-- root video` via `82-elish-panel-cabc.rules`); passwordless
+  `colord` ICC apply (`50-elish-colord.rules`,
+  `elish-csot-original-srgb.icc`); `elish-display-color-app` Wayland smoke
+  test ran cleanly and parsed live GNOME `gdctl` HDR on/off state.
+- **Default 166% GNOME scaling:** `Scale: 1.6666666269302368` (`1536×960`
+  logical on `2560×1600@120`) applied persistently via `monitors.xml` and
+  preserved across `elish-display-color hdr on/off` and `elish-hdr on/off`.
+- **Evidence limit:** BOE panel ICC profiles, DT, and EDID are built and
+  host-verified; BOE hardware remains untested (only a CSOT unit is available).
+
 ## Still uncovered
 
 - Camera: M2 device checks (2026-12-15) verify both sensors, libcamera

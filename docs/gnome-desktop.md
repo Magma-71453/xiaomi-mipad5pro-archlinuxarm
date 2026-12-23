@@ -9,6 +9,7 @@ works — see [device-verification.md](device-verification.md).
 | GDM | `WaylandEnable=true`, auto-login `elish` | `configs/rootfs/etc/gdm/custom.conf` |
 | Default target | `graphical.target`, display-manager → GDM | `scripts/build-rootfs.sh` (`apply_systemd`) |
 | OSK | `screen-keyboard-enabled=true` | `configs/rootfs/etc/dconf/db/local.d/00-elish` |
+| Display scale | 166% (`1.6666666269302368`, logical `1536×960` on `2560×1600@120`) | `configs/rootfs/home/elish/.config/monitors.xml` |
 | dconf | user profile + system:local, `dconf update` at build time | `configs/rootfs/etc/dconf/profile/user` |
 | User | `elish`, extra groups wheel/audio/video/input/render, passwordless sudo | `scripts/build-rootfs.sh` (`apply_users`) |
 | Applications | shell/session, control centre, Nautilus, portals, extension host | `configs/rootfs/packages.list` |
@@ -29,7 +30,7 @@ substitute for a user session.
 systemctl status gdm --no-pager
 loginctl list-sessions
 gsettings get org.gnome.desktop.a11y.applications screen-keyboard-enabled   # expect true
-gsettings get org.gnome.mutter experimental-features
+gdctl show                                                                 # expect Scale: 1.6666666269302368 (166%, fractional scaling built into GNOME 51.2)
 ```
 
 | Scenario | Pass criterion |
