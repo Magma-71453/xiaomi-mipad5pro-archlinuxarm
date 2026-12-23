@@ -163,24 +163,52 @@ backend_has_profile() {
     fi
 }
 
-save_mode() {
-    local mode=$1
-    local dir
+set_conf_key() {
+    local key=$1 val=$2
+    local dir tmp
     dir=$(dirname "$CONF_FILE")
     mkdir -p "$dir"
-    printf 'MODE=%s\n' "$mode" > "$CONF_FILE"
+    tmp=$(mktemp "${CONF_FILE}.XXXXXX")
+    if [ -f "$CONF_FILE" ]; then
+        grep -v "^${key}=" "$CONF_FILE" > "$tmp" || true
+    fi
+    printf '%s=%s\n' "$key" "$val" >> "$tmp"
+    mv "$tmp" "$CONF_FILE"
+}
+
+get_conf_key() {
+    local key=$1
+    if [ -f "$CONF_FILE" ]; then
+        sed -n "s/^${key}=//p" "$CONF_FILE" | head -n 1
+    fi
+}
+
+save_mode() {
+    set_conf_key MODE "$1"
 }
 
 load_mode() {
-    if [ -f "$CONF_FILE" ]; then
-        local m
-        m=$(sed -n 's/^MODE=//p' "$CONF_FILE" | head -n 1)
-        if [ -n "$m" ]; then
-            printf '%s\n' "$m"
-            return 0
-        fi
+    local m
+    m=$(get_conf_key MODE)
+    if [ -n "$m" ]; then
+        printf '%s\n' "$m"
+        return 0
     fi
     printf 'original\n'
+}
+
+save_cabc() {
+    set_conf_key CABC "$1"
+}
+
+load_cabc() {
+    local c
+    c=$(get_conf_key CABC)
+    if [ -n "$c" ]; then
+        printf '%s\n' "$c"
+        return 0
+    fi
+    printf 'ui\n'
 }
 
 mode_to_stem() {
@@ -431,6 +459,7 @@ cmd_cabc() {
         return 1
     fi
     printf '%s\n' "$mode" > "$node"
+    save_cabc "$mode"
     printf 'cabc: %s (%s)\n' "$mode" "$node"
 }
 
@@ -522,7 +551,15 @@ cmd_apply() {
         sleep 1
         waited=$((waited + 1))
     done
-    local target
+    local target cabc_target cabc_node
+    cabc_target=$(load_cabc)
+    if cabc_node=$(find_cabc_node 2>/dev/null) && [ -w "$cabc_node" ]; then
+        case "$cabc_target" in
+            off|ui|still|moving)
+                printf '%s\n' "$cabc_target" > "$cabc_node"
+                ;;
+        esac
+    fi
     target=$(load_mode)
     if [ "$if_unset" -eq 1 ] && [ -f "$CONF_FILE" ]; then
         if [ "$target" = "off" ] || backend_has_profile; then

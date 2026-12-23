@@ -2,7 +2,7 @@
 # for Xiaomi Mi Pad 5 Pro (xiaomi-elish).
 pkgname=elish-display-color
 pkgver=1.0.0
-pkgrel=3
+pkgrel=4
 pkgdesc="Stock HyperOS 1 display color calibration, ICC/LUT profiles, CLI and GTK4 GUI for elish"
 arch=('aarch64')
 url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
@@ -16,12 +16,12 @@ source=('elish-display-color'
         '50-elish-colord.rules'
         '82-elish-panel-cabc.rules'
         'org.elish.DisplayColor.desktop')
-sha256sums=('ada189479722467a6e2831fe9fd73e10c42c8b3c55b398c04290261f2d8ac24a'
+sha256sums=('6f6cd1112aa3d211a82d5bea0830b52da38f51407b2d65cc6b1e277faf87ab4d'
             'e3643f7e6417c462e552d55850290f75d6cac74f1f6e99c3a91875309da9f284'
             '3b7ebdfef659c6e74fc616793e54fc9ed3deef3128086be22aa2eefebb58c9ec'
             'e57ba022460ef914b95d2af2b31176e4bc30badf77ba2028c67cf7b74b7bf45f'
             'ee7088506d15825c1a4e20729ae3bb0d2c4b439afa3432d924f8c9203f86eaf5'
-            '15c8566fbd4fb44392c7456f70420c498eaec8e2fd362e4628261a58127c2ae9'
+            '7f06819f6e1c0160d8aa116dc08a95774241805aa5ccc33ab25000e5f5044c5d'
             '1e665a63e5688fe75de32fc12a602a36ff720b8cf2acaa59daf40309c1dca38f')
 
 package() {
