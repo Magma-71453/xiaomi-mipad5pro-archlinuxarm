@@ -1093,6 +1093,8 @@ apply_systemd() {
   # The accelerometer reaches userspace through libssc, not iio-sensor-proxy,
   # so orientation is driven by this session service (bug.md B-162).
   enable_user_unit_link elish-autorotate.service graphical-session.target.wants/elish-autorotate.service
+  # Apply stock HyperOS 1 display color ICC profile on first session if unset.
+  enable_user_unit_link elish-display-color.service graphical-session.target.wants/elish-display-color.service
   [ -f "$TREE/usr/lib/systemd/system/gdm.service" ] || die "GDM unit missing"
   ln -sfn /usr/lib/systemd/system/gdm.service "$unit_dir/display-manager.service"
   ln -sfn /usr/lib/systemd/system/graphical.target "$unit_dir/default.target"
@@ -1629,12 +1631,27 @@ install_firmware() {
 
 compile_desktop_caches() {
   local schemas=$TREE/usr/share/glib-2.0/schemas mime=$TREE/usr/share/mime
+  local icc_gen=$TREE/usr/local/lib/elish-display-color/generate-icc.py
+  local icc_out=$TREE/usr/share/color/icc/elish
   banner "stage: generate GSettings and MIME caches (offline packages skip pacman hooks)"
   qemu_guest "$TREE/usr/bin/dconf" update "$TREE/etc/dconf/db"
   [ -s "$TREE/etc/dconf/db/local" ] || die "dconf local database missing"
   qemu_guest "$TREE/usr/bin/glib-compile-schemas" --strict "$schemas"
   qemu_guest "$TREE/usr/bin/update-mime-database" "$mime"
   [ -s "$schemas/gschemas.compiled" ] && [ -s "$mime/mime.cache" ] || die "desktop cache missing"
+  if [ -f "$icc_gen" ]; then
+    local icc_count lut_count
+    icc_count=$(find "$icc_out" -maxdepth 1 -name 'elish-*.icc' -size +0c 2>/dev/null | wc -l | tr -d ' ')
+    lut_count=$(find "$icc_out" -maxdepth 1 -name 'elish-*.cube' -size +0c 2>/dev/null | wc -l | tr -d ' ')
+    if [ "$icc_count" -ne 10 ] || [ "$lut_count" -ne 5 ]; then
+      python3 "$icc_gen" --out "$icc_out" --with-luts --verify
+      icc_count=$(find "$icc_out" -maxdepth 1 -name 'elish-*.icc' -size +0c | wc -l | tr -d ' ')
+      lut_count=$(find "$icc_out" -maxdepth 1 -name 'elish-*.cube' -size +0c | wc -l | tr -d ' ')
+    fi
+    [ "$icc_count" -eq 10 ] || die "expected 10 stock ICC profiles in $icc_out, found $icc_count"
+    [ "$lut_count" -eq 5 ] || die "expected 5 stock .cube LUTs in $icc_out, found $lut_count"
+    log "verified $icc_count stock ICC profiles and $lut_count .cube LUTs in /usr/share/color/icc/elish"
+  fi
 }
 
 install_home_defaults() {
@@ -1900,7 +1917,8 @@ verify_rootfs_payload() {
   if [ "$SKIP_LOCAL_PKGS" -eq 0 ]; then
     for pkg in libssc iio-sensor-proxy libgtop elish-charge-control \
                qsee-supplicant libfprint elish-speaker-compressor \
-               pipewire-pulse wireplumber libpulse elish-airoha-gnss; do
+               pipewire-pulse wireplumber libpulse elish-airoha-gnss \
+               elish-display-color; do
       grep -Eq "^$pkg [^ ]+ local$" "$inventory" || die "missing local package: $pkg"
     done
   fi
@@ -1976,6 +1994,31 @@ verify_rootfs_payload() {
   done
   [ -L "$TREE/etc/systemd/system/multi-user.target.wants/elish-airoha-gnss.service" ] \
     || die "elish-airoha-gnss.service is not enabled in multi-user.target.wants"
+  # Stock display color calibration, ICC/LUT profiles, CLI and GTK4 GUI come
+  # from the local elish-display-color package.
+  if [ "$SKIP_LOCAL_PKGS" -eq 0 ]; then
+    for file in usr/local/bin/elish-display-color \
+                usr/local/bin/elish-display-color-app \
+                usr/local/lib/elish-display-color/generate-icc.py; do
+      [ -x "$TREE/$file" ] || die "missing executable /$file"
+      [ "$(stat -c '%u:%g %a' -- "$TREE/$file")" = "0:0 755" ] \
+        || die "/$file must be 0755 root:root (got $(stat -c '%u:%g %a' -- "$TREE/$file"))"
+    done
+    for file in etc/polkit-1/rules.d/50-elish-colord.rules \
+                usr/lib/udev/rules.d/82-elish-panel-cabc.rules \
+                usr/lib/systemd/user/elish-display-color.service \
+                usr/share/applications/org.elish.DisplayColor.desktop; do
+      [ -s "$TREE/$file" ] || die "missing /$file"
+      [ "$(stat -c '%u:%g %a' -- "$TREE/$file")" = "0:0 644" ] \
+        || die "/$file must be 0644 root:root (got $(stat -c '%u:%g %a' -- "$TREE/$file"))"
+    done
+    [ "$(find "$TREE/usr/share/color/icc/elish" -maxdepth 1 -name 'elish-*.icc' -size +0c 2>/dev/null | wc -l | tr -d ' ')" -eq 10 ] \
+      || die "expected 10 stock ICC profiles under /usr/share/color/icc/elish"
+    [ "$(find "$TREE/usr/share/color/icc/elish" -maxdepth 1 -name 'elish-*.cube' -size +0c 2>/dev/null | wc -l | tr -d ' ')" -eq 5 ] \
+      || die "expected 5 stock .cube LUTs under /usr/share/color/icc/elish"
+  fi
+  [ -s "$TREE/home/$ELISH_USER/.config/monitors.xml" ] \
+    || die "missing default GNOME /home/$ELISH_USER/.config/monitors.xml"
   [ "$(readlink "$TREE/etc/systemd/system/schedplace.service" 2>/dev/null)" = /dev/null ] \
     || die "schedplace.service is not masked to /dev/null"
   stale=$(find "$TREE/etc/systemd/system" "$TREE/usr/lib/systemd/system" \

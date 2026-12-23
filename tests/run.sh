@@ -40,7 +40,9 @@ static_checks() {
     shopt -s nullglob
     local shells=("$REPO"/scripts/*.sh "$REPO"/scripts/lib/*.sh "$REPO"/tests/*.sh \
                   "$REPO"/configs/rootfs/usr/lib/initcpio/install/* \
-                  "$REPO"/configs/rootfs/usr/lib/initcpio/hooks/*)
+                  "$REPO"/configs/rootfs/usr/lib/initcpio/hooks/* \
+                  "$REPO"/configs/rootfs/usr/local/bin/elish-hdr \
+                  "$REPO"/packages/local/elish-display-color/elish-display-color)
     shopt -u nullglob
     for file in "${shells[@]}"; do
         if bash -n "$file"; then
@@ -59,6 +61,8 @@ static_checks() {
     fi
     local pys=("$REPO"/scripts/*.py "$REPO"/scripts/lib/*.py \
                "$REPO"/configs/rootfs/usr/local/bin/elish-rotate \
+               "$REPO"/packages/local/elish-display-color/generate-icc.py \
+               "$REPO"/packages/local/elish-display-color/elish-display-color-app \
                "$REPO"/packages/local/elish-charge-control/elish-charge-control \
                "$REPO"/packages/local/elish-charge-control/elish-charge-control-app \
                "$REPO"/packages/local/elish-speaker-dsp/elish-speaker-dsp-ctl \
@@ -524,7 +528,7 @@ PY
                       test-kernel-headers.sh test-external-module.sh test-build-parity.sh \
                       test-manifest-provenance.sh test-release-preflight.sh \
                       test-pacman-repo.sh test-charge-control.sh test-gps-airoha.sh \
-                      test-speaker-dsp.sh; do
+                      test-speaker-dsp.sh test-display-color.sh; do
         if bash "$REPO/tests/$provenance"; then
             printf '  ok  %s\n' "$provenance"
         else

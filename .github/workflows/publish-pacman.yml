@@ -20,7 +20,8 @@
 #                                    libfprint / elish-speaker-compressor /
 #                                    elish-speaker-dsp / pipewire-pulse /
 #                                    wireplumber / libpulse /
-#                                    elish-airoha-gnss, opt-in mesa-turnip-git
+#                                    elish-airoha-gnss / elish-display-color,
+#                                    opt-in mesa-turnip-git
 #   scripts/check-package-quality.sh package metadata / namcap gate
 #   scripts/publish-pacman-repo.sh   signed repo-add database tree + REPO-INFO
 #   gh release upload                replace assets on tag pacman-latest
@@ -146,9 +147,9 @@ jobs:
             printf 'JOBS=%s\n' "$jobs_value"
             printf 'STAGE_DIR=%s\n' "$GITHUB_WORKSPACE/.build/pacman-stage"
             printf 'KERNEL_PKGS=%s\n' 'linux-elish linux-elish-headers'
-            printf 'LOCAL_PKGS=%s\n' 'libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor elish-speaker-dsp pipewire-pulse wireplumber libpulse elish-airoha-gnss'
+            printf 'LOCAL_PKGS=%s\n' 'libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor elish-speaker-dsp pipewire-pulse wireplumber libpulse elish-airoha-gnss elish-display-color'
             printf 'TURNIP_PKGS=%s\n' 'mesa-turnip-git'
-            printf 'ALL_PKGS=%s\n' 'linux-elish linux-elish-headers libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor elish-speaker-dsp pipewire-pulse wireplumber libpulse elish-airoha-gnss mesa-turnip-git'
+            printf 'ALL_PKGS=%s\n' 'linux-elish linux-elish-headers libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor elish-speaker-dsp pipewire-pulse wireplumber libpulse elish-airoha-gnss elish-display-color mesa-turnip-git'
           } >> "$GITHUB_ENV"
           echo "scope=$scope_value output_date=$date_value jobs=$jobs_value (vCPU=$vcpu)"
 
@@ -335,7 +336,7 @@ jobs:
                       ;;
                   esac
                   case "$f" in
-                    scripts/build-local-pkgs.sh|packages/local/libssc/*|packages/local/iio-sensor-proxy/*|packages/local/libgtop/*|packages/local/elish-charge-control/*|packages/local/qsee-supplicant/*|packages/local/libfprint/*|packages/local/elish-speaker-compressor/*|packages/local/elish-speaker-dsp/*|packages/local/pipewire-pulse/*|packages/local/wireplumber/*|packages/local/libpulse/*|packages/local/elish-airoha-gnss/*)
+                    scripts/build-local-pkgs.sh|packages/local/libssc/*|packages/local/iio-sensor-proxy/*|packages/local/libgtop/*|packages/local/elish-charge-control/*|packages/local/qsee-supplicant/*|packages/local/libfprint/*|packages/local/elish-speaker-compressor/*|packages/local/elish-speaker-dsp/*|packages/local/pipewire-pulse/*|packages/local/wireplumber/*|packages/local/libpulse/*|packages/local/elish-airoha-gnss/*|packages/local/elish-display-color/*)
                       build_local=true
                       ;;
                   esac
@@ -347,7 +348,7 @@ jobs:
                   case "$f" in
                     packages/local/*)
                       case "$f" in
-                        packages/local/linux-elish/*|packages/local/libssc/*|packages/local/iio-sensor-proxy/*|packages/local/libgtop/*|packages/local/elish-charge-control/*|packages/local/qsee-supplicant/*|packages/local/libfprint/*|packages/local/elish-speaker-compressor/*|packages/local/elish-speaker-dsp/*|packages/local/pipewire-pulse/*|packages/local/wireplumber/*|packages/local/libpulse/*|packages/local/elish-airoha-gnss/*|packages/local/mesa-turnip-git/*) ;;
+                        packages/local/linux-elish/*|packages/local/libssc/*|packages/local/iio-sensor-proxy/*|packages/local/libgtop/*|packages/local/elish-charge-control/*|packages/local/qsee-supplicant/*|packages/local/libfprint/*|packages/local/elish-speaker-compressor/*|packages/local/elish-speaker-dsp/*|packages/local/pipewire-pulse/*|packages/local/wireplumber/*|packages/local/libpulse/*|packages/local/elish-airoha-gnss/*|packages/local/elish-display-color/*|packages/local/mesa-turnip-git/*) ;;
                         *)
                           build_kernel=true
                           build_local=true
@@ -478,7 +479,7 @@ jobs:
             fi
           fi
           if [ "$build_local" = false ]; then
-            if ! verify_and_reuse local-pkgs libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor elish-speaker-dsp pipewire-pulse wireplumber libpulse elish-airoha-gnss; then
+            if ! verify_and_reuse local-pkgs libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor elish-speaker-dsp pipewire-pulse wireplumber libpulse elish-airoha-gnss elish-display-color; then
               build_local=true
             fi
           fi
@@ -659,7 +660,7 @@ jobs:
           OUT="$GITHUB_WORKSPACE/.build/local-pkgs"
           if [ "$BUILD_LOCAL_PKGS" = "true" ]; then
             sudo env CHROOT="$CHROOT" OUT="$OUT" \
-              bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor elish-speaker-dsp pipewire-pulse wireplumber libpulse elish-airoha-gnss
+              bash scripts/build-local-pkgs.sh libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor elish-speaker-dsp pipewire-pulse wireplumber libpulse elish-airoha-gnss elish-display-color
           fi
           if [ "$BUILD_TURNIP" = "true" ]; then
             sudo env CHROOT="$CHROOT" OUT="$OUT" \
@@ -674,7 +675,7 @@ jobs:
           local_out="$GITHUB_WORKSPACE/.build/local-pkgs"
           names=()
           if [ "$BUILD_LOCAL_PKGS" = "true" ]; then
-            names+=(libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor elish-speaker-dsp pipewire-pulse wireplumber libpulse elish-airoha-gnss)
+            names+=(libssc iio-sensor-proxy libgtop elish-charge-control qsee-supplicant libfprint elish-speaker-compressor elish-speaker-dsp pipewire-pulse wireplumber libpulse elish-airoha-gnss elish-display-color)
           fi
           if [ "$BUILD_TURNIP" = "true" ]; then
             names+=(mesa-turnip-git)
@@ -736,8 +737,8 @@ jobs:
             || { echo 'REPO-INFO does not record signed=yes' >&2; exit 1; }
 
           mapfile -t repo_pkgs < <(find "$repo_dir" -maxdepth 1 -type f -name '*.pkg.tar.zst' -print | LC_ALL=C sort)
-          [ "${#repo_pkgs[@]}" -eq 15 ] \
-            || { echo "expected 15 packages in $repo_dir, found ${#repo_pkgs[@]}" >&2; exit 1; }
+          [ "${#repo_pkgs[@]}" -eq 16 ] \
+            || { echo "expected 16 packages in $repo_dir, found ${#repo_pkgs[@]}" >&2; exit 1; }
 
           db_extract="$RUNNER_TEMP/elish-db"
           rm -rf -- "$db_extract"

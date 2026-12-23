@@ -1,0 +1,50 @@
+# Stock HyperOS 1 display color calibration, ICC/LUT profiles, CLI and GTK4 GUI
+# for Xiaomi Mi Pad 5 Pro (xiaomi-elish).
+pkgname=elish-display-color
+pkgver=1.0.0
+pkgrel=3
+pkgdesc="Stock HyperOS 1 display color calibration, ICC/LUT profiles, CLI and GTK4 GUI for elish"
+arch=('aarch64')
+url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
+license=('GPL-2.0-only')
+depends=('bash' 'python' 'python-gobject' 'glib2' 'gtk4' 'libadwaita' 'colord')
+install=elish-display-color.install
+source=('elish-display-color'
+        'elish-display-color-app'
+        'generate-icc.py'
+        'elish-display-color.service'
+        '50-elish-colord.rules'
+        '82-elish-panel-cabc.rules'
+        'org.elish.DisplayColor.desktop')
+sha256sums=('ada189479722467a6e2831fe9fd73e10c42c8b3c55b398c04290261f2d8ac24a'
+            'e3643f7e6417c462e552d55850290f75d6cac74f1f6e99c3a91875309da9f284'
+            '3b7ebdfef659c6e74fc616793e54fc9ed3deef3128086be22aa2eefebb58c9ec'
+            'e57ba022460ef914b95d2af2b31176e4bc30badf77ba2028c67cf7b74b7bf45f'
+            'ee7088506d15825c1a4e20729ae3bb0d2c4b439afa3432d924f8c9203f86eaf5'
+            '15c8566fbd4fb44392c7456f70420c498eaec8e2fd362e4628261a58127c2ae9'
+            '1e665a63e5688fe75de32fc12a602a36ff720b8cf2acaa59daf40309c1dca38f')
+
+package() {
+  install -Dm755 "$srcdir/elish-display-color" \
+    "$pkgdir/usr/local/bin/elish-display-color"
+  install -Dm755 "$srcdir/elish-display-color-app" \
+    "$pkgdir/usr/local/bin/elish-display-color-app"
+  install -Dm755 "$srcdir/generate-icc.py" \
+    "$pkgdir/usr/local/lib/elish-display-color/generate-icc.py"
+  install -dm755 "$pkgdir/usr/share/color/icc/elish"
+  python3 "$srcdir/generate-icc.py" \
+    --out "$pkgdir/usr/share/color/icc/elish" --with-luts --verify
+  chmod 0644 "$pkgdir/usr/share/color/icc/elish/"*
+  install -Dm644 "$srcdir/elish-display-color.service" \
+    "$pkgdir/usr/lib/systemd/user/elish-display-color.service"
+  install -dm755 "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
+  ln -s ../elish-display-color.service \
+    "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/elish-display-color.service"
+  install -dm750 "$pkgdir/etc/polkit-1/rules.d"
+  install -m644 "$srcdir/50-elish-colord.rules" \
+    "$pkgdir/etc/polkit-1/rules.d/50-elish-colord.rules"
+  install -Dm644 "$srcdir/82-elish-panel-cabc.rules" \
+    "$pkgdir/usr/lib/udev/rules.d/82-elish-panel-cabc.rules"
+  install -Dm644 "$srcdir/org.elish.DisplayColor.desktop" \
+    "$pkgdir/usr/share/applications/org.elish.DisplayColor.desktop"
+}

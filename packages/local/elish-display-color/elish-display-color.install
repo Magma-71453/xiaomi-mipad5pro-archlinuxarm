@@ -1,0 +1,11 @@
+post_install() {
+  udevadm control --reload-rules >/dev/null 2>&1 || true
+  udevadm trigger --subsystem-match=mipi-dsi >/dev/null 2>&1 || true
+  echo "==> elish-display-color installed."
+  echo "==> Log out/in or run 'elish-display-color apply --if-unset' to activate stock ICC."
+  echo "==> Launch GUI (Display Color / 屏幕色彩) or CLI: elish-display-color status"
+}
+
+post_upgrade() {
+  post_install
+}
