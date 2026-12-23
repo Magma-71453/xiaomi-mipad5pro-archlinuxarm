@@ -236,4 +236,38 @@ printf 'CFLAGS="-O3"\n' >"$WORK/configs/makepkg/90-elish.conf"
 expect_stale "compile profile edit is stale" "different sources"
 rm -rf "$WORK/configs"
 
+# ------------------------------------------------------- split packages -------
+emit "split packages require provenance for every pkgname in PKGBUILD"
+mkdir -p "$PKG/splitpkg"
+cat >"$PKG/splitpkg/PKGBUILD" <<'EOF'
+pkgbase=splitpkg
+pkgname=('splitpkg' 'splitpkg-sub')
+pkgver=1.0
+pkgrel=1
+EOF
+write_pkgbuild 'patch -Np1 -i "$srcdir/fix.patch"'
+publish_fake_pkg "$PKGNAME" "package bytes v1"
+printf 'main bytes\n' >"$OUT/splitpkg-1.0-1-aarch64.pkg.tar.zst"
+{
+    printf 'source %s\n' "$(local_pkg_source_digest "$PKG/splitpkg")"
+    printf 'file %s\n' "splitpkg-1.0-1-aarch64.pkg.tar.zst"
+    printf 'package %s\n' "$(sha256sum <"$OUT/splitpkg-1.0-1-aarch64.pkg.tar.zst" | cut -d' ' -f1)"
+} >"$OUT/.source-splitpkg"
+if bash "$CHECK" --dir "$PKG" --out "$OUT" --print-stale >"$WORK/out.txt" 2>"$WORK/err.txt"; then
+    bad "split package passed without splitpkg-sub"
+elif grep -qx 'splitpkg' "$WORK/out.txt" && grep -qF 'splitpkg-sub: no package' "$WORK/err.txt"; then
+    pass "missing split sibling marks splitpkg stale"
+else
+    bad "split package missing sibling gave unexpected output"
+    sed 's/^/      /' "$WORK/err.txt"
+fi
+printf 'sub bytes\n' >"$OUT/splitpkg-sub-1.0-1-aarch64.pkg.tar.zst"
+{
+    printf 'source %s\n' "$(local_pkg_source_digest "$PKG/splitpkg")"
+    printf 'file %s\n' "splitpkg-sub-1.0-1-aarch64.pkg.tar.zst"
+    printf 'package %s\n' "$(sha256sum <"$OUT/splitpkg-sub-1.0-1-aarch64.pkg.tar.zst" | cut -d' ' -f1)"
+} >"$OUT/.source-splitpkg-sub"
+expect_pass "split package with both provenance records passes"
+rm -rf "$PKG/splitpkg" "$OUT/splitpkg"*.pkg.tar.zst "$OUT/.source-splitpkg"*
+
 summary "local package cache"

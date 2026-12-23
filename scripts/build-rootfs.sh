@@ -1735,8 +1735,12 @@ install_local_packages() {
   stale_list=$(bash "$SCRIPT_DIR/check-local-pkgs-cache.sh" --dir "$dir" --out "$out" \
                  --print-stale 2>>"$LOG") || {
     log "local package cache needs a rebuild: $(printf '%s ' $stale_list)"
+    . "$SCRIPT_DIR/lib/local-pkg-digest.sh"
     for name in $stale_list; do
-      rm -f "$out/$name"-[0-9]*.pkg.tar.* "$out/.source-$name"
+      while IFS= read -r pkg_name; do
+        [ -n "$pkg_name" ] || continue
+        rm -f "$out/$pkg_name"-[0-9]*.pkg.tar.* "$out/.source-$pkg_name"
+      done < <(local_pkg_names "$dir/$name")
     done
     # Nested fakeroot is unsupported (makepkg's own fakeroot fails with
     # "nested operation not yet supported"), so never pass the outer
@@ -1745,8 +1749,10 @@ install_local_packages() {
     bash "$SCRIPT_DIR/check-local-pkgs-cache.sh" --dir "$dir" --out "$out" >/dev/null \
       || die "the local package cache is still incomplete after a rebuild (see the log; a PKGBUILD may ship a patch it never applies)"
   }
-  # One package per name: stale builds stay in the cache dir after a pkgrel bump.
-  local name_list pkg rec
+  # One package per pkgname (including split packages like libcamera + libcamera-ipa):
+  # stale builds stay in the cache dir after a pkgrel bump.
+  . "$SCRIPT_DIR/lib/local-pkg-digest.sh"
+  local name_list pkg rec pkg_name old_name
   name_list=$(cd "$dir" && ls -d */ 2>/dev/null | tr -d /)
   for name in $name_list; do
     if [ "$name" = "linux-elish" ]; then
@@ -1759,65 +1765,71 @@ install_local_packages() {
       log "skipping opt-in local package $name (not installed in the default rootfs)"
       continue
     fi
-    # Install the file the provenance record names — the one
-    # check-local-pkgs-cache.sh verified with the same reader — and never fall
-    # back to a glob: an unrecorded package is not a package this stage checked.
-    . "$SCRIPT_DIR/lib/local-pkg-digest.sh"
-    rec=$(local_pkg_record "$out" "$name") ||
-      die "no usable provenance record for local package $name in $out; the cache must be rebuilt (scripts/check-local-pkgs-cache.sh says why)"
-    read -r _rec_src rec _rec_pkg <<<"$rec"
-    pkg=$out/$rec
-    # Skipping a missing package is how a rootfs ends up with the unpatched repo
-    # version and no error: fail instead.
-    [ -n "$pkg" ] && [ -f "$pkg" ] \
-      || die "no build of local package $name in $out (scripts/build-local-pkgs.sh produced nothing for it)"
-    ver=$(bsdtar -xOf "$pkg" .PKGINFO | sed -n 's/^pkgver = //p')
-    # The repo build of the same package is already unpacked. Remove the paths it
-    # owned that this build no longer ships (3.9-1 installed the daemon under
-    # /usr/lib, ours goes to /usr/libexec), then drop its record so pacman lists
-    # one version.
-    bsdtar -tf "$pkg" | sed 's#/$##' | LC_ALL=C sort -u > "$STATE/new-files.txt"
-    for old in "$TREE"/var/lib/pacman/local/"$name"-*; do
-      [ -d "$old" ] || continue
-      [ -f "$old/files" ] || continue
-      awk 'f && /^%/{exit} /^%FILES%$/{f=1; next} f && NF' "$old/files" |
-        while IFS= read -r stale; do
-          [ -n "$stale" ] || continue
-          [ -d "$TREE/$stale" ] && continue
-          grep -qxF "$stale" "$STATE/new-files.txt" || rm -f "$TREE/$stale"
+    while IFS= read -r pkg_name; do
+      [ -n "$pkg_name" ] || continue
+      # Install the file the provenance record names — the one
+      # check-local-pkgs-cache.sh verified with the same reader — and never fall
+      # back to a glob: an unrecorded package is not a package this stage checked.
+      rec=$(local_pkg_record "$out" "$pkg_name") ||
+        die "no usable provenance record for local package $pkg_name in $out; the cache must be rebuilt (scripts/check-local-pkgs-cache.sh says why)"
+      read -r _rec_src rec _rec_pkg <<<"$rec"
+      pkg=$out/$rec
+      # Skipping a missing package is how a rootfs ends up with the unpatched repo
+      # version and no error: fail instead.
+      [ -n "$pkg" ] && [ -f "$pkg" ] \
+        || die "no build of local package $pkg_name in $out (scripts/build-local-pkgs.sh produced nothing for it)"
+      ver=$(bsdtar -xOf "$pkg" .PKGINFO | sed -n 's/^pkgver = //p')
+      # The repo build of the same package is already unpacked. Remove the paths it
+      # owned that this build no longer ships (3.9-1 installed the daemon under
+      # /usr/lib, ours goes to /usr/libexec), then drop its record so pacman lists
+      # one version. Match exact %NAME% in desc so libcamera-* never clobbers
+      # libcamera-ipa-*.
+      bsdtar -tf "$pkg" | sed 's#/$##' | LC_ALL=C sort -u > "$STATE/new-files.txt"
+      for old in "$TREE"/var/lib/pacman/local/"$pkg_name"-*; do
+        [ -d "$old" ] || continue
+        [ -f "$old/desc" ] || continue
+        old_name=$(awk '/^%NAME%$/{getline; print; exit}' "$old/desc")
+        [ "$old_name" = "$pkg_name" ] || continue
+        [ -f "$old/files" ] || continue
+        awk 'f && /^%/{exit} /^%FILES%$/{f=1; next} f && NF' "$old/files" |
+          while IFS= read -r stale; do
+            [ -n "$stale" ] || continue
+            [ -d "$TREE/$stale" ] && continue
+            grep -qxF "$stale" "$STATE/new-files.txt" || rm -f "$TREE/$stale"
+          done
+        # Drop directories the replaced package owned that are absent from the
+        # new package and not owned by any remaining package, deepest first;
+        # rmdir leaves non-empty directories untouched. Without this, moving
+        # libssc's test server from /usr/lib to /usr/libexec left an unowned
+        # empty /usr/lib/installed-tests/libssc directory in the rootfs.
+        local stale_dir other owned_elsewhere
+        owned_elsewhere=$STATE/owned-elsewhere.txt
+        : > "$owned_elsewhere"
+        for other in "$TREE"/var/lib/pacman/local/*/files; do
+          if [ "$other" = "$old/files" ]; then continue; fi
+          awk 'f && /^%/{exit} /^%FILES%$/{f=1; next} f && NF' "$other" >> "$owned_elsewhere"
         done
-      # Drop directories the replaced package owned that are absent from the
-      # new package and not owned by any remaining package, deepest first;
-      # rmdir leaves non-empty directories untouched. Without this, moving
-      # libssc's test server from /usr/lib to /usr/libexec left an unowned
-      # empty /usr/lib/installed-tests/libssc directory in the rootfs.
-      local stale_dir other owned_elsewhere
-      owned_elsewhere=$STATE/owned-elsewhere.txt
-      : > "$owned_elsewhere"
-      for other in "$TREE"/var/lib/pacman/local/*/files; do
-        if [ "$other" = "$old/files" ]; then continue; fi
-        awk 'f && /^%/{exit} /^%FILES%$/{f=1; next} f && NF' "$other" >> "$owned_elsewhere"
+        sed 's#/$##' "$owned_elsewhere" | LC_ALL=C sort -u > "$owned_elsewhere.sorted"
+        awk 'f && /^%/{exit} /^%FILES%$/{f=1; next} f && NF' "$old/files" |
+          sed 's#/$##' | LC_ALL=C sort -ru |
+          while IFS= read -r stale_dir; do
+            [ -n "$stale_dir" ] || continue
+            [ -d "$TREE/$stale_dir" ] || continue
+            if [ -L "$TREE/$stale_dir" ]; then continue; fi
+            if grep -qxF "$stale_dir" "$STATE/new-files.txt"; then continue; fi
+            if grep -qxF "$stale_dir" "$owned_elsewhere.sorted"; then continue; fi
+            rmdir -- "$TREE/$stale_dir" 2>/dev/null || true
+          done
+        rm -rf "$old"
       done
-      sed 's#/$##' "$owned_elsewhere" | LC_ALL=C sort -u > "$owned_elsewhere.sorted"
-      awk 'f && /^%/{exit} /^%FILES%$/{f=1; next} f && NF' "$old/files" |
-        sed 's#/$##' | LC_ALL=C sort -ru |
-        while IFS= read -r stale_dir; do
-          [ -n "$stale_dir" ] || continue
-          [ -d "$TREE/$stale_dir" ] || continue
-          if [ -L "$TREE/$stale_dir" ]; then continue; fi
-          if grep -qxF "$stale_dir" "$STATE/new-files.txt"; then continue; fi
-          if grep -qxF "$stale_dir" "$owned_elsewhere.sorted"; then continue; fi
-          rmdir -- "$TREE/$stale_dir" 2>/dev/null || true
-        done
-      rm -rf "$old"
-    done
-    bsdtar -x -p -f "$pkg" -C "$TREE" --numeric-owner --same-owner \
-      --no-xattrs --no-acls \
-      --exclude='.PKGINFO' --exclude='.BUILDINFO' --exclude='.MTREE' --exclude='.INSTALL'
-    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$SCRIPT_DIR/lib" python3 "$STATE/mkdbentry.py" "$pkg" "$TREE" \
-      || die "could not register $name in the pacman db"
-    printf '%s %s local\n' "$name" "$ver" >> "$STATE/local-pkgs.txt"
-    log "installed local $name $ver"
+      bsdtar -x -p -f "$pkg" -C "$TREE" --numeric-owner --same-owner \
+        --no-xattrs --no-acls \
+        --exclude='.PKGINFO' --exclude='.BUILDINFO' --exclude='.MTREE' --exclude='.INSTALL'
+      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$SCRIPT_DIR/lib" python3 "$STATE/mkdbentry.py" "$pkg" "$TREE" \
+        || die "could not register $pkg_name in the pacman db"
+      printf '%s %s local\n' "$pkg_name" "$ver" >> "$STATE/local-pkgs.txt"
+      log "installed local $pkg_name $ver"
+    done < <(local_pkg_names "$dir/$name")
   done
 }
 

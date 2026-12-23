@@ -157,34 +157,37 @@ exec /usr/bin/su -s /bin/bash builder -c "cd /tmp/localpkg-$name && makepkg -f -
 ' bash "$name"
 
     built=""
+    built_files=()
     for f in "$work"/*.pkg.tar.*; do
         [ -f "$f" ] || continue
         case "$(basename "$f")" in
             *-debug-*.pkg.tar.*) continue ;;
         esac
         cp "$f" "$OUT/"
+        built_files+=("$OUT/$(basename "$f")")
         if [ -z "$built" ]; then
             built="$OUT/$(basename "$f")"
         fi
     done
-    # For split packages (e.g. libcamera + libcamera-ipa), bind .source-<name>
-    # to the primary <name> artifact rather than whichever sibling sorts last.
+    # For split packages (e.g. libcamera + libcamera-ipa), bind primary $built
+    # to the <name> artifact for chroot staging, and write a .source-<pkgname>
+    # provenance record for every non-debug package produced by $src.
     primary=$(local_pkg_file "$OUT" "$name" | sort -V | tail -1 || true)
     [ -n "$primary" ] && built="$primary"
     [ -n "$built" ] || { echo "error: makepkg produced no package for $name" >&2; exit 1; }
-    echo "built: $(basename "$built")"
-    # Provenance for the cache, binding the bytes to the sources: build-rootfs.sh
-    # only installs a package whose file and SHA256 are recorded next to the
-    # digest of the package sources it was built from
-    # (scripts/check-local-pkgs-cache.sh).
     digest=$(local_pkg_source_digest "$src")
-    pkg_sha=$(sha256sum <"$built" | cut -d' ' -f1)
-    {
-        printf 'source %s\n' "$digest"
-        printf 'file %s\n' "$(basename "$built")"
-        printf 'package %s\n' "$pkg_sha"
-    } >"$OUT/.source-$name"
-    echo "provenance: source $digest, $(basename "$built") $pkg_sha"
+    for f in "${built_files[@]}"; do
+        sub_name=$(bsdtar -xOf "$f" .PKGINFO 2>/dev/null | sed -n 's/^pkgname = //p' | head -1)
+        [ -n "$sub_name" ] || sub_name=$name
+        pkg_sha=$(sha256sum <"$f" | cut -d' ' -f1)
+        {
+            printf 'source %s\n' "$digest"
+            printf 'file %s\n' "$(basename "$f")"
+            printf 'package %s\n' "$pkg_sha"
+        } >"$OUT/.source-$sub_name"
+        echo "built: $(basename "$f")"
+        echo "provenance: $sub_name source $digest, $(basename "$f") $pkg_sha"
+    done
 
     # Install newly built libssc/libcamera into the build chroot so downstream packages link against them.
     if [ "$name" = "libssc" ] || [ "$name" = "libcamera" ]; then

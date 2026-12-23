@@ -73,50 +73,57 @@ for dir in "$DIR"/*/; do
   fi
 
   want=$(local_pkg_source_digest "$dir")
-  have_src=""; have_pkg=""; have_file=""
-  # One reader for the check and for build-rootfs.sh: a record with a repeated or
-  # foreign "file" line is unusable, not "whatever line came last".
-  if rec=$(local_pkg_record "$OUT" "$name"); then
-    read -r have_src have_file have_pkg <<<"$rec"
-  fi
-  # The provenance record names the file build-rootfs.sh installs, so it also
-  # decides which file is verified here. Falling back to a selector only when
-  # there is no usable record keeps one answer for "which package": a glob could
-  # otherwise verify a sidecar (*.pkg.tar.zst.sig sorts last) or a sibling package
-  # that merely shares the name prefix, and the rootfs would install something
-  # this check never looked at.
-  pkg=""
-  if [ -n "$have_file" ] && [ -f "$OUT/$have_file" ]; then
-    pkg=$OUT/$have_file
-  fi
-  [ -n "$pkg" ] || pkg=$(local_pkg_file "$OUT" "$name" | sort -V | tail -1)
-  if [ -z "$pkg" ]; then
-    printf '%s: no package in %s\n' "$name" "$OUT" >&2
-  elif [ -z "$have_src" ]; then
-    if [ -f "$OUT/.source-$name" ]; then
-      printf '%s: %s is unusable (repeated, unknown or foreign "file" line); rebuild once\n' \
-        "$name" ".source-$name" >&2
-    else
-      printf '%s: %s predates source tracking (no .source-%s); rebuild once\n' \
-        "$name" "$(basename "$pkg")" "$name" >&2
+  dir_stale=0
+  while IFS= read -r pkg_name; do
+    [ -n "$pkg_name" ] || continue
+    have_src=""; have_pkg=""; have_file=""
+    # One reader for the check and for build-rootfs.sh: a record with a repeated or
+    # foreign "file" line is unusable, not "whatever line came last".
+    if rec=$(local_pkg_record "$OUT" "$pkg_name"); then
+      read -r have_src have_file have_pkg <<<"$rec"
     fi
-  elif [ "$have_src" != "$want" ]; then
-    printf '%s: cache was built from different sources (%s -> %s)\n' \
-      "$name" "${have_src:0:12}" "${want:0:12}" >&2
-  elif [ "$have_file" != "$(basename "$pkg")" ]; then
-    printf '%s: %s is not the package the provenance record names (%s)\n' \
-      "$name" "$(basename "$pkg")" "${have_file:-<none>}" >&2
-  elif [ "$(sha256sum <"$pkg" | cut -d' ' -f1)" != "$have_pkg" ]; then
-    # The bytes, not a filename, decide: a copied or edited package file next to a
-    # valid record must not pass as "built from these sources".
-    printf '%s: %s does not match the recorded SHA256\n' "$name" "$(basename "$pkg")" >&2
-  else
-    [ "$PRINT_STALE" -eq 0 ] && printf 'fresh %s %s %s %s\n' \
-      "$name" "${want:0:12}" "$(basename "$pkg")" "${have_pkg:0:12}"
-    continue
+    # The provenance record names the file build-rootfs.sh installs, so it also
+    # decides which file is verified here. Falling back to a selector only when
+    # there is no usable record keeps one answer for "which package": a glob could
+    # otherwise verify a sidecar (*.pkg.tar.zst.sig sorts last) or a sibling package
+    # that merely shares the name prefix, and the rootfs would install something
+    # this check never looked at.
+    pkg=""
+    if [ -n "$have_file" ] && [ -f "$OUT/$have_file" ]; then
+      pkg=$OUT/$have_file
+    fi
+    [ -n "$pkg" ] || pkg=$(local_pkg_file "$OUT" "$pkg_name" | sort -V | tail -1)
+    if [ -z "$pkg" ]; then
+      printf '%s: no package in %s\n' "$pkg_name" "$OUT" >&2
+    elif [ -z "$have_src" ]; then
+      if [ -f "$OUT/.source-$pkg_name" ]; then
+        printf '%s: %s is unusable (repeated, unknown or foreign "file" line); rebuild once\n' \
+          "$pkg_name" ".source-$pkg_name" >&2
+      else
+        printf '%s: %s predates source tracking (no .source-%s); rebuild once\n' \
+          "$pkg_name" "$(basename "$pkg")" "$pkg_name" >&2
+      fi
+    elif [ "$have_src" != "$want" ]; then
+      printf '%s: cache was built from different sources (%s -> %s)\n' \
+        "$pkg_name" "${have_src:0:12}" "${want:0:12}" >&2
+    elif [ "$have_file" != "$(basename "$pkg")" ]; then
+      printf '%s: %s is not the package the provenance record names (%s)\n' \
+        "$pkg_name" "$(basename "$pkg")" "${have_file:-<none>}" >&2
+    elif [ "$(sha256sum <"$pkg" | cut -d' ' -f1)" != "$have_pkg" ]; then
+      # The bytes, not a filename, decide: a copied or edited package file next to a
+      # valid record must not pass as "built from these sources".
+      printf '%s: %s does not match the recorded SHA256\n' "$pkg_name" "$(basename "$pkg")" >&2
+    else
+      [ "$PRINT_STALE" -eq 0 ] && printf 'fresh %s %s %s %s\n' \
+        "$pkg_name" "${want:0:12}" "$(basename "$pkg")" "${have_pkg:0:12}"
+      continue
+    fi
+    dir_stale=1
+  done < <(local_pkg_names "$dir")
+  if [ "$dir_stale" -ne 0 ]; then
+    stale=$((stale + 1))
+    [ "$PRINT_STALE" -eq 1 ] && printf '%s\n' "$name"
   fi
-  stale=$((stale + 1))
-  [ "$PRINT_STALE" -eq 1 ] && printf '%s\n' "$name"
 done
 
 [ "$checked" -gt 0 ] || { printf 'error: no local packages under %s\n' "$DIR" >&2; exit 2; }

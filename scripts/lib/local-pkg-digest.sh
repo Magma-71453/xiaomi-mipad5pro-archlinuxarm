@@ -74,6 +74,21 @@ local_pkg_record() { # $1=cache dir  $2=name -> prints "source file package"
     printf '%s %s %s\n' "$src" "$file" "$pkg"
 }
 
+# Print every pkgname produced by packages/local/<dir>/PKGBUILD (one per line).
+# Handles both single packages (pkgname=foo) and split packages
+# (pkgname=('libcamera' 'libcamera-ipa')). Falls back to the directory basename.
+local_pkg_names() { # $1=packages/local/<name> -> prints pkgnames
+    local dir=$1 pb=$1/PKGBUILD out
+    if [ -f "$pb" ]; then
+        out=$(bash -c 'pkgname=(); source "$1" >/dev/null 2>&1 || exit 1; printf "%s\n" "${pkgname[@]}"' _ "$pb" 2>/dev/null || true)
+        if [ -n "$out" ]; then
+            printf '%s\n' "$out"
+            return 0
+        fi
+    fi
+    basename "$dir"
+}
+
 # Patch files that the PKGBUILD does not really apply. A file listed in source=()
 # but never passed to patch(1) builds a package that silently lacks the fix, which
 # looks exactly like a successful build. A PKGBUILD that loops over patches/*.patch
