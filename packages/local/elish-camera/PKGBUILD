@@ -1,0 +1,46 @@
+# Full-resolution touch camera app (GTK4/Libadwaita + native libcamera engine)
+# for Xiaomi Mi Pad 5 Pro (xiaomi-elish): 13MP OV13B10 rear + 8MP OV8856 front.
+pkgname=elish-camera
+pkgver=1.0.0
+pkgrel=2
+pkgdesc="Full-resolution touch camera app (13MP/8MP, AF, flash, EXIF) for xiaomi-elish"
+arch=('aarch64')
+url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
+license=('GPL-2.0-only')
+depends=(
+    'libcamera'
+    'libjpeg-turbo'
+    'python'
+    'python-gobject'
+    'gtk4'
+    'libadwaita'
+    'glib2'
+)
+makedepends=('gcc' 'pkgconf')
+source=(
+    'elish-camera-engine.cpp'
+    'elish-camera'
+    'org.elish.Camera.desktop'
+)
+sha256sums=(
+    '5db7a7fc4e343fdb23688442e6a3f90e88d895145b043d08bd7e2dd5b2d3445a'
+    '873785fa6288d23a90be119f98b09134dd05822d6757a80002caa0242ca1c53c'
+    'a21c1676d3617281786074efdc78e330428523209ecc73188eee32f4b2bf7e10'
+)
+
+build() {
+    g++ -std=c++20 -O2 -Wall -Wextra \
+        "$srcdir/elish-camera-engine.cpp" \
+        $(pkg-config --cflags --libs libcamera libjpeg) \
+        -lpthread \
+        -o "$srcdir/elish-camera-engine"
+}
+
+package() {
+    install -Dm755 "$srcdir/elish-camera-engine" \
+        "$pkgdir/usr/local/bin/elish-camera-engine"
+    install -Dm755 "$srcdir/elish-camera" \
+        "$pkgdir/usr/local/bin/elish-camera"
+    install -Dm644 "$srcdir/org.elish.Camera.desktop" \
+        "$pkgdir/usr/share/applications/org.elish.Camera.desktop"
+}
