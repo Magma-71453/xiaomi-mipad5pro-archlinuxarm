@@ -26,7 +26,8 @@ install -m0644 "$REPO_ROOT/configs/makepkg/90-elish.conf" \
 pkgs=("$@")
 [ ${#pkgs[@]} -gt 0 ] || pkgs=(libssc iio-sensor-proxy libgtop elish-charge-control \
     qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse \
-    wireplumber libpulse elish-airoha-gnss elish-display-color libcamera)
+    wireplumber libpulse elish-airoha-gnss elish-display-color libcamera \
+    elish-camera-bridge elish-camera)
 
 # Stage the official Arch package that a local rebuild replaces (only the
 # patched shared objects are replaced; metadata and file lists stay identical).
@@ -81,7 +82,7 @@ fetch_source() {
             tarball="$work/libfprint-$commit.tar.gz"
             url="https://github.com/wrobelda/libfprint/archive/$commit.tar.gz"
             ;;
-        elish-speaker-compressor|elish-speaker-dsp|elish-display-color)
+        elish-speaker-compressor|elish-speaker-dsp|elish-display-color|elish-camera-bridge|elish-camera)
             return 0
             ;;
         pipewire-pulse)
@@ -185,8 +186,8 @@ exec /usr/bin/su -s /bin/bash builder -c "cd /tmp/localpkg-$name && makepkg -f -
     } >"$OUT/.source-$name"
     echo "provenance: source $digest, $(basename "$built") $pkg_sha"
 
-    # Install newly built libssc into the build chroot so downstream packages (iio-sensor-proxy) link against it.
-    if [ "$name" = "libssc" ]; then
+    # Install newly built libssc/libcamera into the build chroot so downstream packages link against them.
+    if [ "$name" = "libssc" ] || [ "$name" = "libcamera" ]; then
         bsdtar -xpf "$built" -C "$CHROOT" --no-xattrs --no-acls --exclude=.PKGINFO --exclude=.BUILDINFO --exclude=.MTREE --exclude=.INSTALL
     fi
 done

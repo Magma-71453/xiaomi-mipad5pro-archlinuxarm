@@ -1095,6 +1095,8 @@ apply_systemd() {
   enable_user_unit_link elish-autorotate.service graphical-session.target.wants/elish-autorotate.service
   # Apply stock HyperOS 1 display color ICC profile on first session if unset.
   enable_user_unit_link elish-display-color.service graphical-session.target.wants/elish-display-color.service
+  # On-demand PipeWire/libcamera -> v4l2loopback bridge for WeChat/WebRTC.
+  enable_user_unit_link elish-camera-bridge.service graphical-session.target.wants/elish-camera-bridge.service
   [ -f "$TREE/usr/lib/systemd/system/gdm.service" ] || die "GDM unit missing"
   ln -sfn /usr/lib/systemd/system/gdm.service "$unit_dir/display-manager.service"
   ln -sfn /usr/lib/systemd/system/graphical.target "$unit_dir/default.target"
@@ -1918,7 +1920,8 @@ verify_rootfs_payload() {
     for pkg in libssc iio-sensor-proxy libgtop elish-charge-control \
                qsee-supplicant libfprint elish-speaker-compressor \
                pipewire-pulse wireplumber libpulse elish-airoha-gnss \
-               elish-display-color; do
+               elish-display-color libcamera libcamera-ipa \
+               elish-camera-bridge elish-camera; do
       grep -Eq "^$pkg [^ ]+ local$" "$inventory" || die "missing local package: $pkg"
     done
   fi
@@ -2038,6 +2041,24 @@ verify_rootfs_payload() {
   for file in usr/share/libcamera/ipa/simple/ov13b10.yaml usr/share/libcamera/ipa/simple/ov8856.yaml; do
     [ -s "$TREE/$file" ] || die "missing /$file"
   done
+  for file in usr/lib/udev/rules.d/82-elish-camera-hw.rules \
+              etc/libcamera/configuration.yaml \
+              etc/modules-load.d/elish-v4l2loopback.conf \
+              etc/modprobe.d/60-elish-v4l2loopback.conf \
+              etc/wireplumber/wireplumber.conf.d/62-elish-v4l2loopback-hide.conf; do
+    [ -s "$TREE/$file" ] || die "missing /$file"
+  done
+  if [ "$SKIP_LOCAL_PKGS" -eq 0 ]; then
+    for file in usr/local/bin/elish-camera-bridge \
+                usr/local/bin/elish-camera-engine \
+                usr/local/bin/elish-camera; do
+      [ -x "$TREE/$file" ] || die "missing executable /$file"
+    done
+    for file in usr/lib/systemd/user/elish-camera-bridge.service \
+                usr/share/applications/org.elish.Camera.desktop; do
+      [ -s "$TREE/$file" ] || die "missing /$file"
+    done
+  fi
   if grep -Eq '^[[:space:]]*DisableSandbox' "$TREE/etc/pacman.conf"; then die "pacman sandbox disabled"; fi
 }
 

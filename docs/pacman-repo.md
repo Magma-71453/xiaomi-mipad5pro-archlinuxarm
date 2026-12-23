@@ -9,7 +9,7 @@ publication, and consumed by the image through a local key at
 
 ## Published packages
 
-The repository publishes fifteen packages:
+The repository publishes twenty packages:
 
 | Package | Source | Notes |
 |---|---|---|
@@ -27,6 +27,11 @@ The repository publishes fifteen packages:
 | `wireplumber` | `packages/local/wireplumber` | `0.5.21-3` mixer-api module with the piecewise quadratic volume mapping |
 | `libpulse` | `packages/local/libpulse` | `17.0+r134+g77d25a1e6-5` client library with the piecewise quadratic volume mapping |
 | `elish-airoha-gnss` | `packages/local/elish-airoha-gnss` | `1.0.0-2` Airoha AG3335 GNSS power/firmware helper, firmware images, GeoClue drop-in and NMEA service; installs `/usr/bin/elish-airoha-gnss`, `/usr/lib/firmware/airoha/`, `/etc/geoclue/conf.d/50-airoha-gps.conf`, systemd unit plus auto-provision pre-start, sleep hook and install enable hook |
+| `elish-display-color` | `packages/local/elish-display-color` | stock HyperOS 1 display color calibration, ICC/LUT profiles, CLI and GTK4 GUI |
+| `libcamera` | `packages/local/libcamera` | `0.7.2-8` local split rebuild with OV13B10/OV8856 helpers, GPU SoftISP + 17×13 EEPROM LSC, silent anti-shake Contrast-AF |
+| `libcamera-ipa` | `packages/local/libcamera` | `0.7.2-8` signed IPA companion package for `libcamera` |
+| `elish-camera-bridge` | `packages/local/elish-camera-bridge` | `1.0.0-2` on-demand auto-rotating PipeWire/libcamera → `v4l2loopback` bridge for Flatpak WeChat/WebRTC |
+| `elish-camera` | `packages/local/elish-camera` | `1.0.0-2` GTK4/Libadwaita + native `libcamera` 13 MP/8 MP touch camera app with EXIF and flash |
 | `mesa-turnip-git` | `packages/local/mesa-turnip-git` | opt-in Turnip snapshot; `provides=('vulkan-freedreno')`, `conflicts=('vulkan-freedreno')` ([gpu-turnip.md](gpu-turnip.md)) |
 
 `mesa-turnip-git` carries `.opt-in`: the default image still ships the

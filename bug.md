@@ -2461,6 +2461,63 @@ workaround had been verified on 7.3.8-17 the same day.
   `bash tests/test-speaker-dsp.sh` and `TMPDIR=/tmp bash tests/run.sh` pass;
   `bash scripts/audit-hygiene.sh` reports 0 failures. CI rerun pending.
 
+### B-224 — Full camera stack: CN3927E AF, GPU SoftISP + EEPROM LSC, v4l2loopback WeChat bridge, and 13MP/8MP elish-camera app (2026-12-23)
+
+**Status:** fixed — device-verified on CSOT (`<device-ip>`, `linux-elish 7.3.8-25`, GNOME 51.2) and host-tested.
+
+- Symptom: upstream `libcamera` lacked OV13B10/OV8856 helpers, lens control,
+  color calibration and anti-shake AF; rear VCM `CN3927E` and `bl24sa64` EEPROM
+  were unwired in DT; third-party V4L2-only apps (Flatpak WeChat) could not open
+  the cameras; and GNOME Snapshot capped capture below full 13 MP / 8 MP with no
+  manual focus or flash control.
+- Root cause & fix:
+  1. **Kernel (`0031`–`0032`, `linux-elish 7.3.8-25`)**: added `chipnext,cn3927e`
+     support to `dw9768` (stock SAC4 init, `default_pos=253`,
+     `pm_runtime_get_if_in_use()` guard), wired `rear_lens` (`20-000c`) and
+     read-only `rear_eeprom` (`20-0051`) in DT, and bundled prebuilt
+     `v4l2loopback 0.15.4` (`updates/v4l2loopback.ko.zst`, `V4L2LOOPBACK-MODULE`)
+     via `scripts/build-kernel.sh` and `packages/local/linux-elish/PKGBUILD`.
+  2. **libcamera (`0.7.2-8`, patches `0001`–`0005`)**: OV13B10/OV8856 helpers
+     and properties, lazy `CameraLens::open()/close()` (keeping `vreg_l4p` off
+     when idle), valid-pixel AWB smoothing, 5×5 Malvar-He-Cutler GPU demosaic
+     with 1:1 center crop, slew-limited (`kMaxStepPerFrame=48`) silent
+     Contrast-AF bounded to factory EEPROM (`[180, 760]`), anti-shake lock
+     cooldown (12 stats frames) and FoM jitter gating (`0.14`), piecewise sRGB
+     OETF, soft highlight shoulder above 0.85, low-light chroma denoise, and
+     runtime rear EEPROM 17×13 LSC texture on `GL_TEXTURE2` (udev
+     `82-elish-camera-hw.rules` grants `video` read on `20-0051/eeprom` and
+     write on `white:flash`).
+  3. **WeChat/V4L2 bridge (`elish-camera-bridge 1.0.0-2`)**: `modules-load.d` +
+     `modprobe.d` create `/dev/video20` (Front) and `/dev/video21` (Rear) with
+     `exclusive_caps=1,1`; WirePlumber rule `62-elish-v4l2loopback-hide.conf`
+     hides them from GNOME Snapshot. The daemon writes one neutral black YUYV
+     frame on startup so `exclusive_caps=1` advertises `VIDEO_CAPTURE`
+     (`0x85200001`) while keeping sensors powered off, matches PipeWire nodes
+     via `node.nick`/`api.libcamera.location` (not `node.name`), and streams
+     on-demand via `inotify` + Mutter rotation tracking.
+  4. **Standalone camera app (`elish-camera 1.0.0-2`)**: native C++
+     `elish-camera-engine` + GTK4/Libadwaita bilingual UI (`1920×1080` shm
+     viewfinder, `4200×3120` 13 MP rear / `3272×2464` 8 MP front still capture
+     with 3-frame Lucky-Frame sharpness selection, EXIF APP1 writer, tap/MF
+     focus, PM8150L flash/torch). `SIGTERM` and `do_shutdown()` explicitly call
+     `shutdown_engine()` so no engine process is orphaned after exit.
+- Verification (device, 2026-12-23, `<device-ip>`):
+  - `libcamera 0.7.2-8`: `Loaded 17x13 EEPROM LSC table` (`R/G/B=2.494/2.306/2.180`);
+    Adreno `FD650` **9.28 ms/frame** at 1080p (**27.8 ms/frame** at 13 MP);
+    `max_step=48`, 30.0 fps steady on both cameras; zero GL errors.
+  - `v4l2loopback` + `elish-camera-bridge 1.0.0-2`: `state=capture`,
+    `0x85200001` on `/dev/video20` and `/dev/video21`; WirePlumber lists only
+    the 2 real libcamera sources; `gst-launch-1.0 v4l2src` captured 15 frames
+    on both nodes (front 1.07 s / rear 1.00 s, 63 frames bridged) and auto-stopped
+    returning `vreg_l4p` to `disabled`; Flatpak `com.tencent.WeChat` sandbox
+    saw `0x85200001` on both nodes.
+  - `elish-camera 1.0.0-2`: `--oneshot` rear `4200×3120` (4.3 MB JPEG) and front
+    `3272×2464` (1.8 MB JPEG) passed `exiv2` EXIF validation; flash `10 -> 0`
+    as `elish`; 6 s Wayland GUI `SIGTERM` test exited cleanly with no orphan
+    `elish-camera-engine`, `vreg_l4p` `disabled (users=0)`, `flash=0`.
+- Verification (host, 2026-12-23): `bash tests/test-camera-stack.sh` (24/24),
+  `bash tests/run.sh` and `bash scripts/audit-hygiene.sh` passed.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |

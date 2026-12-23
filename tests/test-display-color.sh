@@ -593,7 +593,7 @@ assert_contains "build-full-image workflow builds elish-display-color" \
     "elish-display-color" "$REPO/.github/workflows/build-full-image.yml"
 assert_contains "publish-pacman workflow builds elish-display-color" \
     "elish-display-color" "$REPO/.github/workflows/publish-pacman.yml"
-assert_contains "publish-pacman workflow expects 16 packages" \
-    "-eq 16" "$REPO/.github/workflows/publish-pacman.yml"
+assert_contains "publish-pacman workflow expects 20 packages" \
+    "-eq 20" "$REPO/.github/workflows/publish-pacman.yml"
 
 summary "test-display-color.sh"

@@ -710,3 +710,43 @@ safer device-verified choice for now:
   both `3280x2464` and `1640x1232` (verifying both frame streaming and CFA
   colour order). Keep `0008` + `0009` as the device-verified baseline until
   such a hardware test is run.
+
+## 11. 2026-12-23 Full Stack Acceptance (AF, LSC, WeChat V4L2, 13MP/8MP App)
+
+Device-verified on CSOT (`<device-ip>`, GNOME 51.2, `linux-elish 7.3.8-25`,
+`libcamera 0.7.2-8`, `elish-camera-bridge 1.0.0-2`, `elish-camera 1.0.0-2`):
+
+- **Kernel (`0031`–`0032` + prebuilt `v4l2loopback 0.15.4`)**:
+  - `dw9768` drives `chipnext,cn3927e` (`20-000c`, `/dev/v4l-subdev26`) with
+    stock SAC4 init and `default_pos=253`.
+  - Read-only `at24` (`20-0051`, 8192 B) exposes factory AF calibration
+    (macro `543`, infinity `271`) and the 17×13 big-endian `uint16` LSC table
+    at offset `0x6c` (108).
+  - `v4l2loopback 0.15.4` is compiled and packaged as
+    `usr/lib/modules/7.3.8/updates/v4l2loopback.ko.zst` (no DKMS/clang needed
+    on the tablet).
+- **GPU SoftISP + Contrast-AF (`packages/local/libcamera/`, `0001`–`0005`)**:
+  - `FD650` processes 1080p in **9.28 ms/frame** (5×5 Malvar-He-Cutler +
+    noise-gated sharpening + 17×13 EEPROM LSC on `GL_TEXTURE2` + highlight
+    shoulder + low-light chroma denoise + piecewise sRGB OETF) and full 13 MP
+    (`4200×3120`) in **27.8 ms/frame**.
+  - Slew-limited (`kMaxStepPerFrame=48`) Contrast-AF bounded to `[180, 760]`
+    with 12-frame lock cooldown and `0.14` FoM jitter gating eliminates audible
+    VCM clicking and hand-shake hunting.
+  - `82-elish-camera-hw.rules` grants `video` group read on `20-0051/eeprom`
+    (`0440`) and write on `white:flash/*` (`0660`).
+- **Third-Party V4L2 / Flatpak WeChat (`elish-camera-bridge 1.0.0-2`)**:
+  - `/dev/video20` (Front, `ov8856`) and `/dev/video21` (Rear, `ov13b10`) run
+    with `exclusive_caps=1,1`; the bridge writes one neutral black YUYV frame
+    at startup so both nodes advertise `V4L2_CAP_VIDEO_CAPTURE` (`0x85200001`)
+    while keeping sensors powered off (`vreg_l4p` disabled).
+  - `62-elish-v4l2loopback-hide.conf` hides both loopback nodes from
+    WirePlumber so GNOME Snapshot sees only the two real libcamera sources.
+  - Verified live via `v4l2src` (15 frames on both nodes, auto-stop after
+    close) and inside the `com.tencent.WeChat` Flatpak sandbox (`0x85200001`).
+- **Full-Resolution Touch App (`elish-camera 1.0.0-2`)**:
+  - Native C++ `elish-camera-engine` + GTK4/Libadwaita bilingual UI (`org.elish.Camera.desktop`).
+  - Live-verified `--oneshot` `4200×3120` (13.1 MP, 4.3 MB) rear and
+    `3272×2464` (8.06 MP, 1.8 MB) front JPEGs with valid EXIF APP1 (`exiv2`),
+    PM8150L flash write/safe-off (`10 -> 0`), and clean `SIGTERM` shutdown with
+    no orphan engine and `vreg_l4p` `disabled (users=0)`.
