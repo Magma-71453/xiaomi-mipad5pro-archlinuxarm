@@ -26,7 +26,7 @@
 pkgbase=linux-elish
 pkgname=('linux-elish' 'linux-elish-headers')
 pkgver=7.3.8
-pkgrel=24
+pkgrel=25
 pkgdesc="Mainline Linux kernel for the Xiaomi Mi Pad 5 Pro (xiaomi-elish, SM8250)"
 
 # elish-7.3.8 = mainline v7.3.8 + the sm8250-7.3.0 fork device delta.
@@ -45,15 +45,21 @@ license=('GPL-2.0-only')
 options=('!strip' '!debug')
 
 depends=('coreutils' 'kmod' 'mkinitcpio')
-provides=('WIREGUARD-MODULE' 'KSMBD-MODULE')
+provides=('WIREGUARD-MODULE' 'KSMBD-MODULE' 'V4L2LOOPBACK-MODULE')
 makedepends=('bc' 'bison' 'clang' 'flex' 'kmod' 'lld' 'llvm' 'pahole' 'patch' 'perl' 'python' 'tar' 'zstd')
+
+_v4l2lb_ver="0.15.4"
+_v4l2lb_url="https://github.com/v4l2loopback/v4l2loopback/archive/refs/tags/v${_v4l2lb_ver}.tar.gz"
+_v4l2lb_sha256="21a17702648aa6a937b88a93bd71ef9f547815ead28719cafcfcc247396643dc"
 
 if [[ -n ${ELISH_PREBUILT_DIR:-} ]]; then
 	source=()
 	sha512sums=()
 else
-	source=("${_srcname}.tar.gz::${_url}")
-	sha512sums=("${_sha512}")
+	source=("${_srcname}.tar.gz::${_url}"
+	        "v4l2loopback-${_v4l2lb_ver}.tar.gz::${_v4l2lb_url}")
+	sha512sums=("${_sha512}"
+	            "4105f920706dc917c7824deb1c320a9e88604b573fed1e16c2c6ccd331257c72eda265f66f09517ef54bb1257626378bc1d14f3afd8ca0307a8363fbc3d9082a")
 fi
 
 _elish_krel() {
@@ -227,6 +233,11 @@ build() {
 	# modules_install into a staging dir so package() can copy it wholesale and
 	# the kernelrelease is settled before pkgname contents are decided.
 	make O=. ARCH=arm64 LLVM=1 INSTALL_MOD_PATH="$srcdir/modstage" INSTALL_MOD_STRIP=1 modules_install
+	echo "${_v4l2lb_sha256}  $srcdir/v4l2loopback-${_v4l2lb_ver}.tar.gz" | sha256sum -c -
+	make O=. M="$srcdir/v4l2loopback-${_v4l2lb_ver}" ARCH=arm64 LLVM=1 -j"$(nproc)" modules
+	make O=. M="$srcdir/v4l2loopback-${_v4l2lb_ver}" ARCH=arm64 LLVM=1 \
+		INSTALL_MOD_PATH="$srcdir/modstage" INSTALL_MOD_STRIP=1 modules_install
+	depmod -b "$srcdir/modstage" "$(cat "$srcdir/$_srcname/include/config/kernel.release")"
 	find "$srcdir/modstage/lib/modules" -maxdepth 2 \( -name build -o -name source \) -exec rm -f {} +
 	make O=. ARCH=arm64 LLVM=1 INSTALL_HDR_PATH="$srcdir/hdrstage/usr" headers_install
 }

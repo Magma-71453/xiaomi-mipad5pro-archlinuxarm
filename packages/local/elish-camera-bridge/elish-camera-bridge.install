@@ -1,0 +1,9 @@
+post_install() {
+  echo "==> elish-camera-bridge installed."
+  echo "==> Ensure v4l2loopback module is loaded (reboot after linux-elish upgrade)."
+  echo "==> User service starts automatically with graphical-session.target."
+}
+
+post_upgrade() {
+  post_install
+}

@@ -37,6 +37,9 @@ KERNEL_SRC_NAME="${KERNEL_SRC_NAME:-linux-$KERNEL_TAG}"
 CFG_REL_NAME="${CFG_REL_NAME:-$(printf '%s' "$KERNEL_TAG" | sed -e 's/^elish-//' -e 's/^sm8250-//')}"
 SRC_URL="${SRC_URL:-https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm/releases/download/kernel-elish-7.3.8/linux-elish-7.3.8.tar.gz}"
 KERNEL_SHA512="${KERNEL_SHA512:-3b9d89effded10222a842794a3d62a3aa47babadc95fd0fd3eb82c25e017ba8fb5efc1f3a9d8872760de2511ae3044aa8c759b89b151aa74a270fc3b54397ddf}"
+V4L2LOOPBACK_VER="${V4L2LOOPBACK_VER:-0.15.4}"
+V4L2LOOPBACK_URL="${V4L2LOOPBACK_URL:-https://github.com/v4l2loopback/v4l2loopback/archive/refs/tags/v${V4L2LOOPBACK_VER}.tar.gz}"
+V4L2LOOPBACK_SHA256="${V4L2LOOPBACK_SHA256:-21a17702648aa6a937b88a93bd71ef9f547815ead28719cafcfcc247396643dc}"
 CFG_IN="${CFG_IN:-$REPO_DIR/configs/kernel/config-postmarketos-qcom-sm8250.aarch64}"
 # 相对上游 pmaports config 的本地修正，按文件名顺序合并（见 configs/kernel/fragments/）
 FRAG_DIR="${FRAG_DIR:-$REPO_DIR/configs/kernel/fragments}"
@@ -498,11 +501,38 @@ install_modules() {
   make -C "$SRC_DIR" O="$OBJ_DIR" ARCH="$ARCH" LLVM=1 \
        INSTALL_MOD_PATH="$MODROOT" INSTALL_MOD_STRIP=1 modules_install \
        >>"$LOG_FILE" 2>&1 || die "modules_install failed"
+  build_v4l2loopback_module
   find "$MODROOT/lib/modules" -maxdepth 2 \( -name build -o -name source \) -exec rm -f {} + 2>/dev/null || true
   mkdir -p "$OUT_DIR"
   tar -C "$MODROOT" --zstd --owner=0 --group=0 -cf "$OUT_DIR/modules.tar.zst" lib/modules \
     || die "modules tar failed"
   log "modules: $(find "$MODROOT/lib/modules" -name '*.ko*' | wc -l) module files ($(grep -qx 'CONFIG_MODULE_COMPRESS=y' "$OBJ_DIR/.config" && echo '.ko.zst' || echo '.ko')), tar=$(stat -c%s "$OUT_DIR/modules.tar.zst") bytes"
+}
+
+build_v4l2loopback_module() {
+  local tb="$DL_DIR/v4l2loopback-${V4L2LOOPBACK_VER}.tar.gz"
+  local work="$BUILD_DIR/v4l2loopback"
+  local src="$work/v4l2loopback-${V4L2LOOPBACK_VER}"
+  mkdir -p "$DL_DIR"
+  if ! { [ -f "$tb" ] && [ "$(sha256sum "$tb" | cut -d' ' -f1)" = "$V4L2LOOPBACK_SHA256" ]; }; then
+    log "download v4l2loopback ${V4L2LOOPBACK_VER}"
+    curl -fL --retry 3 --retry-delay 5 -o "$tb" "$V4L2LOOPBACK_URL" || die "v4l2loopback download failed"
+  fi
+  [ "$(sha256sum "$tb" | cut -d' ' -f1)" = "$V4L2LOOPBACK_SHA256" ] || die "v4l2loopback sha256 mismatch"
+  rm -rf -- "$work"
+  mkdir -p "$work"
+  tar -xzf "$tb" -C "$work" --no-same-owner || die "v4l2loopback extract failed"
+  log "build external module: v4l2loopback ${V4L2LOOPBACK_VER}"
+  make -C "$OBJ_DIR" M="$src" ARCH="$ARCH" LLVM=1 -j"$JOBS" modules >>"$LOG_FILE" 2>&1 \
+    || die "v4l2loopback build failed (see $LOG_FILE)"
+  make -C "$OBJ_DIR" M="$src" ARCH="$ARCH" LLVM=1 \
+       INSTALL_MOD_PATH="$MODROOT" INSTALL_MOD_STRIP=1 modules_install >>"$LOG_FILE" 2>&1 \
+    || die "v4l2loopback modules_install failed"
+  depmod -b "$MODROOT" "$KREL" || die "depmod failed after installing v4l2loopback"
+  local ko
+  ko="$(find "$MODROOT/lib/modules/$KREL" -name 'v4l2loopback.ko*' | head -1)"
+  [ -n "$ko" ] || die "v4l2loopback.ko missing after modules_install"
+  log "v4l2loopback installed: ${ko#"$MODROOT"/}"
 }
 
 install_headers_tools() {

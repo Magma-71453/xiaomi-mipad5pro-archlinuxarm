@@ -1,0 +1,38 @@
+# On-demand auto-rotating PipeWire/libcamera -> v4l2loopback camera bridge
+# for third-party Linux apps (Flatpak WeChat, WebRTC, OBS) on xiaomi-elish.
+pkgname=elish-camera-bridge
+pkgver=1.0.0
+pkgrel=2
+pkgdesc="On-demand PipeWire/libcamera to v4l2loopback camera bridge for elish"
+arch=('aarch64')
+url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
+license=('GPL-2.0-only')
+depends=(
+    'python'
+    'python-gobject'
+    'glib2'
+    'gstreamer'
+    'gst-plugins-base'
+    'gst-plugins-good'
+    'gst-plugin-pipewire'
+    'pipewire'
+)
+install=elish-camera-bridge.install
+source=(
+    'elish-camera-bridge'
+    'elish-camera-bridge.service'
+)
+sha256sums=(
+    '4d11d4a0292092e26cd690280e80fb6c0cb9c4cc6b2c1653d6962638ff44e087'
+    'b4784c368888f17768277335c31ff7137ddcdd37c63c0520dc1cd8871db723a9'
+)
+
+package() {
+    install -Dm755 "$srcdir/elish-camera-bridge" \
+        "$pkgdir/usr/local/bin/elish-camera-bridge"
+    install -Dm644 "$srcdir/elish-camera-bridge.service" \
+        "$pkgdir/usr/lib/systemd/user/elish-camera-bridge.service"
+    install -dm755 "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
+    ln -s ../elish-camera-bridge.service \
+        "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/elish-camera-bridge.service"
+}
