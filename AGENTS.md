@@ -244,7 +244,7 @@ step (d)), setuid/setgid and archive gates, the Auto Rotate switch and
 `elish-autorotate`, and the f2fs first-boot gate, plus a drzee resolver step and the
 charge-control service/D-Bus/UI-wiring checks (`tests/test-charge-control.sh`,
 94 checks) and local-package source-digest invalidation
-(`tests/test-local-pkgs-cache.sh`, 41 checks); GPS host/protocol tests are in `tests/test-gps-airoha.sh`.
+(`tests/test-local-pkgs-cache.sh`, 43 checks); GPS host/protocol tests are in `tests/test-gps-airoha.sh`.
 `--resolve-only`
 touches the rolling package source and builds no image. Always say whether an
 output is from this run or historical.
@@ -430,6 +430,51 @@ commit `7414e32` passed all three workflows: `ci` run `50750687672`,
   fresh full run after a fix commit. Before reporting success, inspect the
   `pacman-latest` release assets and `REPO-INFO` package entries and confirm
   the expected `build-full-image` artifacts exist.
+
+### Pre-push gates, split packages and CI monitoring rules (2026-12-23)
+
+The 2026-12-23 push (`ff6ddaa` -> `be7c43a`, final green runs: `ci`
+`51414073778`, `build-full-image` `51405275059`, `publish-pacman`
+`51414073773` with 21 signed packages in `pacman-latest`) exposed both
+skipped existing checks and missing general rules:
+
+- **Run all local CI-parity gates before pushing.** Whenever kernel patches,
+  DTS files or local packages change, run every applicable host gate before
+  pushing instead of waiting for Actions:
+  1. `scripts/check-kernel-quality.sh --checkpatch --tree <src>` after adding
+     or editing any kernel patch (every patch must carry a `---` separator and
+     wrapped commit lines <= 75 chars).
+  2. Refresh `configs/kernel/dtbs-check-baseline.txt` on any DTS change
+     (new nodes also shift downstream phandle byte values).
+  3. Run `scripts/check-package-quality.sh --require-namcap` inside the full
+     build chroot across **all** newly added or modified packages (including
+     `linux-elish-headers` whenever chroot build dependencies change, because
+     newly installed chroot packages such as `python-ply` make `namcap` resolve
+     additional imports in exported Kbuild scripts).
+- **Split local packages (`pkgname=(...)`) are tracked per `pkgname`, not per
+  directory.** Any directory under `packages/local/<dir>` that builds multiple
+  packages (e.g. `libcamera` + `libcamera-ipa`) must emit a `.source-<pkgname>`
+  provenance record for every non-debug output, be enumerated via
+  `local_pkg_names` in `check-local-pkgs-cache.sh` and `build-rootfs.sh`, and
+  match exact `%NAME%` in `/var/lib/pacman/local/*/desc` when replacing old
+  entries (never prefix-glob `<name>-*`, which collides with `<name>-ipa-*`).
+- **Avoid unstable upstream dynamic archive URLs.** When an upstream forge CDN
+  serves non-deterministic or mis-compressed `/-/archive/` tarballs (as
+  `gitlab.freedesktop.org` did for `iio-sensor-proxy` and `wireplumber`), do
+  not chase drifting tarball hashes: fetch via shallow `git clone --depth 1`,
+  assert the exact commit SHA, and generate a deterministic
+  `git archive --format=tar`; audit sibling packages from the same host in the
+  same pass.
+- **Eliminate async races in host tests.** Any test that triggers an async
+  reload or signal handler (e.g. `SIGHUP` in `tests/test-charge-control.sh`)
+  must poll until **every** expected output field reflects the new state, not
+  only the first file written.
+- **Monitor Actions with live watches, not fixed timers.** Always watch running
+  workflows with background `gh run watch <id> --exit-status` so failures wake
+  immediately; never use fixed `sleep` or long periodic timers. If an older
+  in-progress run on a superseded commit is guaranteed to fail a known gate and
+  blocks a concurrency queue (`publish-pacman`), cancel that superseded run
+  immediately after pushing the fix.
 
 ## 9. Documentation, verification discipline and commits
 
