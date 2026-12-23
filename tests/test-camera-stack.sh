@@ -14,7 +14,7 @@ emit "test-camera-stack: tuning YAMLs and hardware configs"
 python3 - "$REPO" <<'PY'
 import sys, pathlib, yaml
 repo = pathlib.Path(sys.argv[1])
-ov13 = yaml.safe_load((repo / "configs/rootfs/usr/share/libcamera/ipa/simple/ov13b10.yaml").read_text())
+ov13 = yaml.safe_load((repo / "packages/local/libcamera/ov13b10.yaml").read_text())
 algs = {next(iter(a)): (a[next(iter(a))] or {}) for a in ov13["algorithms"]}
 assert "Lsc" in algs, "ov13b10.yaml missing Lsc"
 assert algs["Lsc"]["eepromPath"] == "/sys/bus/i2c/devices/20-0051/eeprom"
@@ -23,7 +23,7 @@ assert "Af" in algs, "ov13b10.yaml missing Af"
 assert 180 <= algs["Af"]["minPosition"] < algs["Af"]["maxPosition"] <= 760
 assert algs["Af"]["retriggerDropRatio"] >= 0.25
 
-ov88 = yaml.safe_load((repo / "configs/rootfs/usr/share/libcamera/ipa/simple/ov8856.yaml").read_text())
+ov88 = yaml.safe_load((repo / "packages/local/libcamera/ov8856.yaml").read_text())
 algs88 = {next(iter(a)): (a[next(iter(a))] or {}) for a in ov88["algorithms"]}
 assert "Ccm" in algs88 and "BlackLevel" in algs88
 print("ok")
@@ -31,19 +31,57 @@ PY
 [ $? -eq 0 ] && pass "ov13b10.yaml and ov8856.yaml validated (Lsc + Af + Ccm)" || bad "camera YAML validation failed"
 
 assert_contains "udev grants video read on rear EEPROM" 'KERNEL=="20-0051"' \
-    "$REPO/configs/rootfs/usr/lib/udev/rules.d/82-elish-camera-hw.rules"
+    "$REPO/packages/local/libcamera/82-elish-camera-hw.rules"
 assert_contains "udev grants video write on white:flash" 'KERNEL=="white:flash"' \
-    "$REPO/configs/rootfs/usr/lib/udev/rules.d/82-elish-camera-hw.rules"
+    "$REPO/packages/local/libcamera/82-elish-camera-hw.rules"
+assert_contains "libcamera ships configuration.yaml" "mode: gpu" \
+    "$REPO/packages/local/libcamera/configuration.yaml"
 assert_contains "modules-load enables v4l2loopback" "v4l2loopback" \
-    "$REPO/configs/rootfs/etc/modules-load.d/elish-v4l2loopback.conf"
+    "$REPO/packages/local/elish-camera-bridge/elish-v4l2loopback.conf"
 assert_contains "modprobe creates video20/video21 exclusive_caps" "video_nr=20,21" \
-    "$REPO/configs/rootfs/etc/modprobe.d/60-elish-v4l2loopback.conf"
+    "$REPO/packages/local/elish-camera-bridge/60-elish-v4l2loopback.conf"
 assert_contains "modprobe sets exclusive_caps=1,1" "exclusive_caps=1,1" \
-    "$REPO/configs/rootfs/etc/modprobe.d/60-elish-v4l2loopback.conf"
+    "$REPO/packages/local/elish-camera-bridge/60-elish-v4l2loopback.conf"
 assert_contains "WirePlumber hides /dev/video20" "/dev/video20" \
-    "$REPO/configs/rootfs/etc/wireplumber/wireplumber.conf.d/62-elish-v4l2loopback-hide.conf"
+    "$REPO/packages/local/elish-camera-bridge/62-elish-v4l2loopback-hide.conf"
 assert_contains "WirePlumber hides /dev/video21" "/dev/video21" \
-    "$REPO/configs/rootfs/etc/wireplumber/wireplumber.conf.d/62-elish-v4l2loopback-hide.conf"
+    "$REPO/packages/local/elish-camera-bridge/62-elish-v4l2loopback-hide.conf"
+
+for dup in \
+    "$REPO/configs/rootfs/etc/libcamera/configuration.yaml" \
+    "$REPO/configs/rootfs/usr/share/libcamera/ipa/simple/ov13b10.yaml" \
+    "$REPO/configs/rootfs/usr/share/libcamera/ipa/simple/ov8856.yaml" \
+    "$REPO/configs/rootfs/usr/lib/udev/rules.d/82-elish-camera-hw.rules" \
+    "$REPO/configs/rootfs/etc/modules-load.d/elish-v4l2loopback.conf" \
+    "$REPO/configs/rootfs/etc/modprobe.d/60-elish-v4l2loopback.conf" \
+    "$REPO/configs/rootfs/etc/wireplumber/wireplumber.conf.d/62-elish-v4l2loopback-hide.conf"; do
+    assert_file_absent "no duplicate in configs/rootfs: ${dup#$REPO/}" "$dup"
+done
+
+for pkg in libcamera elish-camera-bridge elish-camera; do
+    if python3 - "$REPO/packages/local/$pkg" <<'PY'
+import hashlib, os, re, sys
+d = sys.argv[1]
+txt = open(os.path.join(d, "PKGBUILD")).read()
+sources = re.findall(r"['\"]([^'\"]+)['\"]", txt.split("source=(")[1].split(")")[0])
+sums = re.findall(r"['\"]([0-9a-f]{64})['\"]", txt.split("sha256sums=(")[1].split(")")[0])
+assert len(sources) == len(sums), (d, len(sources), len(sums))
+checked = 0
+for name, expected in zip(sources, sums):
+    p = os.path.join(d, name)
+    if not os.path.exists(p):
+        continue
+    actual = hashlib.sha256(open(p, "rb").read()).hexdigest()
+    assert actual == expected, f"{d}/{name}: {actual} != {expected}"
+    checked += 1
+assert checked > 0, f"no local files checked in {d}"
+PY
+    then
+        pass "$pkg PKGBUILD sha256sums match checked-in files"
+    else
+        bad "$pkg PKGBUILD sha256sums mismatch"
+    fi
+done
 
 emit "test-camera-stack: elish-camera-bridge"
 if python3 "$REPO/packages/local/elish-camera-bridge/elish-camera-bridge" --self-test >/dev/null 2>&1; then
@@ -83,7 +121,7 @@ assert_contains "build-local-pkgs extracts libcamera into chroot" '"$name" = "li
 assert_contains "build-rootfs enables elish-camera-bridge.service" \
     "enable_user_unit_link elish-camera-bridge.service" \
     "$REPO/scripts/build-rootfs.sh"
-assert_contains "publish-pacman expects 20 packages" '[ "${#repo_pkgs[@]}" -eq 20 ]' \
+assert_contains "publish-pacman expects 21 packages" '[ "${#repo_pkgs[@]}" -eq 21 ]' \
     "$REPO/.github/workflows/publish-pacman.yml"
 assert_contains "build-kernel builds v4l2loopback" "build_v4l2loopback_module" \
     "$REPO/scripts/build-kernel.sh"

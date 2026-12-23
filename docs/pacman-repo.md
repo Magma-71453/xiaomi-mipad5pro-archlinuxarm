@@ -9,7 +9,7 @@ publication, and consumed by the image through a local key at
 
 ## Published packages
 
-The repository publishes twenty packages:
+The repository publishes twenty-one packages:
 
 | Package | Source | Notes |
 |---|---|---|
@@ -26,12 +26,13 @@ The repository publishes twenty packages:
 | `pipewire-pulse` | `packages/local/pipewire-pulse` | `1:1.6.12-4` pulse protocol/tunnel modules with the piecewise quadratic volume mapping |
 | `wireplumber` | `packages/local/wireplumber` | `0.5.21-3` mixer-api module with the piecewise quadratic volume mapping |
 | `libpulse` | `packages/local/libpulse` | `17.0+r134+g77d25a1e6-5` client library with the piecewise quadratic volume mapping |
-| `elish-airoha-gnss` | `packages/local/elish-airoha-gnss` | `1.0.0-2` Airoha AG3335 GNSS power/firmware helper, firmware images, GeoClue drop-in and NMEA service; installs `/usr/bin/elish-airoha-gnss`, `/usr/lib/firmware/airoha/`, `/etc/geoclue/conf.d/50-airoha-gps.conf`, systemd unit plus auto-provision pre-start, sleep hook and install enable hook |
-| `elish-display-color` | `packages/local/elish-display-color` | stock HyperOS 1 display color calibration, ICC/LUT profiles, CLI and GTK4 GUI |
-| `libcamera` | `packages/local/libcamera` | `0.7.2-8` local split rebuild with OV13B10/OV8856 helpers, GPU SoftISP + 17×13 EEPROM LSC, silent anti-shake Contrast-AF |
-| `libcamera-ipa` | `packages/local/libcamera` | `0.7.2-8` signed IPA companion package for `libcamera` |
-| `elish-camera-bridge` | `packages/local/elish-camera-bridge` | `1.0.0-2` on-demand auto-rotating PipeWire/libcamera → `v4l2loopback` bridge for Flatpak WeChat/WebRTC |
+| `elish-airoha-gnss` | `packages/local/elish-airoha-gnss` | `1.0.0-3` Airoha AG3335 GNSS power/firmware helper, firmware images, GeoClue drop-in and NMEA service; installs `/usr/bin/elish-airoha-gnss`, `/usr/lib/firmware/airoha/`, `/etc/geoclue/conf.d/50-airoha-gps.conf`, systemd unit plus auto-provision pre-start, sleep hook, on-demand idle power-off and install enable hook |
+| `elish-display-color` | `packages/local/elish-display-color` | `1.0.0-5` stock HyperOS 1 display color calibration, ICC/LUT profiles, `elish-hdr` wrapper, CLI and GTK4 GUI |
+| `libcamera` | `packages/local/libcamera` | `0.7.2-9` local split rebuild with OV13B10/OV8856 helpers, GPU SoftISP + 17×13 EEPROM LSC, silent anti-shake Contrast-AF, `configuration.yaml`, tuning YAMLs and `82-elish-camera-hw.rules` |
+| `libcamera-ipa` | `packages/local/libcamera` | `0.7.2-9` signed IPA companion package for `libcamera` |
+| `elish-camera-bridge` | `packages/local/elish-camera-bridge` | `1.0.0-3` on-demand auto-rotating PipeWire/libcamera → `v4l2loopback` bridge plus `v4l2loopback` load/modprobe/WirePlumber hide configs |
 | `elish-camera` | `packages/local/elish-camera` | `1.0.0-2` GTK4/Libadwaita + native `libcamera` 13 MP/8 MP touch camera app with EXIF and flash |
+| `elish-system-tweaks` | `packages/local/elish-system-tweaks` | `1.0.0-1` `elish-autorotate` service/script (DPMS + SLPI batching + lock-stop) and `elish-pcie-aspm.conf` (`powersupersave`) |
 | `mesa-turnip-git` | `packages/local/mesa-turnip-git` | opt-in Turnip snapshot; `provides=('vulkan-freedreno')`, `conflicts=('vulkan-freedreno')` ([gpu-turnip.md](gpu-turnip.md)) |
 
 `mesa-turnip-git` carries `.opt-in`: the default image still ships the
@@ -259,6 +260,18 @@ created or committed here.
 
 ## Client configuration
 
+### Recommended update command
+
+On an existing `xiaomi-elish` tablet, run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm/main/update.sh | bash
+```
+
+`update.sh` checks that `/boot` is mounted, asks interactively whether to overwrite existing migrated elish config files (and sync `[elish]` plus the repository key in `/etc/pacman.conf` while removing obsolete `ov13b10.yaml`/`ov8856.yaml` `NoExtract` entries and the local `IgnorePkg` line), passes targeted `--overwrite` flags only when approved, preserves opt-in choices (`elish-speaker-dsp` / `mesa-turnip-git`), and runs `pacman -Syu --needed`.
+
+### Manual configuration
+
 Add the repository on the device or a root host before `[core]`:
 
 ```ini
@@ -333,7 +346,7 @@ computes three build groups:
 | Group | Packages |
 |---|---|
 | `BUILD_KERNEL` | `linux-elish`, `linux-elish-headers` |
-| `BUILD_LOCAL_PKGS` | `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`, `elish-airoha-gnss` |
+| `BUILD_LOCAL_PKGS` | `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `elish-speaker-dsp`, `pipewire-pulse`, `wireplumber`, `libpulse`, `elish-airoha-gnss`, `elish-display-color`, `libcamera`, `libcamera-ipa`, `elish-camera-bridge`, `elish-camera`, `elish-system-tweaks` |
 | `BUILD_TURNIP` | `mesa-turnip-git` |
 
 All three groups rebuild when `scope=all`, when `pacman-latest` does not exist

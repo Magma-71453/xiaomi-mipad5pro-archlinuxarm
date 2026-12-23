@@ -1,0 +1,32 @@
+# System power and autorotate tweaks for Xiaomi Mi Pad 5 Pro (xiaomi-elish).
+pkgname=elish-system-tweaks
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="System power and autorotate tweaks for Xiaomi Mi Pad 5 Pro (xiaomi-elish)"
+arch=('aarch64')
+url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
+license=('GPL-2.0-only')
+depends=('python' 'glib2' 'libssc')
+install=elish-system-tweaks.install
+source=(
+    'elish-autorotate'
+    'elish-autorotate.service'
+    'elish-pcie-aspm.conf'
+)
+sha256sums=(
+    'ec0b5c82b930985405d5888be734d4e4e5251fe2fe16805dac40341843010ddd'
+    '670d44eb09bb64d30a7215c35b25092d2c85c203e0ea2c6c7dda948ec1e52140'
+    'b252c9a14b8acd160cf204b3824379bcf7fc5e6dbde19c0df8ff93512038ce69'
+)
+
+package() {
+    install -Dm755 "$srcdir/elish-autorotate" \
+        "$pkgdir/usr/local/bin/elish-autorotate"
+    install -Dm644 "$srcdir/elish-autorotate.service" \
+        "$pkgdir/usr/lib/systemd/user/elish-autorotate.service"
+    install -dm755 "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
+    ln -s ../elish-autorotate.service \
+        "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/elish-autorotate.service"
+    install -Dm644 "$srcdir/elish-pcie-aspm.conf" \
+        "$pkgdir/usr/lib/tmpfiles.d/elish-pcie-aspm.conf"
+}

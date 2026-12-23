@@ -19,8 +19,8 @@ P28="$PAT/0028-drm-msm-dpu-fix-ctm-s3-15-sign-conversion.patch"
 P29="$PAT/0029-drm-panel-nt36523-add-elish-cabc-mode.patch"
 P30="$PAT/0030-drm-msm-dpu-hdr-500nit-pq-p3-tonemap.patch"
 P05="$PAT/0005-drm-msm-dsi-publish-hdr-capabilities.patch"
-HDR_CLI="$REPO/configs/rootfs/usr/local/bin/elish-hdr"
 PKG_DIR="$REPO/packages/local/elish-display-color"
+HDR_CLI="$PKG_DIR/elish-hdr"
 GEN="$PKG_DIR/generate-icc.py"
 CLI="$PKG_DIR/elish-display-color"
 APP="$PKG_DIR/elish-display-color-app"
@@ -497,6 +497,7 @@ assert_contains "desktop entry launches GUI app" "Exec=/usr/local/bin/elish-disp
 assert_contains "desktop entry has zh_CN name" "Name[zh_CN]=" "$DESKTOP"
 for dup in \
     "$REPO/configs/rootfs/usr/local/bin/elish-display-color" \
+    "$REPO/configs/rootfs/usr/local/bin/elish-hdr" \
     "$REPO/configs/rootfs/usr/local/lib/elish-display-color/generate-icc.py" \
     "$REPO/configs/rootfs/usr/lib/systemd/user/elish-display-color.service" \
     "$REPO/configs/rootfs/etc/polkit-1/rules.d/50-elish-colord.rules" \
@@ -509,13 +510,13 @@ d = sys.argv[1]
 txt = open(os.path.join(d, "PKGBUILD")).read()
 sources = re.findall(r"'([^']+)'", txt.split("source=(")[1].split(")")[0])
 sums = re.findall(r"'([0-9a-f]{64})'", txt.split("sha256sums=(")[1].split(")")[0])
-assert len(sources) == len(sums) == 7, (sources, len(sums))
+assert len(sources) == len(sums) == 8, (sources, len(sums))
 for name, expected in zip(sources, sums):
     actual = hashlib.sha256(open(os.path.join(d, name), "rb").read()).hexdigest()
     assert actual == expected, f"{name}: {actual} != {expected}"
 PY
 then
-    pass "PKGBUILD sha256sums match all 7 package source files"
+    pass "PKGBUILD sha256sums match all 8 package source files"
 else
     bad "PKGBUILD sha256sums mismatch"
 fi
@@ -610,7 +611,7 @@ assert_contains "build-full-image workflow builds elish-display-color" \
     "elish-display-color" "$REPO/.github/workflows/build-full-image.yml"
 assert_contains "publish-pacman workflow builds elish-display-color" \
     "elish-display-color" "$REPO/.github/workflows/publish-pacman.yml"
-assert_contains "publish-pacman workflow expects 20 packages" \
-    "-eq 20" "$REPO/.github/workflows/publish-pacman.yml"
+assert_contains "publish-pacman workflow expects 21 packages" \
+    "-eq 21" "$REPO/.github/workflows/publish-pacman.yml"
 
 summary "test-display-color.sh"

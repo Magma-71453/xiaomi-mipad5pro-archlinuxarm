@@ -1921,7 +1921,7 @@ verify_rootfs_payload() {
                qsee-supplicant libfprint elish-speaker-compressor \
                pipewire-pulse wireplumber libpulse elish-airoha-gnss \
                elish-display-color libcamera libcamera-ipa \
-               elish-camera-bridge elish-camera; do
+               elish-camera-bridge elish-camera elish-system-tweaks; do
       grep -Eq "^$pkg [^ ]+ local$" "$inventory" || die "missing local package: $pkg"
     done
   fi
@@ -2002,6 +2002,7 @@ verify_rootfs_payload() {
   if [ "$SKIP_LOCAL_PKGS" -eq 0 ]; then
     for file in usr/local/bin/elish-display-color \
                 usr/local/bin/elish-display-color-app \
+                usr/local/bin/elish-hdr \
                 usr/local/lib/elish-display-color/generate-icc.py; do
       [ -x "$TREE/$file" ] || die "missing executable /$file"
       [ "$(stat -c '%u:%g %a' -- "$TREE/$file")" = "0:0 755" ] \
@@ -2035,20 +2036,16 @@ verify_rootfs_payload() {
   apply_elish_pacman_repo
   grep -Eq '^IgnorePkg\s*=.*\blinux\b.*\blinux-headers\b' "$TREE/etc/pacman.conf" || die "missing kernel IgnorePkg guard"
   grep -Eq '^NoExtract\s*=.*usr/share/alsa/ucm2/Xiaomi/elish/\*' "$TREE/etc/pacman.conf" || die "missing UCM2 NoExtract guard"
-  grep -Eq '^NoExtract\s*=.*usr/share/libcamera/ipa/simple/ov13b10\.yaml' "$TREE/etc/pacman.conf" \
-    && grep -Eq '^NoExtract\s*=.*usr/share/libcamera/ipa/simple/ov8856\.yaml' "$TREE/etc/pacman.conf" \
-    || die "missing libcamera simple IPA NoExtract guard"
-  for file in usr/share/libcamera/ipa/simple/ov13b10.yaml usr/share/libcamera/ipa/simple/ov8856.yaml; do
-    [ -s "$TREE/$file" ] || die "missing /$file"
-  done
-  for file in usr/lib/udev/rules.d/82-elish-camera-hw.rules \
-              etc/libcamera/configuration.yaml \
-              etc/modules-load.d/elish-v4l2loopback.conf \
-              etc/modprobe.d/60-elish-v4l2loopback.conf \
-              etc/wireplumber/wireplumber.conf.d/62-elish-v4l2loopback-hide.conf; do
-    [ -s "$TREE/$file" ] || die "missing /$file"
-  done
   if [ "$SKIP_LOCAL_PKGS" -eq 0 ]; then
+    for file in usr/share/libcamera/ipa/simple/ov13b10.yaml \
+                usr/share/libcamera/ipa/simple/ov8856.yaml \
+                usr/lib/udev/rules.d/82-elish-camera-hw.rules \
+                etc/libcamera/configuration.yaml \
+                etc/modules-load.d/elish-v4l2loopback.conf \
+                etc/modprobe.d/60-elish-v4l2loopback.conf \
+                etc/wireplumber/wireplumber.conf.d/62-elish-v4l2loopback-hide.conf; do
+      [ -s "$TREE/$file" ] || die "missing /$file"
+    done
     for file in usr/local/bin/elish-camera-bridge \
                 usr/local/bin/elish-camera-engine \
                 usr/local/bin/elish-camera; do
@@ -2057,6 +2054,15 @@ verify_rootfs_payload() {
     for file in usr/lib/systemd/user/elish-camera-bridge.service \
                 usr/share/applications/org.elish.Camera.desktop; do
       [ -s "$TREE/$file" ] || die "missing /$file"
+    done
+    [ -x "$TREE/usr/local/bin/elish-autorotate" ] || die "missing executable /usr/local/bin/elish-autorotate"
+    [ "$(stat -c '%u:%g %a' -- "$TREE/usr/local/bin/elish-autorotate")" = "0:0 755" ] \
+      || die "/usr/local/bin/elish-autorotate must be 0755 root:root"
+    for file in usr/lib/systemd/user/elish-autorotate.service \
+                usr/lib/tmpfiles.d/elish-pcie-aspm.conf; do
+      [ -s "$TREE/$file" ] || die "missing /$file"
+      [ "$(stat -c '%u:%g %a' -- "$TREE/$file")" = "0:0 644" ] \
+        || die "/$file must be 0644 root:root (got $(stat -c '%u:%g %a' -- "$TREE/$file"))"
     done
   fi
   if grep -Eq '^[[:space:]]*DisableSandbox' "$TREE/etc/pacman.conf"; then die "pacman sandbox disabled"; fi

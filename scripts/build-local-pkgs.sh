@@ -27,7 +27,7 @@ pkgs=("$@")
 [ ${#pkgs[@]} -gt 0 ] || pkgs=(libssc iio-sensor-proxy libgtop elish-charge-control \
     qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse \
     wireplumber libpulse elish-airoha-gnss elish-display-color libcamera \
-    elish-camera-bridge elish-camera)
+    elish-camera-bridge elish-camera elish-system-tweaks)
 
 # Stage the official Arch package that a local rebuild replaces (only the
 # patched shared objects are replaced; metadata and file lists stay identical).
@@ -82,7 +82,7 @@ fetch_source() {
             tarball="$work/libfprint-$commit.tar.gz"
             url="https://github.com/wrobelda/libfprint/archive/$commit.tar.gz"
             ;;
-        elish-speaker-compressor|elish-speaker-dsp|elish-display-color|elish-camera-bridge|elish-camera)
+        elish-speaker-compressor|elish-speaker-dsp|elish-display-color|elish-camera-bridge|elish-camera|elish-system-tweaks)
             return 0
             ;;
         pipewire-pulse)

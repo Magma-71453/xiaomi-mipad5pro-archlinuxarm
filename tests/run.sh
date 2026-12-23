@@ -41,8 +41,9 @@ static_checks() {
     local shells=("$REPO"/scripts/*.sh "$REPO"/scripts/lib/*.sh "$REPO"/tests/*.sh \
                   "$REPO"/configs/rootfs/usr/lib/initcpio/install/* \
                   "$REPO"/configs/rootfs/usr/lib/initcpio/hooks/* \
-                  "$REPO"/configs/rootfs/usr/local/bin/elish-hdr \
-                  "$REPO"/packages/local/elish-display-color/elish-display-color)
+                  "$REPO"/packages/local/elish-display-color/elish-hdr \
+                  "$REPO"/packages/local/elish-display-color/elish-display-color \
+                  "$REPO"/update.sh)
     shopt -u nullglob
     for file in "${shells[@]}"; do
         if bash -n "$file"; then
@@ -182,7 +183,7 @@ static_checks() {
 
     local camyaml camyaml_ok=1
     for camyaml in ov13b10.yaml ov8856.yaml; do
-        local yp="$REPO/configs/rootfs/usr/share/libcamera/ipa/simple/$camyaml"
+        local yp="$REPO/packages/local/libcamera/$camyaml"
         if [ ! -f "$yp" ] \
             || [[ "$(stat -c %A "$yp")" != ???????r?? ]] \
             || ! grep -qx 'version: 1' "$yp" \
@@ -301,10 +302,11 @@ PY
     local pconf="$REPO/configs/rootfs/etc/pacman.conf"
     if grep -Eq '^IgnorePkg\s*=.*\blinux\b.*\blinux-headers\b' "$pconf" \
         && grep -Eq '^IgnorePkg\s*=.*\bpipewire-pulse\b.*\bwireplumber\b.*\blibpulse\b' "$pconf" \
+        && grep -Eq '^IgnorePkg\s*=.*\blibcamera\b.*\blibcamera-ipa\b' "$pconf" \
         && grep -Eq '^NoExtract\s*=.*usr/share/alsa/ucm2/Xiaomi/elish/\*' "$pconf" \
         && grep -Eq '^NoExtract\s*=.*usr/lib/firmware/qcom/sm8250/xiaomi/elish/\*' "$pconf" \
-        && grep -Eq '^NoExtract\s*=.*usr/share/libcamera/ipa/simple/ov13b10\.yaml' "$pconf" \
-        && grep -Eq '^NoExtract\s*=.*usr/share/libcamera/ipa/simple/ov8856\.yaml' "$pconf"; then
+        && ! grep -q 'usr/share/libcamera/ipa/simple/ov13b10\.yaml' "$pconf" \
+        && ! grep -q 'usr/share/libcamera/ipa/simple/ov8856\.yaml' "$pconf"; then
         if grep -q '^[[:space:]]*DisableSandbox' "$pconf"; then
             printf '  FAIL pacman.conf still disables the download sandbox (DisableSandbox)\n'
             rc=1
@@ -315,9 +317,9 @@ PY
                 && pacman-conf --config "$pconf" IgnorePkg | grep -qx 'pipewire-pulse' \
                 && pacman-conf --config "$pconf" IgnorePkg | grep -qx 'wireplumber' \
                 && pacman-conf --config "$pconf" IgnorePkg | grep -qx 'libpulse' \
-                && pacman-conf --config "$pconf" NoExtract | grep -qxF 'usr/share/alsa/ucm2/Xiaomi/elish/*' \
-                && pacman-conf --config "$pconf" NoExtract | grep -qxF 'usr/share/libcamera/ipa/simple/ov13b10.yaml' \
-                && pacman-conf --config "$pconf" NoExtract | grep -qxF 'usr/share/libcamera/ipa/simple/ov8856.yaml'; then
+                && pacman-conf --config "$pconf" IgnorePkg | grep -qx 'libcamera' \
+                && pacman-conf --config "$pconf" IgnorePkg | grep -qx 'libcamera-ipa' \
+                && pacman-conf --config "$pconf" NoExtract | grep -qxF 'usr/share/alsa/ucm2/Xiaomi/elish/*'; then
                 printf '  ok  pacman.conf guards, sandbox enabled (pacman-conf validated)\n'
             else
                 printf '  FAIL pacman.conf guards (pacman-conf check failed)\n'
@@ -327,7 +329,7 @@ PY
             printf '  ok  pacman.conf guards, sandbox enabled\n'
         fi
     else
-        printf '  FAIL pacman.conf missing kernel IgnorePkg or UCM/firmware/libcamera NoExtract guards\n'
+        printf '  FAIL pacman.conf missing kernel/libcamera IgnorePkg or UCM/firmware NoExtract guards\n'
         rc=1
     fi
 
@@ -530,7 +532,8 @@ PY
                       test-kernel-headers.sh test-external-module.sh test-build-parity.sh \
                       test-manifest-provenance.sh test-release-preflight.sh \
                       test-pacman-repo.sh test-charge-control.sh test-gps-airoha.sh \
-                      test-speaker-dsp.sh test-display-color.sh test-camera-stack.sh; do
+                      test-speaker-dsp.sh test-display-color.sh test-camera-stack.sh \
+                      test-update-script.sh; do
         if bash "$REPO/tests/$provenance"; then
             printf '  ok  %s\n' "$provenance"
         else

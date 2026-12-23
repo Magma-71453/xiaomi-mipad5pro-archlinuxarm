@@ -269,7 +269,15 @@ sudo /usr/local/bin/qbootctl -n 1
 
 如果设备已经安装本项目，不需要直接重刷完整镜像。
 
-**内核更新：** 先确认 ESP 已挂载到 `/boot`（`findmnt --mountpoint /boot`），再安装软件包：
+**推荐更新方式（在线同步 `[elish]` 源并更新系统）：**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm/main/update.sh | bash
+```
+
+脚本会先校验 `/boot` 已挂载，再交互式询问是否覆盖已迁移到软件包内的旧版配置（并同步 `/etc/pacman.conf` 中的 `[elish]` 源与公钥），随后自动执行 `pacman -Syu` 并保留用户的可选包选择（`elish-speaker-dsp` / `mesa-turnip-git`）。完成后重启设备。
+
+**离线内核更新：** 先确认 ESP 已挂载到 `/boot`（`findmnt --mountpoint /boot`），再安装软件包：
 
 ```bash
 sudo pacman -U linux-elish*.pkg.tar.zst

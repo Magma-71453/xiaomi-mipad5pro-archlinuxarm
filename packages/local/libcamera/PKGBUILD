@@ -21,7 +21,7 @@
 pkgbase=libcamera
 pkgname=('libcamera' 'libcamera-ipa')
 pkgver=0.7.2
-pkgrel=8
+pkgrel=9
 pkgdesc="A complex camera support library for Linux, Android, and ChromeOS (elish OV13B10/OV8856 + Contrast-AF)"
 url="https://libcamera.org/"
 arch=(aarch64)
@@ -60,6 +60,10 @@ source=(
     "0003-softisp-awb-stability-af-and-media-links.patch"
     "0004-softisp-malvar-demosaic-silent-af-and-highlight-agc.patch"
     "0005-softisp-af-antishake-lsc-and-tone-chroma.patch"
+    "configuration.yaml"
+    "ov13b10.yaml"
+    "ov8856.yaml"
+    "82-elish-camera-hw.rules"
 )
 sha256sums=(
     '6f35dd479dd634a1ec50852fa9716c9da81a6c07af93bbf2990f7bbd829f0dfd'
@@ -68,6 +72,10 @@ sha256sums=(
     '0ed6cd93cd6d743637b725051f216cab2583662db87dd6626e0caa7e21ca6994'
     'cd345b0ee491fe1327a2aa7b4711349ca72192b6e94f08f66975735b94539002'
     '4922ad3228050b9e66cdb5dbbfbdd4b3f412a667f305e5bf2831167575786698'
+    '10d915dd9effc3a093286c4c815b00396ea3802cb0013fd0d9bd76d691ed7cf1'
+    'fbc47ead2ed6b7a97a2c67a02c8f535755bdb58bc5e015c0f6982ebd7fd1d63e'
+    '63a935a48e6b3ae369258869d9499646969de696497efbe23857f342a171d4ff'
+    '3d2f5885bfa4b9ff8f8691064cfefd9de754325292637e682153366c9fd65c93'
 )
 
 prepare() {
@@ -122,6 +130,7 @@ package_libcamera() {
         libpisp
     )
     provides=('libcamera.so=0.7-64' 'libcamera-base.so=0.7-64')
+    install=libcamera.install
     optdepends=(
         'gst-plugin-libcamera: GStreamer plugin'
         'libcamera-docs: for documentation'
@@ -135,11 +144,21 @@ package_libcamera() {
     install -d "$srcdir/_ipa_stage/usr/lib"
     mv "$pkgdir/usr/lib/libcamera" "$srcdir/_ipa_stage/usr/lib/libcamera"
 
-    # Keep elish SoftISP tuning profiles owned by configs/rootfs, and let
-    # libcamera-tools own /usr/bin/libcamera-bug-report.
-    rm -f "$pkgdir/usr/bin/libcamera-bug-report" \
-          "$pkgdir/usr/share/libcamera/ipa/simple/ov13b10.yaml" \
-          "$pkgdir/usr/share/libcamera/ipa/simple/ov8856.yaml"
+    # Let libcamera-tools own /usr/bin/libcamera-bug-report, and install the
+    # elish GPU SoftISP configuration, tuning profiles and hardware udev rules.
+    rm -f "$pkgdir/usr/bin/libcamera-bug-report"
+    install -Dm644 "$srcdir/configuration.yaml" \
+        "$pkgdir/etc/libcamera/configuration.yaml"
+    install -Dm644 "$srcdir/ov13b10.yaml" \
+        "$pkgdir/usr/share/libcamera/ipa/simple/ov13b10.yaml"
+    install -Dm644 "$srcdir/ov8856.yaml" \
+        "$pkgdir/usr/share/libcamera/ipa/simple/ov8856.yaml"
+    install -Dm644 "$srcdir/82-elish-camera-hw.rules" \
+        "$pkgdir/usr/lib/udev/rules.d/82-elish-camera-hw.rules"
+    install -Dm644 "libcamera-v${pkgver}/LICENSES/BSD-3-Clause.txt" \
+        "$pkgdir/usr/share/licenses/libcamera/BSD-3-Clause.txt"
+    install -Dm644 "libcamera-v${pkgver}/LICENSES/MIT.txt" \
+        "$pkgdir/usr/share/licenses/libcamera/MIT.txt"
 }
 
 package_libcamera-ipa() {
@@ -154,4 +173,8 @@ package_libcamera-ipa() {
     )
 
     cp -a "$srcdir/_ipa_stage/." "$pkgdir/"
+    install -Dm644 "libcamera-v${pkgver}/LICENSES/BSD-3-Clause.txt" \
+        "$pkgdir/usr/share/licenses/libcamera-ipa/BSD-3-Clause.txt"
+    install -Dm644 "libcamera-v${pkgver}/LICENSES/MIT.txt" \
+        "$pkgdir/usr/share/licenses/libcamera-ipa/MIT.txt"
 }

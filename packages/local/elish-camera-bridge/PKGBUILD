@@ -2,7 +2,7 @@
 # for third-party Linux apps (Flatpak WeChat, WebRTC, OBS) on xiaomi-elish.
 pkgname=elish-camera-bridge
 pkgver=1.0.0
-pkgrel=2
+pkgrel=3
 pkgdesc="On-demand PipeWire/libcamera to v4l2loopback camera bridge for elish"
 arch=('aarch64')
 url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
@@ -21,10 +21,16 @@ install=elish-camera-bridge.install
 source=(
     'elish-camera-bridge'
     'elish-camera-bridge.service'
+    'elish-v4l2loopback.conf'
+    '60-elish-v4l2loopback.conf'
+    '62-elish-v4l2loopback-hide.conf'
 )
 sha256sums=(
     '4d11d4a0292092e26cd690280e80fb6c0cb9c4cc6b2c1653d6962638ff44e087'
     'b4784c368888f17768277335c31ff7137ddcdd37c63c0520dc1cd8871db723a9'
+    'bb87430ef8c13d597c0ffb202d001b59bb865a2637fbf2c612e977a379b06270'
+    'afbc26c0d5976cf0c93936102f005b3aaa2ceb5d7229656d7163f0a77a9b994e'
+    '01ea5794f0b8620f8976eebd397262d3752bfb37d3b413e042ae23e824714353'
 )
 
 package() {
@@ -35,4 +41,10 @@ package() {
     install -dm755 "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
     ln -s ../elish-camera-bridge.service \
         "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/elish-camera-bridge.service"
+    install -Dm644 "$srcdir/elish-v4l2loopback.conf" \
+        "$pkgdir/etc/modules-load.d/elish-v4l2loopback.conf"
+    install -Dm644 "$srcdir/60-elish-v4l2loopback.conf" \
+        "$pkgdir/etc/modprobe.d/60-elish-v4l2loopback.conf"
+    install -Dm644 "$srcdir/62-elish-v4l2loopback-hide.conf" \
+        "$pkgdir/etc/wireplumber/wireplumber.conf.d/62-elish-v4l2loopback-hide.conf"
 }

@@ -269,7 +269,15 @@ sudo /usr/local/bin/qbootctl -n 1
 
 If the tablet already runs this project, do not re-flash the whole image.
 
-**Kernel update:** confirm the ESP is mounted at `/boot` (`findmnt --mountpoint /boot`) and install the packages:
+**Recommended update (online, `[elish]` repository + system upgrade):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm/main/update.sh | bash
+```
+
+The script verifies `/boot` is mounted, prompts interactively whether to overwrite existing migrated elish config files (and sync `[elish]` plus the repository key in `/etc/pacman.conf`), installs newly packaged elish components without clobbering opt-in choices (`elish-speaker-dsp` / `mesa-turnip-git`), and runs `pacman -Syu`. Reboot afterwards.
+
+**Offline kernel update:** confirm the ESP is mounted at `/boot` (`findmnt --mountpoint /boot`) and install the packages:
 
 ```bash
 sudo pacman -U linux-elish*.pkg.tar.zst

@@ -39,7 +39,7 @@ ARTIFACT_DIRS='abuild chroot pmbootstrap-work .src .output pkg __pycache__'
 # Paths git status may legitimately show: the repo layout declared in README.md.
 # Directory entries (ending in "/") match as prefixes; all other entries match
 # exact filenames, so parted-arm64.bak or AGENTS.md.tmp cannot slip through.
-ALLOWED_STATUS_PREFIXES=${HYGIENE_ALLOWED_STATUS:-scripts/ tests/ configs/ patches/ perf/ docs/ output/ packages/ bug.md README.md English-README.md SChinese-README.md AGENTS.md LICENSE .gitignore .github/ parted-arm64}
+ALLOWED_STATUS_PREFIXES=${HYGIENE_ALLOWED_STATUS:-scripts/ tests/ configs/ patches/ perf/ docs/ output/ packages/ bug.md README.md English-README.md SChinese-README.md AGENTS.md LICENSE .gitignore .github/ parted-arm64 update.sh}
 # The only repository-relative path allowed to contain ELF magic.
 ALLOWED_BINARIES=${HYGIENE_ALLOWED_BINARIES:-parted-arm64}
 # Every entry of a MANIFEST must name the partition the operator flashes it to.

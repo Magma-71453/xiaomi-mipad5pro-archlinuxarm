@@ -11,7 +11,7 @@ REPO=$(cd "$HERE/.." && pwd)
 . "$HERE/lib.sh"
 
 EXT_DIR="$REPO/configs/rootfs/usr/share/gnome-shell/extensions/elish-autorotate@elish"
-SCRIPT="$REPO/configs/rootfs/usr/local/bin/elish-autorotate"
+SCRIPT="$REPO/packages/local/elish-system-tweaks/elish-autorotate"
 STATUS="$REPO/configs/rootfs/usr/local/bin/elish-accel-status"
 DCONF_DIR="$REPO/configs/rootfs/etc/dconf/db/local.d"
 PROFILE="$REPO/configs/rootfs/etc/dconf/profile/user"
@@ -295,6 +295,36 @@ wait "$SERVICE" 2>/dev/null
 printf 'On\n' >"$WORK/dpms"
 
 assert_contains "elish-autorotate globs card*-DSI-1/dpms dynamically" "card*-DSI-1/dpms" "$SCRIPT"
+
+emit "test-autorotate-toggle: elish-system-tweaks package checks"
+TWEAKS_DIR="$REPO/packages/local/elish-system-tweaks"
+assert_contains "elish-system-tweaks PKGBUILD name" "pkgname=elish-system-tweaks" "$TWEAKS_DIR/PKGBUILD"
+assert_contains "elish-autorotate.service runs /usr/local/bin/elish-autorotate" \
+    "ExecStart=/usr/local/bin/elish-autorotate" "$TWEAKS_DIR/elish-autorotate.service"
+assert_contains "elish-pcie-aspm.conf sets powersupersave" \
+    "powersupersave" "$TWEAKS_DIR/elish-pcie-aspm.conf"
+for dup in \
+    "$REPO/configs/rootfs/usr/local/bin/elish-autorotate" \
+    "$REPO/configs/rootfs/usr/lib/systemd/user/elish-autorotate.service" \
+    "$REPO/configs/rootfs/usr/lib/tmpfiles.d/elish-pcie-aspm.conf"; do
+    assert_file_absent "no duplicate in configs/rootfs: ${dup#$REPO/}" "$dup"
+done
+if python3 - "$TWEAKS_DIR" <<'PY'
+import hashlib, os, re, sys
+d = sys.argv[1]
+txt = open(os.path.join(d, "PKGBUILD")).read()
+sources = re.findall(r"'([^']+)'", txt.split("source=(")[1].split(")")[0])
+sums = re.findall(r"'([0-9a-f]{64})'", txt.split("sha256sums=(")[1].split(")")[0])
+assert len(sources) == len(sums) == 3, (sources, len(sums))
+for name, expected in zip(sources, sums):
+    actual = hashlib.sha256(open(os.path.join(d, name), "rb").read()).hexdigest()
+    assert actual == expected, f"{name}: {actual} != {expected}"
+PY
+then
+    pass "elish-system-tweaks PKGBUILD sha256sums match all 3 package source files"
+else
+    bad "elish-system-tweaks PKGBUILD sha256sums mismatch"
+fi
 
 emit "test-autorotate-toggle: extension logic against stub shell modules"
 

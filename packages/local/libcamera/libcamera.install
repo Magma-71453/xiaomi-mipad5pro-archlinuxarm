@@ -1,0 +1,8 @@
+post_install() {
+  udevadm control --reload-rules >/dev/null 2>&1 || true
+  udevadm trigger --subsystem-match=i2c --subsystem-match=leds >/dev/null 2>&1 || true
+}
+
+post_upgrade() {
+  post_install
+}
