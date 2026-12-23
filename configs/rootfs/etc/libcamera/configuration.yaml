@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: CC0-1.0
+# Xiaomi Mi Pad 5 Pro (xiaomi-elish) global libcamera configuration.
+# Explicitly select Adreno 650 GPU-ISP (DebayerEGL) so SoftISP runs the
+# stock 3x3 CCM table and debayering in OpenGL ES shaders with full frame rate.
+%YAML 1.1
+---
+version: 1
+configuration:
+  software_isp:
+    mode: gpu

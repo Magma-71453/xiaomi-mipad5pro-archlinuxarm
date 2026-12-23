@@ -1,0 +1,639 @@
+--- a/include/libcamera/internal/software_isp/swisp_stats.h
++++ b/include/libcamera/internal/software_isp/swisp_stats.h
+@@ -44,6 +44,14 @@
+ 	 */
+ 	Histogram yHistogram;
+ 	/**
++	 * \brief Sums of colour channels for valid non-dark, non-saturated pixels
++	 */
++	RGB<uint64_t> awbSum;
++	/**
++	 * \brief Number of valid pixels accumulated into awbSum
++	 */
++	uint32_t awbPixelCount;
++	/**
+ 	 * \brief Accumulated green-channel horizontal squared gradient for AF
+ 	 */
+ 	uint64_t afContrast;
+@@ -51,6 +59,10 @@
+ 	 * \brief Number of horizontal gradient samples included in afContrast
+ 	 */
+ 	uint32_t afSampleCount;
++	/**
++	 * \brief Sum of green-channel samples in the AF ROI
++	 */
++	uint64_t afMeanSum;
+ };
+ 
+ } /* namespace libcamera */
+--- a/include/libcamera/internal/software_isp/swstats_cpu.h
++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
+@@ -67,7 +67,9 @@
+ 		    y >= (window_.y + window_.height))
+ 			return;
+ 
+-		(this->*stats0_)(src, stats_[statsBufferIndex]);
++		const bool afRow = (y >= window_.height / 4 &&
++				    y < (window_.height * 3) / 4);
++		(this->*stats0_)(src, stats_[statsBufferIndex], afRow);
+ 	}
+ 
+ 	void processLine2(uint32_t frame, unsigned int y, const uint8_t *src[], unsigned int statsBufferIndex = 0)
+@@ -79,28 +81,30 @@
+ 		    y >= (window_.y + window_.height))
+ 			return;
+ 
+-		(this->*stats2_)(src, stats_[statsBufferIndex]);
++		const bool afRow = (y >= window_.height / 4 &&
++				    y < (window_.height * 3) / 4);
++		(this->*stats2_)(src, stats_[statsBufferIndex], afRow);
+ 	}
+ 
+ 	Signal<uint32_t, uint32_t> statsReady;
+ 
+ private:
+-	using statsProcessFn = void (SwStatsCpu::*)(const uint8_t *src[], SwIspStats &stats);
++	using statsProcessFn = void (SwStatsCpu::*)(const uint8_t *src[], SwIspStats &stats, bool afRow);
+ 	using processFrameFn = void (SwStatsCpu::*)(MappedFrameBuffer &in);
+ 
+ 	int setupStandardBayerOrder(BayerFormat::Order order);
+ 	/* Bayer 8 bpp unpacked */
+-	void statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats);
++	void statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats, bool afRow);
+ 	/* Bayer 10 bpp unpacked */
+-	void statsBGGR10Line0(const uint8_t *src[], SwIspStats &stats);
++	void statsBGGR10Line0(const uint8_t *src[], SwIspStats &stats, bool afRow);
+ 	/* Bayer 12 bpp unpacked */
+-	void statsBGGR12Line0(const uint8_t *src[], SwIspStats &stats);
++	void statsBGGR12Line0(const uint8_t *src[], SwIspStats &stats, bool afRow);
+ 	/* Bayer 10 bpp packed */
+-	void statsBGGR10PLine0(const uint8_t *src[], SwIspStats &stats);
+-	void statsGBRG10PLine0(const uint8_t *src[], SwIspStats &stats);
++	void statsBGGR10PLine0(const uint8_t *src[], SwIspStats &stats, bool afRow);
++	void statsGBRG10PLine0(const uint8_t *src[], SwIspStats &stats, bool afRow);
+ 	/* Bayer 12 bpp packed */
+-	void statsBGGR12PLine0(const uint8_t *src[], SwIspStats &stats);
+-	void statsGBRG12PLine0(const uint8_t *src[], SwIspStats &stats);
++	void statsBGGR12PLine0(const uint8_t *src[], SwIspStats &stats, bool afRow);
++	void statsGBRG12PLine0(const uint8_t *src[], SwIspStats &stats, bool afRow);
+ 
+ 	void processBayerFrame2(MappedFrameBuffer &in);
+ 
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -178,10 +178,16 @@
+ 	uint64_t sumR = 0;                                     \
+ 	uint64_t sumG = 0;                                     \
+ 	uint64_t sumB = 0;                                     \
++	uint64_t awbR = 0;                                     \
++	uint64_t awbG = 0;                                     \
++	uint64_t awbB = 0;                                     \
++	uint32_t awbCnt = 0;                                   \
+ 	uint64_t afContrast = 0;                               \
++	uint64_t afMeanSum = 0;                                \
+ 	uint32_t afCount = 0;                                  \
++	int afPrev2G = 0;                                      \
+ 	int afPrevG = 0;                                       \
+-	bool afHasPrev = false;                                \
++	uint8_t afHistCount = 0;                               \
+ 	unsigned int afIdx = 0;                                \
+ 	const unsigned int afStart = window_.width / 16;       \
+ 	const unsigned int afEnd = (window_.width * 3) / 16;
+@@ -191,34 +197,52 @@
+ 	sumG += g;                                                             \
+ 	sumB += b;                                                             \
+                                                                                \
++	const unsigned int r8 = static_cast<unsigned int>(r / (div));          \
++	const unsigned int g8 = static_cast<unsigned int>(g / (div));          \
++	const unsigned int b8 = static_cast<unsigned int>(b / (div));          \
++	if (g8 > 22 && r8 < 248 && g8 < 248 && b8 < 248) {                     \
++		awbR += r8;                                                    \
++		awbG += g8;                                                    \
++		awbB += b8;                                                    \
++		awbCnt++;                                                      \
++	}                                                                      \
++                                                                               \
+ 	yVal = r * kRedYMul;                                                   \
+ 	yVal += g * kGreenYMul;                                                \
+ 	yVal += b * kBlueYMul;                                                 \
+ 	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div))]++; \
+                                                                                \
+-	if (afIdx >= afStart && afIdx < afEnd) {                               \
+-		int afG = static_cast<int>(g / (div));                         \
+-		if (afHasPrev) {                                               \
+-			int afDiff = afG - afPrevG;                            \
++	if (afRow && afIdx >= afStart && afIdx < afEnd) {                      \
++		int afG = static_cast<int>(g8);                                \
++		afMeanSum += g8;                                               \
++		if (afHistCount >= 2) {                                        \
++			int afDiff = afG - afPrev2G;                           \
+ 			if (afDiff < 0)                                        \
+ 				afDiff = -afDiff;                              \
+-			if (afDiff > 2)                                        \
++			if (afDiff > 6)                                        \
+ 				afContrast += static_cast<uint64_t>(afDiff) * afDiff; \
+ 			afCount++;                                             \
++		} else {                                                       \
++			afHistCount++;                                         \
+ 		}                                                              \
++		afPrev2G = afPrevG;                                            \
+ 		afPrevG = afG;                                                 \
+-		afHasPrev = true;                                              \
+ 	}                                                                      \
+ 	afIdx++;
+ 
+-#define SWSTATS_FINISH_LINE_STATS()  \
+-	stats.sum_.r() += sumR;      \
+-	stats.sum_.g() += sumG;      \
+-	stats.sum_.b() += sumB;      \
++#define SWSTATS_FINISH_LINE_STATS()    \
++	stats.sum_.r() += sumR;        \
++	stats.sum_.g() += sumG;        \
++	stats.sum_.b() += sumB;        \
++	stats.awbSum.r() += awbR;      \
++	stats.awbSum.g() += awbG;      \
++	stats.awbSum.b() += awbB;      \
++	stats.awbPixelCount += awbCnt; \
+ 	stats.afContrast += afContrast; \
+-	stats.afSampleCount += afCount;
++	stats.afSampleCount += afCount; \
++	stats.afMeanSum += afMeanSum;
+ 
+-void SwStatsCpu::statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats)
++void SwStatsCpu::statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats, bool afRow)
+ {
+ 	const uint8_t *src0 = src[1] + window_.x;
+ 	const uint8_t *src1 = src[2] + window_.x;
+@@ -243,7 +267,7 @@
+ 	SWSTATS_FINISH_LINE_STATS()
+ }
+ 
+-void SwStatsCpu::statsBGGR10Line0(const uint8_t *src[], SwIspStats &stats)
++void SwStatsCpu::statsBGGR10Line0(const uint8_t *src[], SwIspStats &stats, bool afRow)
+ {
+ 	const uint16_t *src0 = (const uint16_t *)src[1] + window_.x;
+ 	const uint16_t *src1 = (const uint16_t *)src[2] + window_.x;
+@@ -269,7 +293,7 @@
+ 	SWSTATS_FINISH_LINE_STATS()
+ }
+ 
+-void SwStatsCpu::statsBGGR12Line0(const uint8_t *src[], SwIspStats &stats)
++void SwStatsCpu::statsBGGR12Line0(const uint8_t *src[], SwIspStats &stats, bool afRow)
+ {
+ 	const uint16_t *src0 = (const uint16_t *)src[1] + window_.x;
+ 	const uint16_t *src1 = (const uint16_t *)src[2] + window_.x;
+@@ -295,7 +319,7 @@
+ 	SWSTATS_FINISH_LINE_STATS()
+ }
+ 
+-void SwStatsCpu::statsBGGR10PLine0(const uint8_t *src[], SwIspStats &stats)
++void SwStatsCpu::statsBGGR10PLine0(const uint8_t *src[], SwIspStats &stats, bool afRow)
+ {
+ 	const uint8_t *src0 = src[1] + window_.x * 5 / 4;
+ 	const uint8_t *src1 = src[2] + window_.x * 5 / 4;
+@@ -321,7 +345,7 @@
+ 	SWSTATS_FINISH_LINE_STATS()
+ }
+ 
+-void SwStatsCpu::statsGBRG10PLine0(const uint8_t *src[], SwIspStats &stats)
++void SwStatsCpu::statsGBRG10PLine0(const uint8_t *src[], SwIspStats &stats, bool afRow)
+ {
+ 	const uint8_t *src0 = src[1] + window_.x * 5 / 4;
+ 	const uint8_t *src1 = src[2] + window_.x * 5 / 4;
+@@ -347,7 +371,7 @@
+ 	SWSTATS_FINISH_LINE_STATS()
+ }
+ 
+-void SwStatsCpu::statsBGGR12PLine0(const uint8_t *src[], SwIspStats &stats)
++void SwStatsCpu::statsBGGR12PLine0(const uint8_t *src[], SwIspStats &stats, bool afRow)
+ {
+ 	const uint8_t *src0 = src[1] + window_.x * 3 / 2;
+ 	const uint8_t *src1 = src[2] + window_.x * 3 / 2;
+@@ -373,7 +397,7 @@
+ 	SWSTATS_FINISH_LINE_STATS()
+ }
+ 
+-void SwStatsCpu::statsGBRG12PLine0(const uint8_t *src[], SwIspStats &stats)
++void SwStatsCpu::statsGBRG12PLine0(const uint8_t *src[], SwIspStats &stats, bool afRow)
+ {
+ 	const uint8_t *src0 = src[1] + window_.x * 3 / 2;
+ 	const uint8_t *src1 = src[2] + window_.x * 3 / 2;
+@@ -415,9 +439,12 @@
+ 
+ 	for (auto &s : stats_) {
+ 		s.sum_ = RGB<uint64_t>({ 0, 0, 0 });
++		s.awbSum = RGB<uint64_t>({ 0, 0, 0 });
++		s.awbPixelCount = 0;
+ 		s.yHistogram.fill(0);
+ 		s.afContrast = 0;
+ 		s.afSampleCount = 0;
++		s.afMeanSum = 0;
+ 	}
+ }
+ 
+@@ -434,13 +461,19 @@
+ 
+ 	if (valid) {
+ 		sharedStats_->sum_ = RGB<uint64_t>({ 0, 0, 0 });
++		sharedStats_->awbSum = RGB<uint64_t>({ 0, 0, 0 });
++		sharedStats_->awbPixelCount = 0;
+ 		sharedStats_->yHistogram.fill(0);
+ 		sharedStats_->afContrast = 0;
+ 		sharedStats_->afSampleCount = 0;
++		sharedStats_->afMeanSum = 0;
+ 		for (const auto &s : stats_) {
+ 			sharedStats_->sum_ += s.sum_;
++			sharedStats_->awbSum += s.awbSum;
++			sharedStats_->awbPixelCount += s.awbPixelCount;
+ 			sharedStats_->afContrast += s.afContrast;
+ 			sharedStats_->afSampleCount += s.afSampleCount;
++			sharedStats_->afMeanSum += s.afMeanSum;
+ 			for (unsigned int j = 0; j < SwIspStats::kYHistogramSize; j++)
+ 				sharedStats_->yHistogram[j] += s.yHistogram[j];
+ 		}
+@@ -619,7 +652,9 @@
+ 		/* linePointers[0] is not used by any stats0_ functions */
+ 		linePointers[1] = src;
+ 		linePointers[2] = src + stride_;
+-		(this->*stats0_)(linePointers, stats_[0]);
++		const bool afRow = (y >= window_.height / 4 &&
++				    y < (window_.height * 3) / 4);
++		(this->*stats0_)(linePointers, stats_[0], afRow);
+ 		src += stride_ * 2;
+ 	}
+ }
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -343,7 +343,7 @@
+ 	 * Don't pass x,y from window_ since process() already adjusts for it.
+ 	 * But crop the window to 2/3 of its width and height for speedup.
+ 	 */
+-	stats_->setWindow(Rectangle(window_.size()));
++	stats_->setWindow(window_);
+ 
+ 	inputBufferCount_ = inputCfg.bufferCount;
+ 	outputBufferCount_ = outputCfg.bufferCount;
+--- a/src/ipa/simple/algorithms/awb.h
++++ b/src/ipa/simple/algorithms/awb.h
+@@ -29,6 +29,11 @@
+ 		     IPAFrameContext &frameContext,
+ 		     const SwIspStats *stats,
+ 		     ControlList &metadata) override;
++
++private:
++	bool initialized_ = false;
++	RGB<float> smoothedGains_{ { 1.65f, 1.0f, 1.55f } };
++	float smoothedTempK_ = 5000.0f;
+ };
+ 
+ } /* namespace ipa::soft::algorithms */
+--- a/src/ipa/simple/algorithms/awb.cpp
++++ b/src/ipa/simple/algorithms/awb.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include "awb.h"
+ 
++#include <algorithm>
++#include <cmath>
+ #include <numeric>
+ #include <stdint.h>
+ 
+@@ -26,8 +28,12 @@
+ int Awb::configure(IPAContext &context,
+ 		   [[maybe_unused]] const IPAConfigInfo &configInfo)
+ {
+-	auto &gains = context.activeState.awb.gains;
+-	gains = { { 1.0, 1.0, 1.0 } };
++	initialized_ = false;
++	smoothedGains_ = { { 1.65f, 1.0f, 1.55f } };
++	smoothedTempK_ = 5000.0f;
++
++	context.activeState.awb.gains = smoothedGains_;
++	context.activeState.awb.temperatureK = 5000;
+ 
+ 	return 0;
+ }
+@@ -49,7 +55,6 @@
+ 		  const SwIspStats *stats,
+ 		  ControlList &metadata)
+ {
+-	const SwIspStats::Histogram &histogram = stats->yHistogram;
+ 	const uint8_t blackLevel = context.activeState.blc.level;
+ 
+ 	metadata.set(controls::ColourGains, { frameContext.gains.r(),
+@@ -58,39 +63,46 @@
+ 	if (!stats->valid)
+ 		return;
+ 
+-	/*
+-	 * Black level must be subtracted to get the correct AWB ratios, they
+-	 * would be off if they were computed from the whole brightness range
+-	 * rather than from the sensor range.
+-	 */
+-	const uint64_t nPixels = std::accumulate(
+-		histogram.begin(), histogram.end(), uint64_t(0));
+-	const uint64_t offset = blackLevel * nPixels;
+-	const uint64_t minValid = 1;
+-	/*
+-	 * Make sure the sums are at least minValid, while preventing unsigned
+-	 * integer underflow.
+-	 */
+-	const RGB<uint64_t> sum = stats->sum_.max(offset + minValid) - offset;
+-
+-	/*
+-	 * Calculate red and blue gains for AWB.
+-	 * Clamp max gain at 4.0, this also avoids 0 division.
+-	 */
+-	auto &gains = context.activeState.awb.gains;
+-	gains = { {
+-		sum.r() <= sum.g() / 4 ? 4.0f : static_cast<float>(sum.g()) / sum.r(),
+-		1.0,
+-		sum.b() <= sum.g() / 4 ? 4.0f : static_cast<float>(sum.g()) / sum.b(),
+-	} };
+-
+-	RGB<double> rgbGains{ { 1 / gains.r(), 1 / gains.g(), 1 / gains.b() } };
+-	context.activeState.awb.temperatureK = estimateCCT(rgbGains);
++	if (stats->awbPixelCount >= 256) {
++		const uint64_t offset = static_cast<uint64_t>(blackLevel) * stats->awbPixelCount;
++		const RGB<uint64_t> sum = stats->awbSum.max(offset + 1) - offset;
++
++		const float gainR = std::clamp(static_cast<float>(sum.g()) / sum.r(), 1.15f, 2.60f);
++		const float gainB = std::clamp(static_cast<float>(sum.g()) / sum.b(), 1.10f, 2.80f);
++		const RGB<float> targetGains{ { gainR, 1.0f, gainB } };
++
++		RGB<double> rgbGains{ { 1.0 / gainR, 1.0, 1.0 / gainB } };
++		const uint32_t rawCct = estimateCCT(rgbGains);
++		float cct = smoothedTempK_;
++		if (rawCct >= 1500 && rawCct <= 15000)
++			cct = std::clamp(static_cast<float>(rawCct), 2400.0f, 6800.0f);
++
++		if (!initialized_) {
++			smoothedGains_ = targetGains;
++			smoothedTempK_ = cct;
++			initialized_ = true;
++		} else {
++			constexpr float kAlpha = 0.12f;
++			constexpr float kDeadband = 0.015f;
++			if (std::fabs(targetGains.r() - smoothedGains_.r()) > kDeadband)
++				smoothedGains_.r() = smoothedGains_.r() * (1.0f - kAlpha) +
++						     targetGains.r() * kAlpha;
++			if (std::fabs(targetGains.b() - smoothedGains_.b()) > kDeadband)
++				smoothedGains_.b() = smoothedGains_.b() * (1.0f - kAlpha) +
++						     targetGains.b() * kAlpha;
++			smoothedTempK_ = smoothedTempK_ * (1.0f - kAlpha) + cct * kAlpha;
++		}
++	}
++
++	context.activeState.awb.gains = smoothedGains_;
++	context.activeState.awb.temperatureK =
++		static_cast<unsigned int>(std::lround(smoothedTempK_));
+ 	metadata.set(controls::ColourTemperature, context.activeState.awb.temperatureK);
+ 
+ 	LOG(IPASoftAwb, Debug)
+-		<< "gain R/B: " << gains << "; temperature: "
+-		<< context.activeState.awb.temperatureK;
++		<< "gain R/B: " << smoothedGains_ << "; temperature: "
++		<< context.activeState.awb.temperatureK
++		<< "; awbPixels: " << stats->awbPixelCount;
+ }
+ 
+ REGISTER_IPA_ALGORITHM(Awb, "Awb")
+--- a/src/ipa/simple/algorithms/ccm.cpp
++++ b/src/ipa/simple/algorithms/ccm.cpp
+@@ -17,7 +17,7 @@
+ 
+ namespace {
+ 
+-constexpr unsigned int kTemperatureThreshold = 100;
++constexpr unsigned int kTemperatureThreshold = 250;
+ 
+ }
+ 
+--- a/src/ipa/simple/algorithms/af.h
++++ b/src/ipa/simple/algorithms/af.h
+@@ -52,7 +52,7 @@
+ 	int32_t defaultPos_ = 253;
+ 	int32_t coarseStep_ = 64;
+ 	int32_t fineStep_ = 16;
+-	int32_t settleFrames_ = 1;
++	int32_t settleFrames_ = 0;
+ 	float retriggerDropRatio_ = 0.20f;
+ 
+ 	int32_t mode_ = 2; /* controls::AfModeContinuous */
+@@ -69,6 +69,8 @@
+ 	int32_t settleCount_ = 0;
+ 	int32_t warmupCount_ = 0;
+ 	int32_t dropCount_ = 0;
++	int32_t sceneChangeCount_ = 0;
++	int32_t lowFomRecoveryCount_ = 0;
+ 	int32_t lastFomInt_ = 0;
+ };
+ 
+--- a/src/ipa/simple/algorithms/af.cpp
++++ b/src/ipa/simple/algorithms/af.cpp
+@@ -21,8 +21,9 @@
+ namespace ipa::soft::algorithms {
+ 
+ static constexpr float kMaxDiopters = 10.0f;
+-static constexpr int32_t kWarmupStatsFrames = 2;
+-static constexpr int32_t kRetriggerFrames = 5;
++static constexpr int32_t kWarmupStatsFrames = 4;
++static constexpr int32_t kRetriggerFrames = 3;
++static constexpr double kLowFomThreshold = 0.002;
+ 
+ float Af::positionToDiopters(int32_t position) const
+ {
+@@ -51,6 +52,8 @@
+ 	bestFom_ = 0.0;
+ 	settleCount_ = 0;
+ 	dropCount_ = 0;
++	sceneChangeCount_ = 0;
++	lowFomRecoveryCount_ = 0;
+ }
+ 
+ int Af::init(IPAContext &context, const ValueNode &tuningData)
+@@ -70,7 +73,7 @@
+ 	defaultPos_ = std::clamp(tuningData["defaultPosition"].get<int32_t>(hwDef), minPos_, maxPos_);
+ 	coarseStep_ = std::max<int32_t>(1, tuningData["coarseStep"].get<int32_t>(64));
+ 	fineStep_ = std::max<int32_t>(1, tuningData["fineStep"].get<int32_t>(16));
+-	settleFrames_ = std::max<int32_t>(0, tuningData["settleFrames"].get<int32_t>(1));
++	settleFrames_ = std::max<int32_t>(0, tuningData["settleFrames"].get<int32_t>(0));
+ 	retriggerDropRatio_ = std::clamp(
+ 		tuningData["retriggerDropRatio"].get<float>(0.20f), 0.05f, 0.80f);
+ 
+@@ -104,6 +107,8 @@
+ 	settleCount_ = 0;
+ 	warmupCount_ = 0;
+ 	dropCount_ = 0;
++	sceneChangeCount_ = 0;
++	lowFomRecoveryCount_ = 0;
+ 	lastFomInt_ = 0;
+ 	phase_ = Phase::Warmup;
+ 	state_ = controls::AfStateScanning;
+@@ -151,7 +156,7 @@
+ 	}
+ }
+ 
+-void Af::process([[maybe_unused]] IPAContext &context,
++void Af::process(IPAContext &context,
+ 		 [[maybe_unused]] const uint32_t frame,
+ 		 IPAFrameContext &frameContext,
+ 		 const SwIspStats *stats,
+@@ -165,10 +170,14 @@
+ 		for (uint32_t c : stats->yHistogram)
+ 			histCount += c;
+ 		double meanG = histCount ? (static_cast<double>(stats->sum_.g()) / histCount) : 0.0;
++		double roiMeanG = stats->afSampleCount
++					  ? (static_cast<double>(stats->afMeanSum) / (stats->afSampleCount + 2))
++					  : meanG;
++		double roiSignal = std::max(roiMeanG - context.activeState.blc.level, 1.0);
+ 		double rawVar = stats->afSampleCount
+ 					? (static_cast<double>(stats->afContrast) / stats->afSampleCount)
+ 					: 0.0;
+-		double fom = rawVar / (meanG * meanG + 16.0);
++		double fom = rawVar / (roiSignal * roiSignal + 64.0);
+ 		lastFomInt_ = static_cast<int32_t>(std::clamp(fom * 10000.0, 0.0, 1e9));
+ 
+ 		switch (phase_) {
+@@ -212,8 +221,10 @@
+ 			if (scanPos_ >= fineMax_) {
+ 				currentPos_ = bestPos_;
+ 				lockedFom_ = bestFom_;
+-				lockedMeanG_ = meanG;
++				lockedMeanG_ = roiMeanG;
+ 				dropCount_ = 0;
++				sceneChangeCount_ = 0;
++				lowFomRecoveryCount_ = 0;
+ 				phase_ = Phase::Locked;
+ 				state_ = controls::AfStateFocused;
+ 				LOG(IPASoftAf, Debug)
+@@ -228,16 +239,43 @@
+ 
+ 		case Phase::Locked:
+ 			if (mode_ == controls::AfModeContinuous) {
+-				if (meanG > 10.0 && lockedMeanG_ > 10.0 &&
+-				    std::abs(meanG - lockedMeanG_) < 0.25 * lockedMeanG_ &&
+-				    fom < lockedFom_ * (1.0 - retriggerDropRatio_)) {
++				const bool brightnessJump =
++					std::abs(roiMeanG - lockedMeanG_) > std::max(8.0, 0.30 * lockedMeanG_);
++				const bool fomDrop =
++					lockedFom_ > 0.0 && fom < lockedFom_ * (1.0 - retriggerDropRatio_);
++				const bool lowFomRecovery =
++					lockedFom_ < kLowFomThreshold && roiMeanG > 25.0;
++
++				if (brightnessJump) {
++					dropCount_ = 0;
++					lowFomRecoveryCount_ = 0;
++					if (++sceneChangeCount_ >= kRetriggerFrames) {
++						sceneChangeCount_ = 0;
++						warmupCount_ = 0;
++						phase_ = Phase::Warmup;
++						state_ = controls::AfStateScanning;
++					}
++				} else if (lowFomRecovery) {
++					dropCount_ = 0;
++					sceneChangeCount_ = 0;
++					if (++lowFomRecoveryCount_ >= kRetriggerFrames) {
++						lowFomRecoveryCount_ = 0;
++						warmupCount_ = 0;
++						phase_ = Phase::Warmup;
++						state_ = controls::AfStateScanning;
++					}
++				} else if (fomDrop) {
++					sceneChangeCount_ = 0;
++					lowFomRecoveryCount_ = 0;
+ 					if (++dropCount_ >= kRetriggerFrames)
+ 						startScan();
+ 				} else {
+ 					dropCount_ = 0;
+-					lockedMeanG_ = lockedMeanG_ * 0.8 + meanG * 0.2;
++					sceneChangeCount_ = 0;
++					lowFomRecoveryCount_ = 0;
++					lockedMeanG_ = lockedMeanG_ * 0.9 + roiMeanG * 0.1;
+ 					if (fom > lockedFom_)
+-						lockedFom_ = fom;
++						lockedFom_ = lockedFom_ * 0.8 + fom * 0.2;
+ 				}
+ 			}
+ 			break;
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <iterator>
+ #include <list>
+ #include <map>
+@@ -801,8 +802,7 @@
+ 				if (link == sinkLink)
+ 					continue;
+ 
+-				if ((link->flags() & MEDIA_LNK_FL_ENABLED) &&
+-				    !(link->flags() & MEDIA_LNK_FL_IMMUTABLE)) {
++				if (!(link->flags() & MEDIA_LNK_FL_IMMUTABLE)) {
+ 					ret = link->setEnabled(false);
+ 					if (ret < 0)
+ 						return ret;
+@@ -810,11 +810,9 @@
+ 			}
+ 		}
+ 
+-		if (!(sinkLink->flags() & MEDIA_LNK_FL_ENABLED)) {
+-			ret = sinkLink->setEnabled(true);
+-			if (ret < 0)
+-				return ret;
+-		}
++		ret = sinkLink->setEnabled(true);
++		if (ret < 0)
++			return ret;
+ 
+ 		sinkLink = e.sourceLink;
+ 	}
+@@ -1539,6 +1537,45 @@
+ 	if (ret < 0)
+ 		return ret;
+ 
++	/*
++	 * Extend VBLANK to target ~30 fps when a high-speed sensor mode (e.g.
++	 * OV13B10 2080x1170 60 fps) limits max exposure below 30 ms and starves
++	 * indoor scenes.
++	 */
++	{
++		IPACameraSensorInfo sensorInfo;
++		if (data->sensor_->sensorInfo(&sensorInfo) == 0 &&
++		    sensorInfo.pixelRate > 0 && sensorInfo.minLineLength > 0) {
++			const ControlInfoMap &sensorCtrls = data->sensor_->controls();
++			auto it = sensorCtrls.find(V4L2_CID_VBLANK);
++			if (it != sensorCtrls.end()) {
++				const ControlInfo &vblankInfo = it->second;
++				const double lineDurationNs =
++					(static_cast<double>(sensorInfo.minLineLength) * 1e9) /
++					sensorInfo.pixelRate;
++				const double defaultFrameLines =
++					sensorInfo.outputSize.height + vblankInfo.def().get<int32_t>();
++				if (defaultFrameLines * lineDurationNs < 30e6) {
++					const int32_t targetLines =
++						static_cast<int32_t>(std::lround(33.333333e6 / lineDurationNs));
++					const int32_t targetVblank = std::clamp(
++						targetLines - static_cast<int32_t>(sensorInfo.outputSize.height),
++						vblankInfo.min().get<int32_t>(),
++						vblankInfo.max().get<int32_t>());
++					ControlList vblankCtrls(sensorCtrls);
++					vblankCtrls.set(V4L2_CID_VBLANK, targetVblank);
++					if (data->sensor_->setControls(&vblankCtrls) == 0) {
++						data->sensor_->device()->updateControlInfo();
++						LOG(SimplePipeline, Info)
++							<< "Extended VBLANK to " << targetVblank
++							<< " (target ~30 fps) for "
++							<< sensorInfo.outputSize;
++					}
++				}
++			}
++		}
++	}
++
+ 	/* Configure the video node, taking into account any Bayer pattern change. */
+ 	V4L2PixelFormat videoFormat;
+ 	if (format.code == pipeConfig->code) {

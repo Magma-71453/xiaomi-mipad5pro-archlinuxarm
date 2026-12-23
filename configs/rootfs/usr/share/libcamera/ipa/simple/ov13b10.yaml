@@ -2,8 +2,8 @@
 # Xiaomi Mi Pad 5 Pro (xiaomi-elish) rear OV13B10 Simple/SoftISP tuning profile.
 # Sets the OmniVision 10-bit 64-LSB hardware black-level pedestal scaled to
 # libcamera's 16-bit normalized range (64 << 6 = 4096) so SoftISP stops
-# guessing BLC from dark histogram tails (bug.md B-202).  CCM remains disabled
-# until ColorChecker measurements exist for this module.
+# guessing BLC from dark histogram tails (bug.md B-202), and applies the
+# stock HyperOS 1 Chromatix7 cc13_ipe 3x3 CCM table (Ofilm OV13B10).
 %YAML 1.1
 ---
 version: 1
@@ -11,6 +11,36 @@ algorithms:
   - BlackLevel:
       blackLevel: 4096
   - Awb:
+  - Ccm:
+      ccms:
+        - ct: 2450
+          ccm: [ 1.5101, -0.4537, -0.0564,
+                -0.1819,  1.2587, -0.0768,
+                -0.1739, -0.5580,  1.7319 ]
+        - ct: 2900
+          ccm: [ 1.4629, -0.4840,  0.0211,
+                -0.1679,  1.2104, -0.0425,
+                -0.0811, -0.5837,  1.6648 ]
+        - ct: 3900
+          ccm: [ 1.4688, -0.6563,  0.1875,
+                -0.1431,  1.1495, -0.0064,
+                -0.0228, -0.5550,  1.5778 ]
+        - ct: 5000
+          ccm: [ 1.5235, -0.5773,  0.0538,
+                -0.1324,  1.1835, -0.0511,
+                -0.0271, -0.3681,  1.3952 ]
+        - ct: 5800
+          ccm: [ 1.6167, -0.6157, -0.0010,
+                -0.1985,  1.4528, -0.2543,
+                -0.0257, -0.5029,  1.5286 ]
   - Adjust:
   - Agc:
+  - Af:
+      minPosition: 180
+      maxPosition: 760
+      defaultPosition: 271
+      coarseStep: 48
+      fineStep: 12
+      settleFrames: 0
+      retriggerDropRatio: 0.20
 ...

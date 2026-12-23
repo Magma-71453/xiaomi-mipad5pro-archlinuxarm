@@ -1,0 +1,151 @@
+# Local rebuild of libcamera 0.7.2 for xiaomi-elish:
+#   - 0001: OV13B10/OV8856 CameraSensorHelper (1/128 linear gain, 4096 BLC)
+#           and CameraSensorProperties (1120 nm pixel size, exposure delays).
+#   - 0002: SimplePipeline + SoftISP CameraLens wiring (with lazy open/close
+#           so vreg_l4p powers off when idle) and central-region Contrast-AF
+#           (AfModeContinuous/Auto/Manual, FocusFoM, LensPosition metadata).
+#   - 0003: SoftISP AWB temporal smoothing & valid-pixel gating, CCM hysteresis,
+#           centered DebayerEGL stats window, noise-immune 50%x50% AF ROI &
+#           scene-change retrigger, ~30 fps VBLANK floor for high-speed sensor
+#           modes, and cross-process /dev/media0 link refresh.
+#   - 0004: 5x5 Malvar-He-Cutler demosaic + noise-gated sharpening, 1:1 center
+#           crop in DebayerEGL, 2-px intra-quad RAW10P AF gradient, silent
+#           slew-limited local-first/bidirectional CAF, and highlight AGC.
+#
+# Built as a single split package so libcamera.so.0.7.2 and ipa_soft_simple.so
+# share the same signing key (no forced IPA isolation overhead).
+
+pkgbase=libcamera
+pkgname=('libcamera' 'libcamera-ipa')
+pkgver=0.7.2
+pkgrel=7
+pkgdesc="A complex camera support library for Linux, Android, and ChromeOS (elish OV13B10/OV8856 + Contrast-AF)"
+url="https://libcamera.org/"
+arch=(aarch64)
+license=(
+    'Apache-2.0'
+    'CC0-1.0'
+    'GPL-2.0-only WITH Linux-syscall-note'
+    'GPL-2.0-or-later'
+    'LGPL-2.1-or-later'
+    'GPL-2.0-or-later WITH Linux-syscall-note OR BSD-3-Clause'
+    'GPL-2.0-or-later WITH Linux-syscall-note OR MIT'
+)
+options=('!debug' '!strip')
+makedepends=(
+    glib2
+    gnutls
+    libelf
+    libglvnd
+    libjpeg-turbo
+    libpisp
+    libunwind
+    libyaml
+    libyuv
+    meson
+    ninja
+    openssl
+    python-jinja
+    python-ply
+    python-yaml
+    systemd-libs
+)
+source=(
+    "libcamera-v${pkgver}.tar.bz2"
+    "0001-ov13b10-ov8856-sensor-helper-and-properties.patch"
+    "0002-simple-softisp-lens-and-contrast-af.patch"
+    "0003-softisp-awb-stability-af-and-media-links.patch"
+    "0004-softisp-malvar-demosaic-silent-af-and-highlight-agc.patch"
+)
+sha256sums=(
+    '6f35dd479dd634a1ec50852fa9716c9da81a6c07af93bbf2990f7bbd829f0dfd'
+    '77047b7acc8420190b9d29e14598e8779b9f68664e868922b9b17267477f20e6'
+    '0a0daa2e12754100e6ff1409d3b00d6430df532793f495f170475aba23404258'
+    '0ed6cd93cd6d743637b725051f216cab2583662db87dd6626e0caa7e21ca6994'
+    'cd345b0ee491fe1327a2aa7b4711349ca72192b6e94f08f66975735b94539002'
+)
+
+prepare() {
+    cd "libcamera-v${pkgver}"
+    patch -Np1 -i "$srcdir/0001-ov13b10-ov8856-sensor-helper-and-properties.patch"
+    patch -Np1 -i "$srcdir/0002-simple-softisp-lens-and-contrast-af.patch"
+    patch -Np1 -i "$srcdir/0003-softisp-awb-stability-af-and-media-links.patch"
+    patch -Np1 -i "$srcdir/0004-softisp-malvar-demosaic-silent-af-and-highlight-agc.patch"
+}
+
+build() {
+    cd "libcamera-v${pkgver}"
+    meson setup build \
+        --prefix=/usr \
+        --libdir=/usr/lib \
+        --libexecdir=/usr/lib \
+        --buildtype=release \
+        -D android=disabled \
+        -D cam=disabled \
+        -D documentation=disabled \
+        -D gstreamer=disabled \
+        -D lc-compliance=disabled \
+        -D pipelines=simple,uvcvideo,vimc,virtual \
+        -D ipas=simple,vimc \
+        -D pycamera=disabled \
+        -D qcam=disabled \
+        -D rpi-awb-nn=disabled \
+        -D softisp-gpu=enabled \
+        -D test=false \
+        -D tracing=disabled \
+        -D udev=enabled \
+        -D v4l2=enabled
+    ninja -C build
+}
+
+package_libcamera() {
+    depends=(
+        glibc
+        gnutls
+        "libcamera-ipa=${pkgver}-${pkgrel}"
+        libelf
+        libgcc
+        libglvnd
+        libstdc++
+        libunwind
+        libyaml
+        libyuv
+        sh
+        systemd-libs
+        'libudev.so=1-64'
+        libpisp
+    )
+    provides=('libcamera.so=0.7-64' 'libcamera-base.so=0.7-64')
+    optdepends=(
+        'gst-plugin-libcamera: GStreamer plugin'
+        'libcamera-docs: for documentation'
+        'libcamera-tools: for applications'
+    )
+
+    DESTDIR="$pkgdir" ninja -C "libcamera-v${pkgver}/build" install
+
+    # Move signed IPA modules, proxies, and v4l2-compat layer to libcamera-ipa.
+    rm -rf "$srcdir/_ipa_stage"
+    install -d "$srcdir/_ipa_stage/usr/lib"
+    mv "$pkgdir/usr/lib/libcamera" "$srcdir/_ipa_stage/usr/lib/libcamera"
+
+    # Keep elish SoftISP tuning profiles owned by configs/rootfs, and let
+    # libcamera-tools own /usr/bin/libcamera-bug-report.
+    rm -f "$pkgdir/usr/bin/libcamera-bug-report" \
+          "$pkgdir/usr/share/libcamera/ipa/simple/ov13b10.yaml" \
+          "$pkgdir/usr/share/libcamera/ipa/simple/ov8856.yaml"
+}
+
+package_libcamera-ipa() {
+    pkgdesc="A complex camera support library for Linux, Android, and ChromeOS - signed IPA (elish)"
+    depends=(
+        glibc
+        "libcamera=${pkgver}-${pkgrel}"
+        'libcamera.so=0.7-64'
+        'libcamera-base.so=0.7-64'
+        libgcc
+        libstdc++
+    )
+
+    cp -a "$srcdir/_ipa_stage/." "$pkgdir/"
+}

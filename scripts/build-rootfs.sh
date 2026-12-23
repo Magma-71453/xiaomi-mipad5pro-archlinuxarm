@@ -1880,7 +1880,7 @@ with open(conf, "r", encoding="utf-8") as fh:
 
 # Drop ONLY the locally built packages IgnorePkg line; keep the kernel guards.
 local_pkg_names = (
-    r"(?:libssc|iio-sensor-proxy|libgtop|libfprint|pipewire-pulse|wireplumber|libpulse)"
+    r"(?:libssc|iio-sensor-proxy|libgtop|libfprint|pipewire-pulse|wireplumber|libpulse|libcamera|libcamera-ipa)"
 )
 ignore_re = re.compile(
     r"^\s*IgnorePkg\s*=\s*" + local_pkg_names +

@@ -26,7 +26,7 @@ install -m0644 "$REPO_ROOT/configs/makepkg/90-elish.conf" \
 pkgs=("$@")
 [ ${#pkgs[@]} -gt 0 ] || pkgs=(libssc iio-sensor-proxy libgtop elish-charge-control \
     qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse \
-    wireplumber libpulse elish-airoha-gnss elish-display-color)
+    wireplumber libpulse elish-airoha-gnss elish-display-color libcamera)
 
 # Stage the official Arch package that a local rebuild replaces (only the
 # patched shared objects are replaced; metadata and file lists stay identical).
@@ -57,6 +57,14 @@ fetch_source() {
         libgtop)
             tarball="$work/libgtop-$pkgver.tar.xz"
             url="https://download.gnome.org/sources/libgtop/${pkgver%.*}/libgtop-$pkgver.tar.xz"
+            ;;
+        libcamera)
+            tarball="$work/libcamera-v$pkgver.tar.bz2"
+            if [ -f "$REPO_ROOT/.build/src/libcamera-v$pkgver.tar.bz2" ]; then
+                cp -- "$REPO_ROOT/.build/src/libcamera-v$pkgver.tar.bz2" "$tarball"
+                return 0
+            fi
+            url="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$pkgver/libcamera-v$pkgver.tar.bz2"
             ;;
         mesa-turnip-git)
             # The Mesa commit is not pkgver: read the full SHA pinned in the PKGBUILD.
@@ -154,8 +162,14 @@ exec /usr/bin/su -s /bin/bash builder -c "cd /tmp/localpkg-$name && makepkg -f -
             *-debug-*.pkg.tar.*) continue ;;
         esac
         cp "$f" "$OUT/"
-        built="$OUT/$(basename "$f")"
+        if [ -z "$built" ]; then
+            built="$OUT/$(basename "$f")"
+        fi
     done
+    # For split packages (e.g. libcamera + libcamera-ipa), bind .source-<name>
+    # to the primary <name> artifact rather than whichever sibling sorts last.
+    primary=$(local_pkg_file "$OUT" "$name" | sort -V | tail -1 || true)
+    [ -n "$primary" ] && built="$primary"
     [ -n "$built" ] || { echo "error: makepkg produced no package for $name" >&2; exit 1; }
     echo "built: $(basename "$built")"
     # Provenance for the cache, binding the bytes to the sources: build-rootfs.sh

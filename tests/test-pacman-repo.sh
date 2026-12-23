@@ -16,7 +16,7 @@ REPO=$(cd "$HERE/.." && pwd)
 PUB="$REPO/scripts/publish-pacman-repo.sh"
 ROOTFS="$REPO/scripts/build-rootfs.sh"
 STATIC_CONF="$REPO/configs/rootfs/etc/pacman.conf"
-LOCAL_IGNORE_LINE="IgnorePkg = libssc iio-sensor-proxy libgtop libfprint pipewire-pulse wireplumber libpulse"
+LOCAL_IGNORE_LINE="IgnorePkg = libssc iio-sensor-proxy libgtop libfprint pipewire-pulse wireplumber libpulse libcamera libcamera-ipa"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/elish-pacman-repo.XXXXXX")
 export GNUPGHOME="$WORK/gnupg"
 mkdir -p "$GNUPGHOME"

@@ -1,0 +1,837 @@
+--- a/src/libcamera/software_isp/debayer_egl.h
++++ b/src/libcamera/software_isp/debayer_egl.h
+@@ -113,6 +113,7 @@
+ 
+ 	Size nativeOutputSize_;
+ 	Rectangle window_;
++	GLfloat tcoordinates_[4][2];
+ 	std::unique_ptr<SwStatsCpu> stats_;
+ 	eGL egl_;
+ 	uint32_t width_;
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -401,36 +401,60 @@
+ 	GLfloat firstRed[] = { firstRed_x_, firstRed_y_ };
+ 	GLfloat imgSize[] = { (GLfloat)width_,
+ 			      (GLfloat)height_ };
+-	GLfloat Step[] = { static_cast<float>(bytesPerPixel_) / (inputConfig_.stride - 1),
+-			   1.0f / (height_ - 1) };
++	const bool isPacked =
++		BayerFormat::fromPixelFormat(inputPixelFormat_).packing ==
++		BayerFormat::Packing::CSI2;
++	GLfloat Step[] = {
++		isPacked ? (1.0f / inputConfig_.stride)
++			 : (static_cast<float>(bytesPerPixel_) / (inputConfig_.stride - 1)),
++		isPacked ? (1.0f / height_)
++			 : (1.0f / (height_ - 1))
++	};
+ 	GLfloat Stride = (GLfloat)width_ / (shaderStridePixels_ / bytesPerPixel_);
+-	/*
+-	 * Scale the output size from the native size the algorithm produces for
+-	 * the input size. Keep the aspect ratio and prefer cropping over black
+-	 * bars.
+-	 */
+-	GLfloat scale = std::max((GLfloat)outputSize_.width / nativeOutputSize_.width,
+-				 (GLfloat)outputSize_.height / nativeOutputSize_.height);
+-	GLfloat trans = -(1.0f - scale);
+ 	GLfloat projMatrix[] = {
+-		scale, 0, 0, 0,
+-		0, scale, 0, 0,
+-		0, 0, 1, 0,
+-		trans, trans, 0, 1
++		1.0f, 0.0f, 0.0f, 0.0f,
++		0.0f, 1.0f, 0.0f, 0.0f,
++		0.0f, 0.0f, 1.0f, 0.0f,
++		0.0f, 0.0f, 0.0f, 1.0f
+ 	};
+-	/* Static const coordinates */
++	/* Static const vertex coordinates */
+ 	static const GLfloat vcoordinates[4][2] = {
+ 		{ -1.0f, -1.0f },
+ 		{ -1.0f, +1.0f },
+ 		{ +1.0f, +1.0f },
+ 		{ +1.0f, -1.0f },
+ 	};
+-	static const GLfloat tcoordinates[4][2] = {
+-		{ 0.0f, 0.0f },
+-		{ 0.0f, 1.0f },
+-		{ 1.0f, 1.0f },
+-		{ 1.0f, 0.0f },
+-	};
++
++	GLfloat u0, u1, v0, v1;
++	if (outputSize_.width * 100 >= nativeOutputSize_.width * 85 &&
++	    outputSize_.height * 100 >= nativeOutputSize_.height * 85) {
++		/* Exact 1:1 center crop avoids nearest-neighbor pixel dropping */
++		u0 = (GLfloat)window_.x / width_;
++		u1 = (GLfloat)(window_.x + outputSize_.width) / width_;
++		v0 = (GLfloat)window_.y / height_;
++		v1 = (GLfloat)(window_.y + outputSize_.height) / height_;
++	} else {
++		/* Centered aspect-preserving crop */
++		const GLfloat inAspect = (GLfloat)width_ / height_;
++		const GLfloat outAspect = (GLfloat)outputSize_.width / outputSize_.height;
++		if (outAspect > inAspect) {
++			u0 = 0.0f;
++			u1 = 1.0f;
++			const GLfloat cropH = (GLfloat)width_ / outAspect;
++			v0 = 0.5f * ((GLfloat)height_ - cropH) / height_;
++			v1 = 1.0f - v0;
++		} else {
++			v0 = 0.0f;
++			v1 = 1.0f;
++			const GLfloat cropW = (GLfloat)height_ * outAspect;
++			u0 = 0.5f * ((GLfloat)width_ - cropW) / width_;
++			u1 = 1.0f - u0;
++		}
++	}
++	tcoordinates_[0][0] = u0; tcoordinates_[0][1] = v0;
++	tcoordinates_[1][0] = u0; tcoordinates_[1][1] = v1;
++	tcoordinates_[2][0] = u1; tcoordinates_[2][1] = v1;
++	tcoordinates_[3][0] = u1; tcoordinates_[3][1] = v0;
+ 
+ 	/* vertexIn - bayer_8.vert */
+ 	glEnableVertexAttribArray(attributeVertex_);
+@@ -440,7 +464,7 @@
+ 	/* textureIn - bayer_8.vert */
+ 	glEnableVertexAttribArray(attributeTexture_);
+ 	glVertexAttribPointer(attributeTexture_, 2, GL_FLOAT, GL_TRUE,
+-			      2 * sizeof(GLfloat), tcoordinates);
++			      2 * sizeof(GLfloat), tcoordinates_);
+ 
+ 	/*
+ 	 * Set the sampler2D to the respective texture unit for each texutre
+@@ -607,7 +631,7 @@
+ 	egl_.attachTextureToFBO(*eglImageOut);
+ 	setShaderVariableValues(*eglImageIn, params);
+ 
+-	glViewport(0, 0, width_, height_);
++	glViewport(0, 0, outputSize_.width, outputSize_.height);
+ 	glClear(GL_COLOR_BUFFER_BIT);
+ 	glDrawArrays(GL_TRIANGLE_FAN, 0, DEBAYER_OPENGL_COORDS);
+ 
+--- a/src/libcamera/shaders/bayer_1x_packed.frag
++++ b/src/libcamera/shaders/bayer_1x_packed.frag
+@@ -1,62 +1,19 @@
+ /* SPDX-License-Identifier: BSD-2-Clause */
+ /*
+- * Based on the code from http://jgt.akpeters.com/papers/McGuire08/
+- *
+- * Efficient, High-Quality Bayer Demosaic Filtering on GPUs
+- *
+- * Morgan McGuire
+- *
+- * This paper appears in issue Volume 13, Number 4.
+- * ---------------------------------------------------------
+- * Copyright (c) 2008, Morgan McGuire. All rights reserved.
+- *
+- *
+- * Modified by Linaro Ltd for 10/12-bit packed vs 8-bit raw Bayer format,
+- * and for simpler demosaic algorithm.
+- * Copyright (C) 2020, Linaro
++ * Based on Malvar-He-Cutler (2004) gradient-corrected linear Bayer demosaic.
+  *
+  * bayer_1x_packed.frag - Fragment shader code for raw Bayer 10-bit and 12-bit
+- * packed formats
++ * packed formats with 5x5 Malvar-He-Cutler demosaic and noise-gated sharpening.
+  */
+ 
+ #ifdef GL_ES
+ precision highp float;
+ #endif
+ 
+-/*
+- * These constants are used to select the bytes containing the HS part of
+- * the pixel value:
+- * BPP - bytes per pixel,
+- * THRESHOLD_L = fract(BPP) * 0.5 + 0.02
+- * THRESHOLD_H = 1.0 - fract(BPP) * 1.5 + 0.02
+- * Let X is the x coordinate in the texture measured in bytes (so that the
+- * range is from 0 to (stride_-1)) aligned on the nearest pixel.
+- * E.g. for RAW10P:
+- * -------------+-------------------+-------------------+--
+- *  pixel No    |  0   1    2   3   |  4   5    6   7   | ...
+- * -------------+-------------------+-------------------+--
+- *  byte offset | 0   1   2   3   4 | 5   6   7   8   9 | ...
+- * -------------+-------------------+-------------------+--
+- *      X       | 0.0 1.25 2.5 3.75 | 5.0 6.25 7.5 8.75 | ...
+- * -------------+-------------------+-------------------+--
+- * If fract(X) < THRESHOLD_L then the previous byte contains the LS
+- * bits of the pixel values and needs to be skipped.
+- * If fract(X) > THRESHOLD_H then the next byte contains the LS bits
+- * of the pixel values and needs to be skipped.
+- */
+-#if defined(RAW10P)
+-#define BPP		1.25
+-#define THRESHOLD_L	0.14
+-#define THRESHOLD_H	0.64
+-#elif defined(RAW12P)
+-#define BPP		1.5
+-#define THRESHOLD_L	0.27
+-#define THRESHOLD_H	0.27
+-#else
++#if !defined(RAW10P) && !defined(RAW12P)
+ #error Invalid raw format
+ #endif
+ 
+-
+ varying vec2 textureOut;
+ 
+ /* the texture size in pixels */
+@@ -80,151 +37,81 @@
+ 		return 1.0 - 0.5 * pow((1.0 - value) / 0.5, contrastExp);
+ }
+ 
+-void main(void)
++float fetch_px(float px, float py)
+ {
+-	vec3 rgb;
+-
+-	/*
+-	 * center_bytes holds the coordinates of the MS byte of the pixel
+-	 * being sampled on the [0, stride-1/height-1] range.
+-	 * center_pixel holds the coordinates of the pixel being sampled
+-	 * on the [0, width/height-1] range.
+-	 */
+-	vec2 center_bytes;
+-	vec2 center_pixel;
+-
+-	/*
+-	 * x- and y-positions of the adjacent pixels on the [0, 1] range.
+-	 */
+-	vec2 xcoords;
+-	vec2 ycoords;
+-
+-	/*
+-	 * The coordinates passed to the shader in textureOut may point
+-	 * to a place in between the pixels if the texture format doesn't
+-	 * match the image format. In particular, MIPI packed raw Bayer
+-	 * formats don't have a matching texture format.
+-	 * In this case align the coordinates to the left nearest pixel
+-	 * by hand.
+-	 */
+-	center_pixel = floor(textureOut * tex_size);
+-	center_bytes.y = center_pixel.y;
+-
+-	/*
+-	 * Add a small number (a few mantissa's LSBs) to avoid float
+-	 * representation issues. Maybe paranoic.
+-	 */
+-	center_bytes.x = BPP * center_pixel.x + 0.02;
+-
+-	float fract_x = fract(center_bytes.x);
+-
+-	/*
+-	 * The below floor() call ensures that center_bytes.x points
+-	 * at one of the bytes representing the 8 higher bits of
+-	 * the pixel value, not at the byte containing the LS bits
+-	 * of the group of the pixels.
+-	 */
+-	center_bytes.x = floor(center_bytes.x);
+-	center_bytes *= tex_step;
+-
+-	xcoords = center_bytes.x + vec2(-tex_step.x, tex_step.x);
+-	ycoords = center_bytes.y + vec2(-tex_step.y, tex_step.y);
+-
+-	/*
+-	 * If xcoords[0] points at the byte containing the LS bits
+-	 * of the previous group of the pixels, move xcoords[0] one
+-	 * byte back.
+-	 */
+-	xcoords[0] += (fract_x < THRESHOLD_L) ? -tex_step.x : 0.0;
++	px = clamp(px, 0.0, tex_size.x - 1.0);
++	py = clamp(py, 0.0, tex_size.y - 1.0);
++#if defined(RAW10P)
++	float bx = px + floor(px * 0.25);
++#elif defined(RAW12P)
++	float bx = px + floor(px * 0.5);
++#endif
++	return texture2D(tex_y, vec2((bx + 0.5) * tex_step.x, (py + 0.5) * tex_step.y)).r;
++}
+ 
+-	/*
+-	 * If xcoords[1] points at the byte containing the LS bits
+-	 * of the current group of the pixels, move xcoords[1] one
+-	 * byte forward.
+-	 */
+-	xcoords[1] += (fract_x > THRESHOLD_H) ? tex_step.x : 0.0;
++void main(void)
++{
++	vec2 center_pixel = floor(textureOut * tex_size);
++	float px = center_pixel.x;
++	float py = center_pixel.y;
+ 
+ 	vec2 alternate = mod(center_pixel.xy + tex_bayer_first_red, 2.0);
+ 	bool even_col = alternate.x < 1.0;
+ 	bool even_row = alternate.y < 1.0;
+ 
+-	/*
+-	 * We need to sample the central pixel and the ones with offset
+-	 * of -1 to +1 pixel in both X and Y directions. Let's name these
+-	 * pixels as below, where C is the central pixel:
+-	 *
+-	 *   +----+----+----+----+
+-	 *   | \ x|    |    |    |
+-	 *   |y \ | -1 |  0 | +1 |
+-	 *   +----+----+----+----+
+-	 *   | +1 | D2 | A1 | D3 |
+-	 *   +----+----+----+----+
+-	 *   |  0 | B0 |  C | B1 |
+-	 *   +----+----+----+----+
+-	 *   | -1 | D0 | A0 | D1 |
+-	 *   +----+----+----+----+
+-	 *
+-	 * In the below equations (0,-1).r means "r component of the texel
+-	 * shifted by -tex_step.y from the center_bytes one" etc.
+-	 *
+-	 * In the even row / even column (EE) case the colour values are:
+-	 *   R = C = (0,0).r,
+-	 *   G = (A0 + A1 + B0 + B1) / 4.0 =
+-	 *       ( (0,-1).r + (0,1).r + (-1,0).r + (1,0).r ) / 4.0,
+-	 *   B = (D0 + D1 + D2 + D3) / 4.0 =
+-	 *       ( (-1,-1).r + (1,-1).r + (-1,1).r + (1,1).r ) / 4.0
+-	 *
+-	 * For even row / odd column (EO):
+-	 *   R = (B0 + B1) / 2.0 = ( (-1,0).r + (1,0).r ) / 2.0,
+-	 *   G = C = (0,0).r,
+-	 *   B = (A0 + A1) / 2.0 = ( (0,-1).r + (0,1).r ) / 2.0
+-	 *
+-	 * For odd row / even column (OE):
+-	 *   R = (A0 + A1) / 2.0 = ( (0,-1).r + (0,1).r ) / 2.0,
+-	 *   G = C = (0,0).r,
+-	 *   B = (B0 + B1) / 2.0 = ( (-1,0).r + (1,0).r ) / 2.0
+-	 *
+-	 * For odd row / odd column (OO):
+-	 *   R = (D0 + D1 + D2 + D3) / 4.0 =
+-	 *       ( (-1,-1).r + (1,-1).r + (-1,1).r + (1,1).r ) / 4.0,
+-	 *   G = (A0 + A1 + B0 + B1) / 4.0 =
+-	 *       ( (0,-1).r + (0,1).r + (-1,0).r + (1,0).r ) / 4.0,
+-	 *   B = C = (0,0).r
+-	 */
++	/* 13-tap 5x5 Malvar-He-Cutler pattern */
++	float C  = fetch_px(px, py);
++	float N  = fetch_px(px, py - 1.0);
++	float S  = fetch_px(px, py + 1.0);
++	float W  = fetch_px(px - 1.0, py);
++	float E  = fetch_px(px + 1.0, py);
++	float NW = fetch_px(px - 1.0, py - 1.0);
++	float NE = fetch_px(px + 1.0, py - 1.0);
++	float SW = fetch_px(px - 1.0, py + 1.0);
++	float SE = fetch_px(px + 1.0, py + 1.0);
++	float N2 = fetch_px(px, py - 2.0);
++	float S2 = fetch_px(px, py + 2.0);
++	float W2 = fetch_px(px - 2.0, py);
++	float E2 = fetch_px(px + 2.0, py);
++
++	float cross1 = N + S + W + E;
++	float diag1 = NW + NE + SW + SE;
++	float cross2 = N2 + S2 + W2 + E2;
++
++	float G_at_RB  = (4.0 * C + 2.0 * cross1 - cross2) * 0.125;
++	float RB_at_BR = (6.0 * C + 2.0 * diag1 - 1.5 * cross2) * 0.125;
++	float H_at_G   = (5.0 * C + 4.0 * (W + E) - (diag1 + W2 + E2) + 0.5 * (N2 + S2)) * 0.125;
++	float V_at_G   = (5.0 * C + 4.0 * (N + S) - (diag1 + N2 + S2) + 0.5 * (W2 + E2)) * 0.125;
+ 
+-	/*
+-	 * Fetch the values and precalculate the terms:
+-	 *   patterns.x = (A0 + A1) / 2.0
+-	 *   patterns.y = (B0 + B1) / 2.0
+-	 *   patterns.z = (A0 + A1 + B0 + B1) / 4.0
+-	 *   patterns.w = (D0 + D1 + D2 + D3) / 4.0
+-	 */
+-	#define fetch(x, y) texture2D(tex_y, vec2(x, y)).r
+-
+-	float C = texture2D(tex_y, center_bytes).r;
+-	vec4 patterns = vec4(
+-		fetch(center_bytes.x, ycoords[0]),	/* A0: (0,-1) */
+-		fetch(xcoords[0], center_bytes.y),	/* B0: (-1,0) */
+-		fetch(xcoords[0], ycoords[0]),		/* D0: (-1,-1) */
+-		fetch(xcoords[1], ycoords[0]));		/* D1: (1,-1) */
+-	vec4 temp = vec4(
+-		fetch(center_bytes.x, ycoords[1]),	/* A1: (0,1) */
+-		fetch(xcoords[1], center_bytes.y),	/* B1: (1,0) */
+-		fetch(xcoords[1], ycoords[1]),		/* D3: (1,1) */
+-		fetch(xcoords[0], ycoords[1]));		/* D2: (-1,1) */
+-	patterns = (patterns + temp) * 0.5;
+-		/* .x = (A0 + A1) / 2.0, .y = (B0 + B1) / 2.0 */
+-		/* .z = (D0 + D3) / 2.0, .w = (D1 + D2) / 2.0 */
+-	patterns.w = (patterns.z + patterns.w) * 0.5;
+-	patterns.z = (patterns.x + patterns.y) * 0.5;
+-
+-	rgb = even_col ?
+-		(even_row ?
+-			vec3(C, patterns.zw) :
+-			vec3(patterns.x, C, patterns.y)) :
+-		(even_row ?
+-			vec3(patterns.y, C, patterns.x) :
+-			vec3(patterns.wz, C));
++	vec3 rgb;
++	float g_lap;
++	if (even_col) {
++		if (even_row) {
++			/* R pixel */
++			rgb = vec3(C, G_at_RB, RB_at_BR);
++			g_lap = rgb.g - 0.25 * cross1;
++		} else {
++			/* G pixel on B row */
++			rgb = vec3(V_at_G, C, H_at_G);
++			g_lap = C - 0.25 * diag1;
++		}
++	} else {
++		if (even_row) {
++			/* G pixel on R row */
++			rgb = vec3(H_at_G, C, V_at_G);
++			g_lap = C - 0.25 * diag1;
++		} else {
++			/* B pixel */
++			rgb = vec3(RB_at_BR, G_at_RB, C);
++			g_lap = rgb.g - 0.25 * cross1;
++		}
++	}
++	rgb = max(rgb, vec3(0.0));
++
++	/* Zero-extra-fetch noise-gated subtle luma sharpening */
++	float sharp_mag = max(abs(g_lap) - 0.012, 0.0);
++	float sharp_delta = clamp(sharp_mag, 0.0, 0.20) * sign(g_lap) * 0.35;
++	rgb = max(rgb + vec3(sharp_delta), vec3(0.0));
+ 
+ 	/*
+ 	 * \todo: Black level normalising, AWB and digital gain could be
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -185,9 +185,9 @@
+ 	uint64_t afContrast = 0;                               \
+ 	uint64_t afMeanSum = 0;                                \
+ 	uint32_t afCount = 0;                                  \
+-	int afPrev2G = 0;                                      \
+-	int afPrevG = 0;                                       \
+-	uint8_t afHistCount = 0;                               \
++	[[maybe_unused]] int afPrev2G = 0;                     \
++	[[maybe_unused]] int afPrevG = 0;                      \
++	[[maybe_unused]] uint8_t afHistCount = 0;              \
+ 	unsigned int afIdx = 0;                                \
+ 	const unsigned int afStart = window_.width / 16;       \
+ 	const unsigned int afEnd = (window_.width * 3) / 16;
+@@ -230,6 +230,37 @@
+ 	}                                                                      \
+ 	afIdx++;
+ 
++#define SWSTATS_ACCUMULATE_LINE_STATS_10P(gPair2)                              \
++	sumR += r;                                                             \
++	sumG += g;                                                             \
++	sumB += b;                                                             \
++                                                                               \
++	const unsigned int r8 = static_cast<unsigned int>(r);                  \
++	const unsigned int g8 = static_cast<unsigned int>(g);                  \
++	const unsigned int b8 = static_cast<unsigned int>(b);                  \
++	if (g8 > 22 && r8 < 248 && g8 < 248 && b8 < 248) {                     \
++		awbR += r8;                                                    \
++		awbG += g8;                                                    \
++		awbB += b8;                                                    \
++		awbCnt++;                                                      \
++	}                                                                      \
++                                                                               \
++	yVal = r * kRedYMul;                                                   \
++	yVal += g * kGreenYMul;                                                \
++	yVal += b * kBlueYMul;                                                 \
++	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256)]++;  \
++                                                                               \
++	if (afRow && afIdx >= afStart && afIdx < afEnd) {                      \
++		int afDiff = static_cast<int>(gPair2) - static_cast<int>(g8);  \
++		if (afDiff < 0)                                                \
++			afDiff = -afDiff;                                      \
++		if (afDiff > 4)                                                \
++			afContrast += static_cast<uint64_t>(afDiff) * afDiff;  \
++		afMeanSum += (g8 + (gPair2)) >> 1;                             \
++		afCount++;                                                     \
++	}                                                                      \
++	afIdx++;
++
+ #define SWSTATS_FINISH_LINE_STATS()    \
+ 	stats.sum_.r() += sumR;        \
+ 	stats.sum_.g() += sumG;        \
+@@ -330,7 +361,7 @@
+ 
+ 	SWSTATS_START_LINE_STATS(uint8_t)
+ 
+-	/* x += 5 sample every other 2x2 block */
++	/* x += 5 sample every other 2x2 block, using the second pair for 2-px AF */
+ 	for (unsigned int x = 0; x < widthInBytes; x += 5) {
+ 		/* BGGR */
+ 		b = src0[x];
+@@ -338,8 +369,8 @@
+ 		g2 = src1[x];
+ 		r = src1[x + 1];
+ 		g = (g + g2) / 2;
+-		/* Data is already 8 bits, divide by 1 */
+-		SWSTATS_ACCUMULATE_LINE_STATS(1)
++		unsigned int gPair2 = (static_cast<unsigned int>(src0[x + 3]) + src1[x + 2]) / 2;
++		SWSTATS_ACCUMULATE_LINE_STATS_10P(gPair2)
+ 	}
+ 
+ 	SWSTATS_FINISH_LINE_STATS()
+@@ -356,7 +387,7 @@
+ 
+ 	SWSTATS_START_LINE_STATS(uint8_t)
+ 
+-	/* x += 5 sample every other 2x2 block */
++	/* x += 5 sample every other 2x2 block, using the second pair for 2-px AF */
+ 	for (unsigned int x = 0; x < widthInBytes; x += 5) {
+ 		/* GBRG */
+ 		g = src0[x];
+@@ -364,8 +395,8 @@
+ 		r = src1[x];
+ 		g2 = src1[x + 1];
+ 		g = (g + g2) / 2;
+-		/* Data is already 8 bits, divide by 1 */
+-		SWSTATS_ACCUMULATE_LINE_STATS(1)
++		unsigned int gPair2 = (static_cast<unsigned int>(src0[x + 2]) + src1[x + 3]) / 2;
++		SWSTATS_ACCUMULATE_LINE_STATS_10P(gPair2)
+ 	}
+ 
+ 	SWSTATS_FINISH_LINE_STATS()
+--- a/src/ipa/simple/algorithms/af.h
++++ b/src/ipa/simple/algorithms/af.h
+@@ -36,6 +36,7 @@
+ 	enum class Phase {
+ 		Idle,
+ 		Warmup,
++		LocalSearch,
+ 		CoarseScan,
+ 		FineScan,
+ 		Locked,
+@@ -45,24 +46,36 @@
+ 	float positionToDiopters(int32_t position) const;
+ 	int32_t dioptersToPosition(float diopters) const;
+ 	void startScan();
++	void startLocalSearch(double baseFom);
++	void startFineScan();
+ 
+ 	bool enabled_ = false;
+ 	int32_t minPos_ = 0;
+ 	int32_t maxPos_ = 1023;
+-	int32_t defaultPos_ = 253;
+-	int32_t coarseStep_ = 64;
+-	int32_t fineStep_ = 16;
++	int32_t defaultPos_ = 271;
++	int32_t coarseStep_ = 48;
++	int32_t fineStep_ = 12;
+ 	int32_t settleFrames_ = 0;
+ 	float retriggerDropRatio_ = 0.20f;
+ 
+ 	int32_t mode_ = 2; /* controls::AfModeContinuous */
+ 	int32_t state_ = 0; /* controls::AfStateIdle */
+ 	Phase phase_ = Phase::Idle;
+-	int32_t currentPos_ = 253;
++	int32_t currentPos_ = 271;
++	int32_t targetPos_ = 271;
++	bool movedSinceStats_ = false;
+ 	int32_t scanPos_ = 0;
++	int32_t scanDir_ = 1;
++	int32_t coarseSteps_ = 0;
++	int32_t coarseDropCount_ = 0;
+ 	int32_t fineMin_ = 0;
+ 	int32_t fineMax_ = 0;
+-	int32_t bestPos_ = 253;
++	int32_t localStage_ = 0;
++	int32_t localDir_ = 1;
++	int32_t localSteps_ = 0;
++	int32_t localBasePos_ = 271;
++	double localBaseFom_ = 0.0;
++	int32_t bestPos_ = 271;
+ 	double bestFom_ = 0.0;
+ 	double lockedFom_ = 0.0;
+ 	double lockedMeanG_ = 0.0;
+--- a/src/ipa/simple/algorithms/af.cpp
++++ b/src/ipa/simple/algorithms/af.cpp
+@@ -24,6 +24,12 @@
+ static constexpr int32_t kWarmupStatsFrames = 4;
+ static constexpr int32_t kRetriggerFrames = 3;
+ static constexpr double kLowFomThreshold = 0.002;
++static constexpr int32_t kMaxStepPerFrame = 48;
++static constexpr int32_t kLocalProbeStep = 36;
++static constexpr int32_t kLocalClimbStep = 24;
++static constexpr int32_t kLocalMaxSteps = 6;
++static constexpr double kCoarseEarlyStopBestFom = 0.008;
++static constexpr double kCoarseEarlyStopRatio = 0.55;
+ 
+ float Af::positionToDiopters(int32_t position) const
+ {
+@@ -46,16 +52,58 @@
+ {
+ 	phase_ = Phase::CoarseScan;
+ 	state_ = controls::AfStateScanning;
+-	scanPos_ = minPos_;
+-	currentPos_ = scanPos_;
++	if ((currentPos_ - minPos_) <= (maxPos_ - currentPos_)) {
++		scanPos_ = minPos_;
++		scanDir_ = 1;
++	} else {
++		scanPos_ = maxPos_;
++		scanDir_ = -1;
++	}
++	targetPos_ = scanPos_;
+ 	bestPos_ = defaultPos_;
+ 	bestFom_ = 0.0;
++	coarseSteps_ = 0;
++	coarseDropCount_ = 0;
++	settleCount_ = 0;
++	dropCount_ = 0;
++	sceneChangeCount_ = 0;
++	lowFomRecoveryCount_ = 0;
++}
++
++void Af::startLocalSearch(double baseFom)
++{
++	phase_ = Phase::LocalSearch;
++	state_ = controls::AfStateScanning;
++	localBasePos_ = currentPos_;
++	localBaseFom_ = baseFom;
++	bestPos_ = currentPos_;
++	bestFom_ = baseFom;
++	localStage_ = 0;
++	localDir_ = 1;
++	localSteps_ = 0;
++	targetPos_ = std::clamp(localBasePos_ + kLocalProbeStep, minPos_, maxPos_);
+ 	settleCount_ = 0;
+ 	dropCount_ = 0;
+ 	sceneChangeCount_ = 0;
+ 	lowFomRecoveryCount_ = 0;
+ }
+ 
++void Af::startFineScan()
++{
++	fineMin_ = std::max(minPos_, bestPos_ - coarseStep_);
++	fineMax_ = std::min(maxPos_, bestPos_ + coarseStep_);
++	if ((currentPos_ - fineMin_) <= (fineMax_ - currentPos_)) {
++		scanPos_ = fineMin_;
++		scanDir_ = 1;
++	} else {
++		scanPos_ = fineMax_;
++		scanDir_ = -1;
++	}
++	targetPos_ = scanPos_;
++	phase_ = Phase::FineScan;
++	settleCount_ = 0;
++}
++
+ int Af::init(IPAContext &context, const ValueNode &tuningData)
+ {
+ 	if (!context.lens.present) {
+@@ -71,8 +119,8 @@
+ 	minPos_ = std::clamp(tuningData["minPosition"].get<int32_t>(hwMin), hwMin, hwMax);
+ 	maxPos_ = std::clamp(tuningData["maxPosition"].get<int32_t>(hwMax), minPos_, hwMax);
+ 	defaultPos_ = std::clamp(tuningData["defaultPosition"].get<int32_t>(hwDef), minPos_, maxPos_);
+-	coarseStep_ = std::max<int32_t>(1, tuningData["coarseStep"].get<int32_t>(64));
+-	fineStep_ = std::max<int32_t>(1, tuningData["fineStep"].get<int32_t>(16));
++	coarseStep_ = std::max<int32_t>(1, tuningData["coarseStep"].get<int32_t>(48));
++	fineStep_ = std::max<int32_t>(1, tuningData["fineStep"].get<int32_t>(12));
+ 	settleFrames_ = std::max<int32_t>(0, tuningData["settleFrames"].get<int32_t>(0));
+ 	retriggerDropRatio_ = std::clamp(
+ 		tuningData["retriggerDropRatio"].get<float>(0.20f), 0.05f, 0.80f);
+@@ -100,10 +148,19 @@
+ 
+ 	mode_ = controls::AfModeContinuous;
+ 	currentPos_ = defaultPos_;
++	targetPos_ = defaultPos_;
++	movedSinceStats_ = false;
+ 	bestPos_ = defaultPos_;
+ 	bestFom_ = 0.0;
+ 	lockedFom_ = 0.0;
+ 	lockedMeanG_ = 0.0;
++	coarseSteps_ = 0;
++	coarseDropCount_ = 0;
++	localStage_ = 0;
++	localDir_ = 1;
++	localSteps_ = 0;
++	localBasePos_ = defaultPos_;
++	localBaseFom_ = 0.0;
+ 	settleCount_ = 0;
+ 	warmupCount_ = 0;
+ 	dropCount_ = 0;
+@@ -150,7 +207,7 @@
+ 
+ 	const auto &lensPos = controls.get(controls::LensPosition);
+ 	if (lensPos.has_value() && mode_ == controls::AfModeManual) {
+-		currentPos_ = dioptersToPosition(lensPos.value());
++		targetPos_ = dioptersToPosition(lensPos.value());
+ 		phase_ = Phase::Manual;
+ 		state_ = controls::AfStateIdle;
+ 	}
+@@ -165,6 +222,15 @@
+ 	if (!enabled_)
+ 		return;
+ 
++	/* Slew-rate limit VCM movement on every frame to avoid spring clicks. */
++	if (currentPos_ < targetPos_) {
++		currentPos_ = std::min(targetPos_, currentPos_ + kMaxStepPerFrame);
++		movedSinceStats_ = true;
++	} else if (currentPos_ > targetPos_) {
++		currentPos_ = std::max(targetPos_, currentPos_ - kMaxStepPerFrame);
++		movedSinceStats_ = true;
++	}
++
+ 	if (stats && stats->valid) {
+ 		uint64_t histCount = 0;
+ 		for (uint32_t c : stats->yHistogram)
+@@ -180,13 +246,66 @@
+ 		double fom = rawVar / (roiSignal * roiSignal + 64.0);
+ 		lastFomInt_ = static_cast<int32_t>(std::clamp(fom * 10000.0, 0.0, 1e9));
+ 
++		const bool lensSettled = (currentPos_ == targetPos_) && !movedSinceStats_;
++		movedSinceStats_ = false;
++
+ 		switch (phase_) {
+ 		case Phase::Warmup:
+ 			if (++warmupCount_ >= kWarmupStatsFrames)
+ 				startScan();
+ 			break;
+ 
++		case Phase::LocalSearch:
++			if (!lensSettled)
++				break;
++			if (settleCount_ < settleFrames_) {
++				settleCount_++;
++				break;
++			}
++			if (fom > bestFom_) {
++				bestFom_ = fom;
++				bestPos_ = targetPos_;
++			}
++			if (localStage_ == 0) {
++				if (fom > localBaseFom_ * 1.08 && targetPos_ < maxPos_) {
++					localDir_ = 1;
++					localStage_ = 2;
++					localSteps_ = 1;
++					targetPos_ = std::min(maxPos_, targetPos_ + kLocalClimbStep);
++					settleCount_ = 0;
++				} else {
++					localStage_ = 1;
++					targetPos_ = std::max(minPos_, localBasePos_ - kLocalProbeStep);
++					settleCount_ = 0;
++				}
++			} else if (localStage_ == 1) {
++				if (fom > localBaseFom_ * 1.08 && targetPos_ > minPos_) {
++					localDir_ = -1;
++					localStage_ = 2;
++					localSteps_ = 1;
++					targetPos_ = std::max(minPos_, targetPos_ - kLocalClimbStep);
++					settleCount_ = 0;
++				} else if (bestFom_ > localBaseFom_ * 1.08) {
++					startFineScan();
++				} else {
++					startScan();
++				}
++			} else {
++				const int32_t nextPos = std::clamp(targetPos_ + localDir_ * kLocalClimbStep,
++								   minPos_, maxPos_);
++				if (fom >= bestFom_ && localSteps_ < kLocalMaxSteps && nextPos != targetPos_) {
++					localSteps_++;
++					targetPos_ = nextPos;
++					settleCount_ = 0;
++				} else {
++					startFineScan();
++				}
++			}
++			break;
++
+ 		case Phase::CoarseScan:
++			if (!lensSettled)
++				break;
+ 			if (settleCount_ < settleFrames_) {
+ 				settleCount_++;
+ 				break;
+@@ -194,22 +313,27 @@
+ 			if (fom > bestFom_) {
+ 				bestFom_ = fom;
+ 				bestPos_ = scanPos_;
++				coarseDropCount_ = 0;
++			} else if (coarseSteps_ >= 4 &&
++				   bestFom_ > kCoarseEarlyStopBestFom &&
++				   fom < bestFom_ * kCoarseEarlyStopRatio) {
++				coarseDropCount_++;
+ 			}
+-			if (scanPos_ >= maxPos_) {
+-				fineMin_ = std::max(minPos_, bestPos_ - coarseStep_);
+-				fineMax_ = std::min(maxPos_, bestPos_ + coarseStep_);
+-				scanPos_ = fineMin_;
+-				currentPos_ = scanPos_;
+-				phase_ = Phase::FineScan;
+-				settleCount_ = 0;
++			coarseSteps_++;
++			if (coarseDropCount_ >= 2 ||
++			    (scanDir_ > 0 && scanPos_ >= maxPos_) ||
++			    (scanDir_ < 0 && scanPos_ <= minPos_)) {
++				startFineScan();
+ 			} else {
+-				scanPos_ = std::min(maxPos_, scanPos_ + coarseStep_);
+-				currentPos_ = scanPos_;
++				scanPos_ = std::clamp(scanPos_ + scanDir_ * coarseStep_, minPos_, maxPos_);
++				targetPos_ = scanPos_;
+ 				settleCount_ = 0;
+ 			}
+ 			break;
+ 
+ 		case Phase::FineScan:
++			if (!lensSettled)
++				break;
+ 			if (settleCount_ < settleFrames_) {
+ 				settleCount_++;
+ 				break;
+@@ -218,8 +342,9 @@
+ 				bestFom_ = fom;
+ 				bestPos_ = scanPos_;
+ 			}
+-			if (scanPos_ >= fineMax_) {
+-				currentPos_ = bestPos_;
++			if ((scanDir_ > 0 && scanPos_ >= fineMax_) ||
++			    (scanDir_ < 0 && scanPos_ <= fineMin_)) {
++				targetPos_ = bestPos_;
+ 				lockedFom_ = bestFom_;
+ 				lockedMeanG_ = roiMeanG;
+ 				dropCount_ = 0;
+@@ -231,8 +356,8 @@
+ 					<< "AF focused at pos=" << bestPos_
+ 					<< " fom=" << lastFomInt_;
+ 			} else {
+-				scanPos_ = std::min(fineMax_, scanPos_ + fineStep_);
+-				currentPos_ = scanPos_;
++				scanPos_ = std::clamp(scanPos_ + scanDir_ * fineStep_, fineMin_, fineMax_);
++				targetPos_ = scanPos_;
+ 				settleCount_ = 0;
+ 			}
+ 			break;
+@@ -267,8 +392,12 @@
+ 				} else if (fomDrop) {
+ 					sceneChangeCount_ = 0;
+ 					lowFomRecoveryCount_ = 0;
+-					if (++dropCount_ >= kRetriggerFrames)
+-						startScan();
++					if (++dropCount_ >= kRetriggerFrames) {
++						if (lockedFom_ >= kLowFomThreshold)
++							startLocalSearch(fom);
++						else
++							startScan();
++					}
+ 				} else {
+ 					dropCount_ = 0;
+ 					sceneChangeCount_ = 0;
+--- a/src/ipa/simple/algorithms/agc.cpp
++++ b/src/ipa/simple/algorithms/agc.cpp
+@@ -189,6 +189,16 @@
+ 	}
+ 
+ 	float exposureMSV = (denom == 0 ? 0 : static_cast<float>(num) / denom);
++	if (denom > 0) {
++		unsigned int clippedPixels = 0;
++		for (unsigned int i = SwIspStats::kYHistogramSize - 3;
++		     i < SwIspStats::kYHistogramSize; i++)
++			clippedPixels += histogram[i];
++		if (clippedPixels * 100 > denom * 3) {
++			const float clippedRatio = static_cast<float>(clippedPixels) / denom;
++			exposureMSV += 0.5f * std::min(1.0f, (clippedRatio - 0.03f) / 0.07f);
++		}
++	}
+ 	updateExposure(context, frameContext, exposureMSV);
+ }
+ 
