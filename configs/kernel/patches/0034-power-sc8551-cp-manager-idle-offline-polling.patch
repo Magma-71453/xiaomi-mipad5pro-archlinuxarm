@@ -8,6 +8,7 @@ offline state, back off offline ticks to 30 s, and wake immediately on
 PSY_EVENT_PROP_CHANGED from tcpm/smb5 or debugfs charge_limit/charge_paused
 writes.
 
+---
 --- a/drivers/power/supply/sc8551_cp_manager.c
 +++ b/drivers/power/supply/sc8551_cp_manager.c
 @@ -45,6 +45,7 @@

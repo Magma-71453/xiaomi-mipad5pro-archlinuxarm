@@ -225,7 +225,8 @@ if command -v dbus-daemon >/dev/null 2>&1 && command -v gdbus >/dev/null 2>&1; t
     printf 'enabled=true\npaused=true\nlimit=50\n' > "$CFG"
     kill -HUP "$SERVICE_PID"
     for _ in $(seq 1 20); do
-        [ "$(cat "$DBG/charge_limit")" = "50" ] && break
+        [ "$(cat "$DBG/charge_limit")" = "50" ] \
+            && [ "$(cat "$DBG/charge_paused")" = "1" ] && break
         sleep 0.1
     done
     assert_eq "SIGHUP reloads limit=50" "50" "$(cat "$DBG/charge_limit")"
