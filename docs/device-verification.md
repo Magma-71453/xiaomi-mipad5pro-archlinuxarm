@@ -1338,10 +1338,15 @@ and `elish-pcie-aspm.conf`:
 - **GNSS on-demand:** cold standby kept `/dev/ttyHS1` closed and `cx` `off-0`;
   socket connect woke AG3335 in `0.9 s` (`$GNGGA`/`$GNGLL`/`$GNGSA`); 30 s idle
   powered off, closed `/dev/ttyHS1`, and returned `cx` to `off-0`.
-- **60 Hz VFP & `CABC=ui`:** `cabc_mode` booted as `ui`; `cabc off`/`ui`
-  persisted alongside `MODE=p3` in `~/.config/elish-display-color.conf`.
-  `gdctl` switched `2560×1600@120` → `@60` → `@120` with zero DSI/DPU/underrun
-  errors.
+- **60 Hz VFP & `CABC=ui` (updated `7.3.8-27`):** `cabc_mode` booted as `ui`;
+  `cabc off`/`ui` persisted alongside `MODE=p3` in
+  `~/.config/elish-display-color.conf`. `gdctl` switched `2560×1600@120` →
+  `@60` → `@120` with zero DSI/DPU/underrun errors. After adding Xiaomi's stock
+  NT36523 TDDI refresh-sync write (`Page 0x2A reg 0x23`: `0x0c`=60 Hz,
+  `0x0d`=120 Hz) in `nt36523_prepare()` (updated `0033`, rebuilt as
+  `linux-elish 7.3.8-27`), `dmesg` logged `0x0c` prior to `nvt_ts_resume` with
+  zero `Unknown pen format id!` errors, and the user accepted **60 Hz touch**
+  and display on CSOT (2026-12-23).
 - **`usb_1` runtime PM reverted:** setting `power/control=auto` on `a6f8800.usb`
   /`a600000.usb` triggered `port-1 HS-PHY not in L2`, left `usb30_prim_gdsc` on,
   and caused `dwc3 a600000.usb: PM: failed to resume: error -16` on `s2idle`

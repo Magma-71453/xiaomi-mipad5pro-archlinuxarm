@@ -2535,7 +2535,15 @@ workaround had been verified on 7.3.8-17 the same day.
      socket client connect, and powers off 30 s after the last client leaves.
   2. **120 Hz-only display & CABC off (patch `0033` + `elish-display-color 1.0.0-4`)**:
      added stock Xiaomi k81 VFP-extended `60 Hz` mode (`vtotal=5516`, pixel
-     clock unchanged) alongside preferred `120 Hz` for both CSOT and BOE;
+     clock unchanged) alongside preferred `120 Hz` for both CSOT and BOE.
+     Initial `7.3.8-26` testing dropped touch at `60 Hz` (with 30× `Unknown pen
+     format id!` errors on revert to `120 Hz`) because NT36523 is a TDDI IC and
+     `nt36523_prepare()` did not send Xiaomi's stock refresh-rate sync command
+     (`Page 0x2A reg 0x23`: `0x0c`=60 Hz, `0x0d`=120 Hz from
+     `dsi-panel-k81-{35-02-0b,42-02-0a}-video.dtsi`). Updated `0033` (packaged
+     as **`linux-elish 7.3.8-27`**) to save `pinfo->connector` in
+     `nt36523_get_modes()` and emit `Page 0x2A reg 0x23` in `nt36523_prepare()`
+     before returning to `nt36523_ts` `panel_prepared`;
      `82-elish-panel-cabc.rules` now defaults `ATTR{cabc_mode}="ui"` at boot,
      and `elish-display-color` persists `CABC=` alongside `MODE=` and restores
      it on `apply`.
@@ -2566,6 +2574,12 @@ workaround had been verified on 7.3.8-17 the same day.
     `120 Hz + CABC=ui + lock` **1.50 W** (`4.049 V × 365–376 mA`, `Iavg 377–378 mA`,
     −110 mW / −6.8%) → `60 Hz + CABC=ui + lock` **1.19–1.39 W**
     (`4.052 V × 294–343 mA`, −350 mW / −21.7%; zero DSI/DPU/underrun errors).
+  - **60 Hz touch acceptance (`7.3.8-27`, 2026-12-23)**: after rebuilding
+    initramfs with the updated `panel-novatek-nt36523.ko`, `dmesg` logged
+    `nt36523: refresh 120 Hz -> Page 0x2A reg 0x23=0x0d` on boot,
+    `60 Hz -> 0x0c` before `nvt_ts_resume`, and `120 Hz -> 0x0d` on revert
+    with **0** `Unknown pen format id!` errors; user confirmed touch works at
+    60 Hz and accepted it.
   - **GNSS**: boot standby has `/dev/ttyHS1` closed and `cx` **`off-0`** (was
     `on perf=48`); socket connect woke receiver in **0.9 s** and streamed valid
     `$GNGGA`/`$GNGLL`/`$GNGSA`; 30 s after disconnect it powered off, closed
