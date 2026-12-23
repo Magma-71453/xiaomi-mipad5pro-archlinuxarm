@@ -44,7 +44,7 @@ makedepends=(
 )
 install=wireplumber.install
 source=(
-    "wireplumber-$pkgver.tar.gz"
+    "wireplumber-$pkgver.tar"
     "0001-mixer-api-quadratic-volume-scale.patch"
     "wireplumber-$pkgver-1-base.pkg"
 )
@@ -52,7 +52,7 @@ noextract=(
     "wireplumber-$pkgver-1-base.pkg"
 )
 sha256sums=(
-    '163f8e49725a1d442c7223799fad4764b1e07b18fd8218d6a4f9b2ac3096f844'
+    'fd5e272e79bb05db3b1fc5d30075481a3d7c9cf24c4c097796d6c90d01a32384'
     '756b3eb2060ac1a0ca02d36be4c2bb711b4dda2b154c4878eeb44401126c64c5'
     '923e5b52ec9bdec021204777a85ec2d7d3aec66f5bf6bbbf1fa4c63a86242da5'
 )

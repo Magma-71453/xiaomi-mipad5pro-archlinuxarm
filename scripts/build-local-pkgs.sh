@@ -44,6 +44,25 @@ stage_base_pkg() {
         -o "$dest" "https://arch-linux-repo.drzee.net/arch/extra/os/aarch64/$file"
 }
 
+fetch_git_archive() {
+    local repo=$1 tag=$2 want_commit=$3 prefix=$4 tarball=$5
+    [ -f "$tarball" ] && return 0
+    local tmp
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/elish-git-src.XXXXXX")
+    git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$tag" "$repo" "$tmp" \
+        || { rm -rf "$tmp"; echo "error: git clone failed for $repo ($tag)" >&2; return 1; }
+    local got_commit
+    got_commit=$(git -C "$tmp" rev-parse HEAD)
+    if [ "$got_commit" != "$want_commit" ]; then
+        rm -rf "$tmp"
+        echo "error: $repo tag $tag resolved to $got_commit, expected $want_commit" >&2
+        return 1
+    fi
+    git -C "$tmp" archive --format=tar --prefix="$prefix" HEAD -o "$tarball" \
+        || { rm -rf "$tmp"; return 1; }
+    rm -rf "$tmp"
+}
+
 fetch_source() {
     local name=$1 pkgver=$2 work=$3 commit=${4:-} tarball='' url=''
     case "$name" in
@@ -52,8 +71,11 @@ fetch_source() {
             url="https://codeberg.org/DylanVanAssche/libssc/archive/v$pkgver.tar.gz"
             ;;
         iio-sensor-proxy)
-            tarball="$work/iio-sensor-proxy-$pkgver.tar.gz"
-            url="https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/$pkgver/iio-sensor-proxy-$pkgver.tar.gz"
+            tarball="$work/iio-sensor-proxy-$pkgver.tar"
+            fetch_git_archive \
+                "https://gitlab.freedesktop.org/hadess/iio-sensor-proxy.git" \
+                "$pkgver" "0085ddf8ecb173a1c5fcf2344aa40e561125354f" \
+                "iio-sensor-proxy-$pkgver/" "$tarball"
             ;;
         libgtop)
             tarball="$work/libgtop-$pkgver.tar.xz"
@@ -90,8 +112,11 @@ fetch_source() {
             url="https://gitlab.freedesktop.org/pipewire/pipewire/-/archive/$pkgver/pipewire-$pkgver.tar.gz"
             ;;
         wireplumber)
-            tarball="$work/wireplumber-$pkgver.tar.gz"
-            url="https://gitlab.freedesktop.org/pipewire/wireplumber/-/archive/$pkgver/wireplumber-$pkgver.tar.gz"
+            tarball="$work/wireplumber-$pkgver.tar"
+            fetch_git_archive \
+                "https://gitlab.freedesktop.org/pipewire/wireplumber.git" \
+                "$pkgver" "e1517228aba0b604bfdc410e4ae58a5faee1deba" \
+                "wireplumber-$pkgver/" "$tarball"
             ;;
         libpulse)
             tarball="$work/pulseaudio-$pkgver.tar.gz"

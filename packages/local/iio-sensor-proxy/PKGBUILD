@@ -8,8 +8,8 @@ license=(GPL-3.0-or-later)
 depends=(glib2 libgudev polkit libssc systemd-libs)
 makedepends=(meson ninja)
 options=(!lto)
-source=("iio-sensor-proxy-$pkgver.tar.gz" "0001-claim-race.patch")
-sha256sums=('af5edd307dcfa52dc3a242d13b7cc756e90a71640caf332efbad960e21649ae4'
+source=("iio-sensor-proxy-$pkgver.tar" "0001-claim-race.patch")
+sha256sums=('3346c2653724f7fa4f4048f9fa9cb36a38c6dfd12706024f147e7e2ba5e401a6'
             '23ac5ea2362147449b6b7521641c3f0af9a1333662313cc47a11d7334b224be0')
 
 prepare() {
