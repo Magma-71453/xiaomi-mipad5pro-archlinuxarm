@@ -2518,6 +2518,78 @@ workaround had been verified on 7.3.8-17 the same day.
 - Verification (host, 2026-12-23): `bash tests/test-camera-stack.sh` (24/24),
   `bash tests/run.sh` and `bash scripts/audit-hygiene.sh` passed.
 
+### B-225 — Active idle power draw and wakeups: GNSS `cx` pin, 120 Hz/CABC-off, SLPI 34 Hz, offline dual-gauge polling, PCIe ASPM (2026-12-23)
+
+- Symptom: Live power profiling on `linux-elish 7.3.8-25` (discharging,
+  `bl=628/2047`, `cap=73%`) measured **1.61 W** active idle
+  (`4.078 V × 381–406 mA`, `Iavg 393–397 mA`) with continuous wakeups:
+  `msm_mdss=120.1/s`, `ipcc_0=33.7/s`, `glink-smem=33.3/s`, `smp2p-slpi=10.2/s`,
+  `980000.i2c=13.8/s`, `a94000.i2c=13.8/s`, `cx` domain pinned at
+  `on (performance=48)` solely by `994000.serial`, `cabc_mode=off`, single
+  `120 Hz` panel mode, `pcie_aspm=[default]`, and `qcom_stats/{aosd,cxsd,ddr}=0`.
+- Root causes and fixes (`linux-elish 7.3.8-26`, 34 patches `0001`–`0034`):
+  1. **GNSS always powered / pinning `cx` (`elish-airoha-gnss 1.0.0-3`)**:
+     daemon opened `/dev/ttyHS1` (`994000.serial`) and powered AG3335 at boot
+     even with 0 clients. Added `--idle-timeout 30` on-demand mode: starts in
+     standby (`/dev/ttyHS1` closed, powered off, `cx` released), wakes on Unix
+     socket client connect, and powers off 30 s after the last client leaves.
+  2. **120 Hz-only display & CABC off (patch `0033` + `elish-display-color 1.0.0-4`)**:
+     added stock Xiaomi k81 VFP-extended `60 Hz` mode (`vtotal=5516`, pixel
+     clock unchanged) alongside preferred `120 Hz` for both CSOT and BOE;
+     `82-elish-panel-cabc.rules` now defaults `ATTR{cabc_mode}="ui"` at boot,
+     and `elish-display-color` persists `CABC=` alongside `MODE=` and restores
+     it on `apply`.
+  3. **`elish-autorotate` broken DPMS & 34 Hz SLPI stream (`libssc 0.4.4-5`)**:
+     `elish-autorotate` hardcoded `/sys/class/drm/card0-DSI-1/dpms` (actual
+     node is `card1-DSI-1`), kept `ssccli` running while `orientation-lock=true`,
+     and had no batching. Fixed dynamic `card*-DSI-1/dpms` globbing, stopped
+     `ssccli` on screen-off or lock (waking immediately on unlock), and added
+     `SscBatchSpec` + `SSC_NO_WAKEUP` support (`0002-ssc-batch-period-and-non-wakeup.patch`)
+     defaulting to `SSC_BATCH_PERIOD_US=333000`, `SSC_NO_WAKEUP=1`.
+  4. **Offline dual-`bq27z561` 1 Hz polling (patch `0034`)**: `ftrace` showed
+     `sc8551_cp_manager`'s `reg_work` polling 4 gauge properties across both
+     I2C buses every second while unplugged (~27.6 IRQs/s). Added
+     `power_supply` notifier wakeup + 30 s offline backoff (`SC8551_CPM_IDLE_MS`)
+     and skipped gauge reads completely when offline with no active hold/fault;
+     debugfs `charge_limit`/`charge_paused` writers wake `reg_work` immediately.
+  5. **PCIe ASPM & `usb_1` runtime PM test**: added
+     `configs/rootfs/usr/lib/tmpfiles.d/elish-pcie-aspm.conf`
+     (`powersupersave`, verified clean across boot and `rtcwake`).
+     **`usb_2` (`a8f8800.usb`/`a800000.usb`, Pogo keyboard) was intentionally
+     left untouched** (no keyboard available for testing). An experimental
+     `usb_1` (`a6f8800.usb`/`a600000.usb`) runtime PM udev rule was tested and
+     **reverted**: `dwc3-qcom-legacy` logged `port-1 HS-PHY not in L2`, kept
+     `usb30_prim_gdsc` on, and failed resume with `dwc3 a600000.usb: PM: failed
+     to resume: error -16`.
+- Verification (device, 2026-12-23, `<device-ip>`, `7.3.8-26`, Debug Mode, `bl=628/2047`):
+  - **Active idle power (`bl=628`)**: `120 Hz + CABC=off` **1.61 W** →
+    `120 Hz + CABC=ui + lock` **1.50 W** (`4.049 V × 365–376 mA`, `Iavg 377–378 mA`,
+    −110 mW / −6.8%) → `60 Hz + CABC=ui + lock` **1.19–1.39 W**
+    (`4.052 V × 294–343 mA`, −350 mW / −21.7%; zero DSI/DPU/underrun errors).
+  - **GNSS**: boot standby has `/dev/ttyHS1` closed and `cx` **`off-0`** (was
+    `on perf=48`); socket connect woke receiver in **0.9 s** and streamed valid
+    `$GNGGA`/`$GNGLL`/`$GNGSA`; 30 s after disconnect it powered off, closed
+    `/dev/ttyHS1`, and `cx` returned to `off-0`.
+  - **SLPI / autorotate**: unlocked screen-on `ipcc_0` **33.7 → 3.8–4.2 /s**
+    (−88%), `glink-smem` **33.3 → 3.8–4.2 /s** (−88%), `smp2p-slpi`
+    **10.2 → 0.0 /s** (−100%); `orientation-lock=true` stops `ssccli`
+    immediately (0 processes, 0.0/s SLPI IRQs) and `false` restarts it.
+  - **Dual-I2C**: `ftrace` confirmed `kworker` (`sc8551_cp_manager`) dropped
+    from 16 writes/2 s to **0 writes** (only periodic `upowerd` ~30 s bursts
+    remain, averaging 0.0–3.0/s).
+  - **Suspend/resume (`rtcwake -m mem -s 15`)**: after reverting `usb_1`
+    runtime PM, `dwc3` error `-16` is gone and `suspend_stats/success=2 fail=0`
+    with clean Wi-Fi/display/`cabc_mode=ui`/`cx off-0` recovery. Note: in Debug
+    Mode (`console=ttyGS0`), both `rtcwake` tests exited after ~2.1 s with
+    `qcom_stats/{aosd,cxsd,ddr}=0` and a pre-existing SLPI `frpc_dsp` crash on
+    resume (auto-recovered in ~0.20 s) reproduced identically even with
+    `orientation-lock=true` (`ssccli` stopped), confirming it is unrelated to
+    `SSC_NO_WAKEUP=1`.
+- Verification (host, 2026-12-23): `tests/test-gps-airoha.sh` (all passed),
+  `tests/test-autorotate-toggle.sh` (30/30), `tests/test-display-color.sh`
+  (101/101), `tests/run.sh` (9 step(s), 0 failed), and
+  `scripts/audit-hygiene.sh` (0 failures).
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |

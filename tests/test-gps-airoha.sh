@@ -521,6 +521,55 @@ finally:
     os.close(master); os.close(slave)
 print("ok  --ensure-firmware auto-provisions a BROM receiver")
 
+# 9. on-demand daemon: standby at start, wakes on client, powers off on idle, re-wakes
+master, tty, slave = open_pty()
+sock = tmp / "ondemand.sock"
+proc = start_daemon(tty, sock, wait="5", extra=("--idle-timeout", "1"))
+try:
+    deadline = time.time() + 3
+    while not sock.exists() and time.time() < deadline:
+        time.sleep(0.05)
+    assert sock.exists(), "on-demand daemon did not create socket"
+    # Verify no init traffic sent while idle in standby
+    r, _, _ = select.select([master], [], [], 0.3)
+    assert not r, "on-demand daemon touched tty before any client connected"
+    # First client connects -> wakes receiver and gets NMEA
+    c1 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    c1.settimeout(4)
+    c1.connect(str(sock))
+    serve_airoha_init(master)
+    time.sleep(0.2)
+    write_master(master, VALID)
+    data = b""
+    while VALID not in data:
+        data += c1.recv(1024)
+    c1.close()
+    # Wait past idle timeout (1s) so daemon deactivates receiver
+    time.sleep(2.2)
+    # Second client connects -> wakes receiver again and gets NMEA
+    c2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    c2.settimeout(4)
+    c2.connect(str(sock))
+    serve_airoha_init(master)
+    time.sleep(0.2)
+    write_master(master, RMC)
+    data2 = b""
+    while RMC not in data2:
+        data2 += c2.recv(1024)
+    c2.close()
+    proc.send_signal(signal.SIGTERM)
+    rc = proc.wait(timeout=5)
+    err = proc.stderr.read()
+    assert rc == 0, f"on-demand daemon SIGTERM exit {rc}: {err}"
+    assert "serving NMEA on-demand" in err, err
+    assert "powering off GNSS receiver" in err, err
+    assert err.count("activating GNSS receiver for client") >= 2, err
+finally:
+    if proc.poll() is None:
+        proc.kill()
+    os.close(master); os.close(slave)
+print("ok  on-demand daemon stays off at start, powers off on idle, and re-wakes")
+
 PY
 
 PAT="$REPO/configs/kernel/patches"

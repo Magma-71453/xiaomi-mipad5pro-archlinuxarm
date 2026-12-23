@@ -245,6 +245,57 @@ else
     bad "SIGTERM left children running: [$(tr '\n' ' ' <"$WORK/exit.log")]"
 fi
 
+# 5: locked at startup must NOT spawn ssccli until unlocked.
+printf 'true\n' >"$WORK/lock"
+: >"$WORK/exit.log"
+: >"$WORK/spawn.log"
+SSC_LOG="$WORK/ssc-log"
+cat >"$SSC_LOG" <<'SH'
+#!/bin/sh
+echo "spawned" >>"$ELISH_TEST_SPAWN_LOG"
+trap 'echo ssc >>"$ELISH_TEST_EXIT_LOG"; exit 0' TERM INT
+while kill -0 "$PPID" 2>/dev/null; do
+    echo "X=9.00 Y=0.00 Z=0.00"
+    sleep 0.05
+done
+SH
+chmod 0755 "$SSC_LOG"
+ELISH_AUTOROTATE_SSC="$SSC_LOG" \
+ELISH_AUTOROTATE_ROTATE="$ROTATE" \
+ELISH_AUTOROTATE_LOCK_MONITOR="$LOCK" \
+ELISH_AUTOROTATE_DPMS="$WORK/dpms" \
+ELISH_TEST_LOCK_FILE="$WORK/lock" \
+ELISH_TEST_ROTATE_LOG="$WORK/rotations" \
+ELISH_TEST_EXIT_LOG="$WORK/exit.log" \
+ELISH_TEST_SPAWN_LOG="$WORK/spawn.log" \
+python3 "$SCRIPT" --settle 0.1 --stall 5 >"$WORK/lockstop.out" 2>&1 &
+SERVICE=$!
+sleep 0.6
+if [ -s "$WORK/spawn.log" ]; then
+    bad "locked at startup unexpectedly spawned ssccli"
+else
+    pass "locked at startup does not spawn ssccli"
+fi
+printf 'false\n' >"$WORK/lock"
+sleep 0.6
+if [ -s "$WORK/spawn.log" ]; then
+    pass "unlocking spawns ssccli immediately"
+else
+    bad "unlocking did not spawn ssccli"
+fi
+printf 'Off\n' >"$WORK/dpms"
+sleep 0.6
+if grep -qx ssc "$WORK/exit.log"; then
+    pass "panel off stops ssccli"
+else
+    bad "panel off did not stop ssccli: $(tr '\n' ' ' <"$WORK/lockstop.out")"
+fi
+kill -TERM "$SERVICE" 2>/dev/null
+wait "$SERVICE" 2>/dev/null
+printf 'On\n' >"$WORK/dpms"
+
+assert_contains "elish-autorotate globs card*-DSI-1/dpms dynamically" "card*-DSI-1/dpms" "$SCRIPT"
+
 emit "test-autorotate-toggle: extension logic against stub shell modules"
 
 if command -v gjs >/dev/null 2>&1 && gsettings list-keys "$SCHEMA" >/dev/null 2>&1; then

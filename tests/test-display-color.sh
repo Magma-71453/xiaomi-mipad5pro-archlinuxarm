@@ -290,13 +290,29 @@ fi
 
 if env "${ENV_ARGS[@]}" bash "$CLI" cabc ui >/dev/null; then
     assert_eq "cabc ui writes sysfs node" "ui" "$(cat "$SYSFS/cabc_mode")"
+    assert_contains "cabc ui persists CABC=ui" "CABC=ui" "$WORK/display.conf"
 else
     bad "cabc ui failed"
 fi
 if env "${ENV_ARGS[@]}" bash "$CLI" cabc off >/dev/null; then
     assert_eq "cabc off writes sysfs node" "off" "$(cat "$SYSFS/cabc_mode")"
+    assert_contains "cabc off persists CABC=off" "CABC=off" "$WORK/display.conf"
+    assert_contains "cabc off preserves MODE=" "MODE=" "$WORK/display.conf"
 else
     bad "cabc off failed"
+fi
+printf 'ui\n' > "$SYSFS/cabc_mode"
+if env "${ENV_ARGS[@]}" bash "$CLI" apply --if-unset >/dev/null; then
+    assert_eq "apply --if-unset restores saved CABC=off" "off" "$(cat "$SYSFS/cabc_mode")"
+else
+    bad "apply --if-unset failed to restore CABC"
+fi
+rm -f "$WORK/display.conf"
+printf 'off\n' > "$SYSFS/cabc_mode"
+if env "${ENV_ARGS[@]}" bash "$CLI" apply --if-unset >/dev/null; then
+    assert_eq "apply --if-unset defaults CABC to ui when conf missing" "ui" "$(cat "$SYSFS/cabc_mode")"
+else
+    bad "apply --if-unset failed default CABC=ui"
 fi
 
 emit "DSI_OF_GLOB detection and denialctl backend"
@@ -466,6 +482,7 @@ assert_eq "panel CABC udev rule exists" 0 "$([ -s "$UDEV_RULE" ]; echo $?)"
 assert_contains "udev rule targets mipi-dsi subsystem" 'SUBSYSTEM=="mipi-dsi"' "$UDEV_RULE"
 assert_contains "udev rule targets cabc_mode" 'cabc_mode' "$UDEV_RULE"
 assert_contains "udev rule grants video group" 'chgrp video' "$UDEV_RULE"
+assert_contains "udev rule defaults CABC to ui" 'ATTR{cabc_mode}="ui"' "$UDEV_RULE"
 
 emit "standalone package, PKGBUILD checksums, and no rootfs duplicates"
 assert_eq "PKGBUILD exists" 0 "$([ -s "$PKGBUILD" ]; echo $?)"

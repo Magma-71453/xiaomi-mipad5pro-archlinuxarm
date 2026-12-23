@@ -1317,6 +1317,43 @@ reflash) to `linux-elish 7.3.8-23`, `linux-elish-headers 7.3.8-23`, and
 - **Evidence limit:** BOE panel ICC profiles, DT, and EDID are built and
   host-verified; BOE hardware remains untested (only a CSOT unit is available).
 
+## 2026-12-23 — Power optimizations (`linux-elish 7.3.8-26`, B-225)
+
+Tested on `<device-ip>` (CSOT, GNOME 51.2, Debug Mode, discharging, matched
+backlight `628/2047`, `usb_2` untouched) after installing `linux-elish 7.3.8-26`,
+`linux-elish-headers 7.3.8-26`, `elish-airoha-gnss 1.0.0-3`,
+`elish-display-color 1.0.0-4`, `libssc 0.4.4-5`, updated `elish-autorotate`,
+and `elish-pcie-aspm.conf`:
+
+| Metric | Before (`7.3.8-25`) | After (`7.3.8-26`) |
+|---|---|---|
+| Active idle power (`bl=628`, `120 Hz`) | `1.61 W` (`CABC=off`) | `1.50 W` (`CABC=ui`, lock) |
+| Active idle power (`bl=628`, `60 Hz`) | n/a (120 Hz only) | `1.19–1.39 W` (`CABC=ui`, lock) |
+| `cx` power domain (0 GNSS clients) | `on (perf=48)` (`994000.serial`) | `off-0` (`suspended`) |
+| `ipcc_0` / `glink-smem` (unlocked, screen on) | `33.7` / `33.3 /s` | `3.8–4.2` / `3.8–4.2 /s` |
+| `smp2p-slpi` (unlocked, screen on) | `10.2 /s` | `0.0 /s` |
+| `980000.i2c` / `a94000.i2c` (unplugged) | `13.8` / `13.8 /s` (`sc8551`) | `0` `sc8551` writes (`upowerd` only, `0–3 /s` avg) |
+| `pcie_aspm/parameters/policy` | `[default]` | `[powersupersave]` |
+
+- **GNSS on-demand:** cold standby kept `/dev/ttyHS1` closed and `cx` `off-0`;
+  socket connect woke AG3335 in `0.9 s` (`$GNGGA`/`$GNGLL`/`$GNGSA`); 30 s idle
+  powered off, closed `/dev/ttyHS1`, and returned `cx` to `off-0`.
+- **60 Hz VFP & `CABC=ui`:** `cabc_mode` booted as `ui`; `cabc off`/`ui`
+  persisted alongside `MODE=p3` in `~/.config/elish-display-color.conf`.
+  `gdctl` switched `2560×1600@120` → `@60` → `@120` with zero DSI/DPU/underrun
+  errors.
+- **`usb_1` runtime PM reverted:** setting `power/control=auto` on `a6f8800.usb`
+  /`a600000.usb` triggered `port-1 HS-PHY not in L2`, left `usb30_prim_gdsc` on,
+  and caused `dwc3 a600000.usb: PM: failed to resume: error -16` on `s2idle`
+  resume. After removing `83-elish-runtime-pm.rules` and restoring `on`,
+  `rtcwake -m mem -s 15` resumed cleanly (`suspend_stats/success=2 fail=0`,
+  error `-16` gone).
+- **Evidence limit:** both `rtcwake` checks in Debug Mode (`console=ttyGS0`)
+  exited after ~2.1 s with `qcom_stats/{aosd,cxsd,ddr}=0` and a pre-existing
+  SLPI `frpc_dsp` crash/recovery (~0.20 s) reproduced with `ssccli` stopped;
+  long-duration Daily Mode `s2idle` residency remains unmeasured. BOE 60 Hz
+  timing is host-verified only.
+
 ## Still uncovered
 
 - Camera: M2 device checks (2026-12-15) verify both sensors, libcamera
