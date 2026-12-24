@@ -1,8 +1,8 @@
-# System power and autorotate tweaks for Xiaomi Mi Pad 5 Pro (xiaomi-elish).
+# System power, autorotate and BLE latency tweaks for Xiaomi Mi Pad 5 Pro (xiaomi-elish).
 pkgname=elish-system-tweaks
 pkgver=1.0.0
-pkgrel=1
-pkgdesc="System power and autorotate tweaks for Xiaomi Mi Pad 5 Pro (xiaomi-elish)"
+pkgrel=2
+pkgdesc="System power, autorotate and BLE latency tweaks for Xiaomi Mi Pad 5 Pro (xiaomi-elish)"
 arch=('aarch64')
 url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
 license=('GPL-2.0-only')
@@ -12,11 +12,17 @@ source=(
     'elish-autorotate'
     'elish-autorotate.service'
     'elish-pcie-aspm.conf'
+    'elish-bt-le-latency'
+    'elish-bt-le-latency.service'
+    '10-elish-ble-latency.conf'
 )
 sha256sums=(
     'ec0b5c82b930985405d5888be734d4e4e5251fe2fe16805dac40341843010ddd'
     '670d44eb09bb64d30a7215c35b25092d2c85c203e0ea2c6c7dda948ec1e52140'
     'b252c9a14b8acd160cf204b3824379bcf7fc5e6dbde19c0df8ff93512038ce69'
+    '0574da6c7638dce846fc711342db9d7a3cfaa4d0bab1f3d2fdd911ba9d3edb33'
+    'a53b1ba448ce9b66845a56c181ca557c6386a990e0b25dcfd8bfee1dc9513542'
+    '6551c79d4ffe23bfec69f38ba497dba4d0f0804c95bffda5be7aa1f7106b4c94'
 )
 
 package() {
@@ -29,4 +35,10 @@ package() {
         "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/elish-autorotate.service"
     install -Dm644 "$srcdir/elish-pcie-aspm.conf" \
         "$pkgdir/usr/lib/tmpfiles.d/elish-pcie-aspm.conf"
+    install -Dm755 "$srcdir/elish-bt-le-latency" \
+        "$pkgdir/usr/lib/elish/elish-bt-le-latency"
+    install -Dm644 "$srcdir/elish-bt-le-latency.service" \
+        "$pkgdir/usr/lib/systemd/system/elish-bt-le-latency.service"
+    install -Dm644 "$srcdir/10-elish-ble-latency.conf" \
+        "$pkgdir/usr/lib/systemd/system/bluetooth.service.d/10-elish-ble-latency.conf"
 }

@@ -303,6 +303,10 @@ assert_contains "elish-autorotate.service runs /usr/local/bin/elish-autorotate" 
     "ExecStart=/usr/local/bin/elish-autorotate" "$TWEAKS_DIR/elish-autorotate.service"
 assert_contains "elish-pcie-aspm.conf sets powersupersave" \
     "powersupersave" "$TWEAKS_DIR/elish-pcie-aspm.conf"
+assert_contains "10-elish-ble-latency.conf orders bluetooth after elish-bt-le-latency.service" \
+    "After=elish-bt-le-latency.service" "$TWEAKS_DIR/10-elish-ble-latency.conf"
+assert_contains "elish-bt-le-latency.service runs /usr/lib/elish/elish-bt-le-latency" \
+    "ExecStart=/usr/lib/elish/elish-bt-le-latency" "$TWEAKS_DIR/elish-bt-le-latency.service"
 for dup in \
     "$REPO/configs/rootfs/usr/local/bin/elish-autorotate" \
     "$REPO/configs/rootfs/usr/lib/systemd/user/elish-autorotate.service" \
@@ -315,15 +319,40 @@ d = sys.argv[1]
 txt = open(os.path.join(d, "PKGBUILD")).read()
 sources = re.findall(r"'([^']+)'", txt.split("source=(")[1].split(")")[0])
 sums = re.findall(r"'([0-9a-f]{64})'", txt.split("sha256sums=(")[1].split(")")[0])
-assert len(sources) == len(sums) == 3, (sources, len(sums))
+assert len(sources) == len(sums) == 6, (sources, len(sums))
 for name, expected in zip(sources, sums):
     actual = hashlib.sha256(open(os.path.join(d, name), "rb").read()).hexdigest()
     assert actual == expected, f"{name}: {actual} != {expected}"
 PY
 then
-    pass "elish-system-tweaks PKGBUILD sha256sums match all 3 package source files"
+    pass "elish-system-tweaks PKGBUILD sha256sums match all 6 package source files"
 else
     bad "elish-system-tweaks PKGBUILD sha256sums mismatch"
+fi
+
+if python3 - "$TWEAKS_DIR/elish-bt-le-latency" "$WORK" <<'PY'
+import pathlib, subprocess, sys
+script, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+p = work / "bt-main.conf"
+p.write_text("[General]\n\n[LE]\n#MinConnectionInterval=\n#MaxConnectionInterval=\nConnectionLatency=2\n#ConnectionSupervisionTimeout=\n\n[GATT]\n")
+subprocess.run(["python3", str(script), str(p)], check=True)
+out = p.read_text()
+assert "MinConnectionInterval=6\n" in out
+assert "MaxConnectionInterval=9\n" in out
+assert "ConnectionLatency=2\n" in out
+assert "ConnectionSupervisionTimeout=300\n" in out
+subprocess.run(["python3", str(script), str(p)], check=True)
+assert p.read_text() == out
+
+p2 = work / "bt-no-le.conf"
+p2.write_text("[General]\nName=elish\n")
+subprocess.run(["python3", str(script), str(p2)], check=True)
+assert "[LE]\nMinConnectionInterval=6\nMaxConnectionInterval=9\nConnectionLatency=0\nConnectionSupervisionTimeout=300\n" in p2.read_text()
+PY
+then
+    pass "elish-bt-le-latency applies [LE] low-latency defaults idempotently and preserves overrides"
+else
+    bad "elish-bt-le-latency behavior check failed"
 fi
 
 emit "test-autorotate-toggle: extension logic against stub shell modules"

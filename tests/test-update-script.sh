@@ -133,6 +133,7 @@ assert_contains "pacman -Sy ran" "-Sy --noconfirm" "$LOG"
 assert_contains "pacman -Syu --needed ran" "-Syu --needed --noconfirm" "$LOG"
 assert_contains "targeted --overwrite passed for libcamera yaml" "--overwrite usr/share/libcamera/ipa/simple/ov13b10.yaml" "$LOG"
 assert_contains "targeted --overwrite passed for elish-autorotate" "--overwrite usr/local/bin/elish-autorotate" "$LOG"
+assert_contains "targeted --overwrite passed for elish-bt-le-latency" "--overwrite usr/lib/elish/elish-bt-le-latency" "$LOG"
 assert_contains "targeted --overwrite passed for elish-hdr" "--overwrite usr/local/bin/elish-hdr" "$LOG"
 assert_not_contains "never passes wildcard --overwrite '*'" "--overwrite *" "$LOG"
 syu_line=$(grep ' -Syu ' "$LOG" | tail -1)

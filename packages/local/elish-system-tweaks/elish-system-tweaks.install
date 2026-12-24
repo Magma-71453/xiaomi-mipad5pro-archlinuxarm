@@ -1,5 +1,8 @@
 post_install() {
-  echo "==> elish-system-tweaks installed (autorotate power gating + PCIe ASPM powersupersave)."
+  if [ -x /usr/lib/elish/elish-bt-le-latency ]; then
+    /usr/lib/elish/elish-bt-le-latency || true
+  fi
+  echo "==> elish-system-tweaks installed (autorotate power gating + PCIe ASPM + BLE low-latency)."
 }
 
 post_upgrade() {

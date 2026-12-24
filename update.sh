@@ -71,6 +71,9 @@ EOF
         "usr/local/bin/elish-autorotate"
         "usr/lib/systemd/user/elish-autorotate.service"
         "usr/lib/tmpfiles.d/elish-pcie-aspm.conf"
+        "usr/lib/elish/elish-bt-le-latency"
+        "usr/lib/systemd/system/elish-bt-le-latency.service"
+        "usr/lib/systemd/system/bluetooth.service.d/10-elish-ble-latency.conf"
     )
 
     local -a SUDO_CMD=()
