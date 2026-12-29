@@ -352,3 +352,42 @@ restore `dtbo_b` or rewrite Android. From Linux the installed aarch64 slot selec
 From the bootloader use `fastboot set_active a` (or `fastboot --set-active=a`).
 Check the result and verify the selected slot before a separately authorized reboot. If
 you cannot establish the slot, stop.
+
+### One-click OS switcher (`elish-os-switch`)
+
+Installed systems include a touch-friendly **OS Switcher (Android / Linux)**
+(`org.elish.OsSwitcher.desktop`, `/usr/local/bin/elish-os-switch-app`) and a CLI
+backend (`/usr/local/bin/elish-os-switch`) that switch the ABL active slot without
+writing any partition:
+
+```bash
+sudo /usr/local/bin/elish-os-switch status          # show active slot and slot flags
+sudo /usr/local/bin/elish-os-switch android         # switch to slot 0 (_a = Android) and reboot
+sudo /usr/local/bin/elish-os-switch linux           # switch to slot 1 (_b = Linux) and reboot
+sudo /usr/local/bin/elish-os-switch android --no-reboot
+sudo /usr/local/bin/elish-os-switch android --dry-run
+```
+
+Safety gates before any reboot is scheduled:
+
+- requires root and refuses to switch if the target slot is not marked bootable
+  (`qbootctl -b`);
+- latches slot `_b` (`qbootctl -m 1`) successful when switching from Linux to
+  Android so ABL does not consume its retry counter (B-192);
+- runs `qbootctl -s <slot>` and re-reads `qbootctl -a`, aborting without rebooting
+  if the active slot did not change to the expected suffix.
+
+Restart method (`--method`, default `watchdog`): mainline `qcom-wdt` on this board
+does not service non-panic restarts in `qcom_wdt_restart` (`bite_on_panic` is
+false) and `msm-restart` binds no device, so Linux `reboot` falls back to PSCI
+`SYSTEM_RESET`, which can power the tablet off instead of warm-booting (B-226).
+The default `watchdog` method schedules `elish-wdt-reset` in a detached
+transient systemd unit (`sleep 3`, `sync`, best-effort root remount read-only,
+then a `qcom,kpss-wdt` MMIO hardware bite) that resets the SoC directly into ABL
+without PSCI. Pass `--method systemd` to use normal `systemctl reboot` on units
+where PSCI warm reboot works.
+
+To go back to Linux from stock unrooted Android, reboot to the bootloader and
+run `fastboot set_active b` followed by `fastboot reboot`. From rooted Android,
+running an Android-compatible `qbootctl -s 1` with root works as well (stock
+MIUI SELinux denies unrooted shell access to the boot-control HAL and `misc`).

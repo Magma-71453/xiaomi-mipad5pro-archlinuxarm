@@ -254,7 +254,7 @@ systemctl is-enabled elish-abl-mark-success.service
 sudo /usr/local/bin/qbootctl -n 1
 ```
 
-**恢复路径同样要在刷写前确认：** Android 仍完整保留在槽位 `a`。需要回到 Android 时不要重刷镜像，用 `sudo /usr/local/bin/qbootctl -s 0`（或 fastboot 下 `fastboot set_active a`），复核槽位后再单独授权重启。无法确认槽位或 Android 状态时，停止操作。
+**恢复路径同样要在刷写前确认：** Android 仍完整保留在槽位 `a`。需要回到 Android 时不要重刷镜像，用 `sudo /usr/local/bin/qbootctl -s 0`（或 fastboot 下 `fastboot set_active a`），复核槽位后再单独授权重启。无法确认槽位或 Android 状态时，停止操作。 在 GNOME 桌面内一键切换可直接打开「双系统切换（OS Switcher）」应用，或运行 `sudo /usr/local/bin/elish-os-switch android`（自动回读校验槽位，默认采用硬件看门狗复位绕开 PSCI 关机问题，见 B-226；详见 [Back to Android](docs/flash-guide.md#back-to-android)）。
 
 > `scripts/flash-elish.sh` 是唯一带完整门禁的刷写入口：默认只空跑（dry-run），实际写入必须显式 `--execute`，且只允许 `boot_b`、`esp`、`linux` 三个目标加 `dtbo_b` 的有门禁擦除。Release 说明里给出的裸 `fastboot flash` 序列等价于同样的写入，但**放弃**了镜像校验、容量检查与擦除确认，出问题时不会停下。
 

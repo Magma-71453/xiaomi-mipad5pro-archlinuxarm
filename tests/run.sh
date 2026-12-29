@@ -69,7 +69,10 @@ static_checks() {
                "$REPO"/packages/local/elish-speaker-dsp/elish-speaker-dsp-ctl \
                "$REPO"/packages/local/elish-speaker-dsp/elish-speaker-dsp-app \
                "$REPO"/packages/local/elish-camera-bridge/elish-camera-bridge \
-               "$REPO"/packages/local/elish-camera/elish-camera)
+               "$REPO"/packages/local/elish-camera/elish-camera \
+               "$REPO"/configs/rootfs/usr/local/bin/elish-os-switch \
+               "$REPO"/configs/rootfs/usr/local/bin/elish-wdt-reset \
+               "$REPO"/configs/rootfs/usr/local/bin/elish-os-switch-app)
     for file in "${pys[@]}"; do
         [ -f "$file" ] || continue
         if PYTHONPYCACHEPREFIX="$BUILD_ROOT/pycache" python3 -m py_compile "$file"; then
@@ -533,7 +536,7 @@ PY
                       test-manifest-provenance.sh test-release-preflight.sh \
                       test-pacman-repo.sh test-charge-control.sh test-gps-airoha.sh \
                       test-speaker-dsp.sh test-display-color.sh test-camera-stack.sh \
-                      test-update-script.sh; do
+                      test-update-script.sh test-os-switch.sh; do
         if bash "$REPO/tests/$provenance"; then
             printf '  ok  %s\n' "$provenance"
         else

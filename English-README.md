@@ -254,7 +254,7 @@ systemctl is-enabled elish-abl-mark-success.service
 sudo /usr/local/bin/qbootctl -n 1
 ```
 
-**Settle the recovery path before flashing too:** Android stays intact on slot `a`. To go back, do not re-flash — use `sudo /usr/local/bin/qbootctl -s 0` (or `fastboot set_active a` from the bootloader), check the slot again, and reboot only with separate authorisation. If the slot or the Android state is unclear, stop.
+**Settle the recovery path before flashing too:** Android stays intact on slot `a`. To go back, do not re-flash — use `sudo /usr/local/bin/qbootctl -s 0` (or `fastboot set_active a` from the bootloader), check the slot again, and reboot only with separate authorisation. If the slot or the Android state is unclear, stop. For a one-click switch from the running GNOME desktop use the `OS Switcher` app or `sudo /usr/local/bin/elish-os-switch android`, which verifies the slot readback and uses a hardware watchdog reset to avoid the PSCI poweroff issue (B-226; see [Back to Android](docs/flash-guide.md#back-to-android)).
 
 > `scripts/flash-elish.sh` is the only flash entry point that carries the full gates: it is dry-run by default, writes only with an explicit `--execute`, and touches only `boot_b`, `esp` and `linux` plus the gated `dtbo_b` erase. The bare `fastboot flash` sequence printed in the release notes writes the same partitions but **drops** the image digests, the capacity check and the erase confirmation, so it will not stop when something is wrong.
 

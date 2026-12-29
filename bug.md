@@ -2604,6 +2604,61 @@ workaround had been verified on 7.3.8-17 the same day.
   (101/101), `tests/run.sh` (9 step(s), 0 failed), and
   `scripts/audit-hygiene.sh` (0 failures).
 
+### B-226 — Linux reboot turns into poweroff or black-screen hang via PSCI reset; hardware watchdog reset for OS switching (2026-12-29)
+
+- Symptom: on CSOT with `linux-elish 7.3.8-27` (booted from slot `_b` into GNOME
+  Wayland), `systemctl reboot` completed userspace shutdown (`last -x` recorded
+  `shutdown` entries with no following `reboot` boot) and the tablet stayed off
+  until the operator pressed the physical power key. Switching slots with
+  `qbootctl -s` worked, but a plain reboot did not bring up the selected slot
+  without a cold power-on. One bootloader `fastboot reboot` also dropped to
+  power-off on the same unit.
+- Root cause: normal `reboot` on this mainline device falls through to PSCI
+  `SYSTEM_RESET` via the stock TrustZone. The `qcom-wdt` driver only services
+  non-panic restarts when `bite_on_panic` is set; `match_data_kpss`
+  (`qcom,apss-wdt-sm8250` / `qcom,kpss-wdt`) leaves it false, and
+  `qcom_wdt_restart()` returns immediately for non-panic calls
+  (`drivers/watchdog/qcom-wdt.c`). The `msm-restart` (`CONFIG_POWER_RESET_MSM`)
+  driver is built in but binds no device on this DT, leaving PSCI reset to
+  power off or hang at a black screen on warm reboot rather than completing a
+  clean warm boot into the newly selected A/B slot.
+- Fix: add `elish-os-switch` (CLI), `elish-os-switch-app` (GTK4/Libadwaita UI and
+  `org.elish.OsSwitcher.desktop`), and `elish-wdt-reset` under
+  `configs/rootfs/usr/local/bin` plus `/usr/share/applications`.
+  `elish-os-switch` switches active slot only through `qbootctl` (never writing
+  `boot_*`, `dtbo_*` or userdata), checks that the target slot is bootable,
+  latches slot 1 successful when leaving Linux, and requires an exact active-slot
+  readback before scheduling any restart. Its default `--method watchdog`
+  schedules `elish-wdt-reset` in a transient systemd unit after `sleep 3`,
+  `sync` and a best-effort root read-only remount; `elish-wdt-reset` triggers a
+  `qcom,kpss-wdt` MMIO sequence (`WDT_EN=0`, `WDT_RST=1`, scaled BARK/BITE ticks,
+  `WDT_EN=1`) via `/dev/mem` so the hardware watchdog bites in ~0.13 s without
+  PSCI. `--method systemd` keeps `systemctl reboot` selectable. No ABL/U-Boot or
+  ESP layout changes are required.
+- Verification:
+  - Host (aarch64 Linux, `2026-12-29`): `tests/test-os-switch.sh` 35/35 checks
+    passed (mock `QBOOTCTL`/`SYSTEMD_RUN`; 0755/0644 modes, `py_compile` and
+    `--help` smoke tests, `status --json` parsing tolerating real `qbootctl`
+    stderr `slot_suffix` warnings, `--dry-run`/`--no-reboot` never scheduling
+    reset, unbootable target refused with rc=3, active-slot readback mismatch
+    refusing reset with rc=4, `elish-wdt-reset --dry-run` plan). Added to
+    `tests/run.sh` static `py_compile` and host sub-test list without changing
+    the documented 9-step count.
+  - Device (CSOT, `linux-elish 7.3.8-27`, MIUI `V12.5.7.0.RKYCNXM` on slot `_a`,
+    2026-12-29):
+    - `qbootctl -s 0` + `qcom,kpss-wdt` MMIO hardware reset from Linux `_b`
+      booted MIUI on `_a` without any physical power-button press (operator
+      confirmed MIUI home screen on the tablet).
+    - Installed `/usr/local/bin/elish-os-switch android` from Linux returned
+      `Active slot verified` and scheduled `elish-os-switch-reboot.service`;
+      MIUI returned on USB ADB in **48.9 s** with `ro.boot.slot_suffix=_a` and
+      `ro.build.version.incremental=V12.5.7.0.RKYCNXM`.
+    - Reverse path `_a` to `_b` via `fastboot set_active b` + `fastboot reboot`
+      returned Linux SSH in **23.7 s**; on a later run one `fastboot reboot`
+      dropped to power-off (consistent with PSCI/ABL warm-reset behaviour).
+      Full Android-to-Linux companion trigger using the same GPT-only slot
+      switch is implemented and pending end-to-end retest.
+
 ## Closed records kept for traceability
 
 | ID | Subject | Outcome |
