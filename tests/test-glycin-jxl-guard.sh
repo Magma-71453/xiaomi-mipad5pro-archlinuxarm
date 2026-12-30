@@ -93,7 +93,7 @@ fi
 
 printf '== test-glycin-jxl-guard: packaging checks ==\n'
 
-if grep -qx 'pkgrel=3' "$PKGBUILD" \
+if grep -qx 'pkgrel=4' "$PKGBUILD" \
     && grep -q 'install -Dm755 "\$srcdir/elish-glycin-jxl"' "$PKGBUILD" \
     && grep -q '"\$pkgdir/usr/lib/elish/elish-glycin-jxl"' "$PKGBUILD" \
     && grep -q 'install -Dm644 "\$srcdir/glycin-jxl.conf"' "$PKGBUILD" \

@@ -60,7 +60,11 @@ setup_nat_and_forward() {
     nft add table ip elish_usb_nat
     nft 'add chain ip elish_usb_nat post { type nat hook postrouting priority 100; policy accept; }'
     local uplink_iface; uplink_iface=$(ip route show default 2>/dev/null | awk "/^default/ {print \$5; exit}" || true)
-    nft add rule ip elish_usb_nat post ip saddr "$SUBNET" ${uplink_iface:+oifname != "$uplink_iface"} masquerade
+    if [ -n "$uplink_iface" ]; then
+        nft add rule ip elish_usb_nat post ip saddr "$SUBNET" oifname != "$uplink_iface" masquerade
+    else
+        nft add rule ip elish_usb_nat post ip saddr "$SUBNET" masquerade
+    fi
     nft 'add chain ip elish_usb_nat fwdchain { type filter hook forward priority 0; policy accept; }'
     local in_iface; in_iface=$(cat /run/elish-usb-net.iface 2>/dev/null || echo usb0)
     nft add rule ip elish_usb_nat fwdchain iifname "$in_iface" accept
