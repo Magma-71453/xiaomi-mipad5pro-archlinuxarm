@@ -50,8 +50,10 @@ restore them.
    `.build/` is an ignored cache/intermediate tree. Keep parameters and source
    provenance.
 3. Never track binaries, firmware, images, download caches or credential files,
-   except the sole whitelisted repository-root `parted-arm64` utility (enforced
-   by `scripts/audit-hygiene.sh`).
+   except the two narrow SHA-pinned whitelisted artifacts enforced by
+   `scripts/audit-hygiene.sh`: repository-root `parted-arm64` and
+   `packages/android/os-switch/ElisSwitch.apk` (pinned by exact path and SHA-256;
+   contains Java DEX and the hash-pinned official Magisk `bootctl` asset only).
 4. **`bug.md` is the only defect ledger.** Number entries `B-nnn` ascending and
    record symptom, root cause, fix and verification, distinguishing historical
    evidence from current retests. Do not create a second issue file.
@@ -77,8 +79,9 @@ restore them.
 | `configs/rootfs/packages.list` | explicit package list; dependencies go to the resolver |
 | `configs/rootfs/{etc,usr,home}/` | rootfs overlay source of truth |
 | `configs/rootfs/etc/mkinitcpio.d/linux-elish.preset`, `usr/lib/initcpio/{install,hooks}/` | initramfs generation |
-| `packages/local/` | locally patched packages: default `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`, `elish-airoha-gnss`, `elish-display-color`, `libcamera` (+ `libcamera-ipa`), `elish-camera-bridge` (`1.0.0-4`, serialized switching & `EBUSY` retry, device-verified CSOT 2026-12-29, B-226), `elish-camera`, `elish-system-tweaks` (`1.0.0-3`, adds zero-conflict `glycin-jxl` CPU 0 / `nice -n 10` guard without wall-clock `timeout`, device-verified CSOT 2026-12-29, B-228), the `linux-elish` PKGBUILD (`7.3.8-30`, with prebuilt `v4l2loopback 0.15.4`) and opt-in `mesa-turnip-git` (deterministic `fetch_git_archive`, host-verified, B-227) |
-| `parted-arm64` | sole whitelisted tracked binary: static aarch64 GNU Parted 3.8 for manual Recovery partitioning (SHA-256 `01f78cae475222fd96cf556eaf38b8c4fc7016138cabd2bbd6cf1cf6fca54609`); enforced by `scripts/audit-hygiene.sh` ELF and status gates |
+| `packages/local/` | locally patched packages: default `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`, `elish-airoha-gnss`, `elish-display-color`, `libcamera` (+ `libcamera-ipa`), `elish-camera-bridge` (`1.0.0-4`, serialized switching & `EBUSY` retry, device-verified CSOT 2026-12-29, B-226), `elish-camera`, `elish-system-tweaks` (`1.0.0-4`, daily UX Wi-Fi/hotspot/SMB/extensions/OS-switcher bundle; also adds zero-conflict `glycin-jxl` CPU 0 / `nice -n 10` guard without wall-clock `timeout`, device-verified CSOT 2026-12-29, B-228), the `linux-elish` PKGBUILD (`7.3.8-30`, with prebuilt `v4l2loopback 0.15.4`) default `gnome-control-center` (`51.2.1-7`, also builds `gnome-keybindings` sub-package), default `gnome-control-center` (`51.2.1-7`, also builds `gnome-keybindings` sub-package), and opt-in `mesa-turnip-git` (deterministic `fetch_git_archive`, host-verified, B-227) |
+| `parted-arm64` | whitelisted tracked ELF binary: static aarch64 GNU Parted 3.8 for manual Recovery partitioning (SHA-256 `01f78cae475222fd96cf556eaf38b8c4fc7016138cabd2bbd6cf1cf6fca54609`); enforced by `scripts/audit-hygiene.sh` ELF and status gates |
+| `packages/android/os-switch/ElisSwitch.apk` | sole whitelisted tracked APK (ElisSwitch 1.1 MIUI->Linux switcher; SHA-256 `187aaedaa7c7e95b6b7ba9826a61e9c8241d3c41b0cf54483e42f878c0261745`, `bootctl` SHA-256 `36b977ec...0cdef6`); exact path+hash allowlist in `scripts/audit-hygiene.sh`, guarded by `tests/test-hygiene.sh` and `tests/test-android-switcher.py` |
 | `perf/schedplace/` | thread-placement daemon |
 | `scripts/`, `scripts/lib/` | build, resolve, verify, flash tooling |
 | `tests/run.sh` | host regression entry point |
@@ -111,8 +114,8 @@ rolls, so that hash cannot be pinned forever).
 | kernel packages | `build-kernel-pkg.sh` → `linux-elish` and `linux-elish-headers`; stages the boot-kernel hook and asserts both files are in the package; metadata + namcap checked by `check-package-quality.sh` |
 | boot kernel copy | `80-elish-boot-kernel.hook` + `usr/lib/elish/elish-sync-boot-kernel` (shipped in `linux-elish`) copy `/usr/lib/modules/<krel>/vmlinuz` to `/boot/vmlinuz-linux-elish` before `90-mkinitcpio-install` regenerates the initramfs — the bootloader starts the ESP copy, so nothing else may own that write (B-195) |
 | U-Boot | `build-uboot.sh` → `u-boot.img` (pinned `v2026.10`, no-padding DTB, D-018) |
-| local packages | `build-local-pkgs.sh` (`libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`, `elish-airoha-gnss`, `elish-display-color`, `libcamera`, `elish-camera-bridge`, `elish-camera`, `elish-system-tweaks`; opt-in `elish-speaker-dsp` and `mesa-turnip-git` carry `.opt-in` and are skipped by default) inside `.build/aarch64-chroot` with the extended build dependencies with `configs/makepkg/90-elish.conf`; extracts built `libssc`/`libcamera` into the chroot for downstream builds and records digests in `.build/local-pkgs/.source-<name>` |
-| pacman repo | GPG-signed 21-package `[elish]` repository (`linux-elish`, `linux-elish-headers`, `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `elish-speaker-dsp`, `pipewire-pulse`, `wireplumber`, `libpulse`, `elish-airoha-gnss`, `elish-display-color`, `libcamera`, `libcamera-ipa`, `elish-camera-bridge`, `elish-camera`, `elish-system-tweaks`, opt-in `mesa-turnip-git`) via `publish-pacman.yml` + `publish-pacman-repo.sh` (`--sign-key`, `--require-signed`, ephemeral GNUPGHOME); flat `ELISH_PKG_REPO_SERVER` entry before `[core]`, incremental `push`/`workflow_dispatch` with fail-closed verified reuse; end-user update via repository-root `update.sh` ([docs/pacman-repo.md](docs/pacman-repo.md)) |
+| local packages | `build-local-pkgs.sh` (`libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`, `elish-airoha-gnss`, `elish-display-color`, `libcamera`, `elish-camera-bridge`, `elish-camera`, `elish-system-tweaks`, `gnome-control-center`; opt-in `elish-speaker-dsp` and `mesa-turnip-git` carry `.opt-in` and are skipped by default) inside `.build/aarch64-chroot` with the extended build dependencies with `configs/makepkg/90-elish.conf`; extracts built `libssc`/`libcamera` into the chroot for downstream builds and records digests in `.build/local-pkgs/.source-<name>` |
+| pacman repo | GPG-signed 23-package `[elish]` repository (`linux-elish`, `linux-elish-headers`, `libssc`, `iio-sensor-proxy`, `libgtop`, `elish-charge-control`, `qsee-supplicant`, `libfprint`, `elish-speaker-compressor`, `elish-speaker-dsp`, `pipewire-pulse`, `wireplumber`, `libpulse`, `elish-airoha-gnss`, `elish-display-color`, `libcamera`, `libcamera-ipa`, `elish-camera-bridge`, `elish-camera`, `elish-system-tweaks`, `gnome-control-center`, `gnome-keybindings`, opt-in `mesa-turnip-git`) via `publish-pacman.yml` + `publish-pacman-repo.sh` (`--sign-key`, `--require-signed`, ephemeral GNUPGHOME); flat `ELISH_PKG_REPO_SERVER` entry before `[core]`, incremental `push`/`workflow_dispatch` with fail-closed verified reuse; end-user update via repository-root `update.sh` ([docs/pacman-repo.md](docs/pacman-repo.md)) |
 | rootfs | `build-rootfs.sh --kernel-pkg <dir> --firmware <dir> --overlay <dir> --tar-only`: bootstrap, closure, overlay, users, systemd, dconf, keyring, kernel package, firmware, hexagonfs; then `mkinitcpio -p linux-elish` and `make-esp-image.sh` |
 | root image | `make-f2fs-image-root.sh`: root/loop/`tar` rebuild, default 8 GiB, host-side fsck gate |
 | manifest | `collect-manifest.sh --date YYYYMMDD`; refuses stale module fragments |
@@ -178,7 +181,7 @@ size, then rerun `collect-manifest.sh`.
 | `etc/gdm/custom.conf` | `WaylandEnable=true`, `AutomaticLoginEnable=true`, `AutomaticLogin=elish` |
 | `etc/dconf/profile/user`, `db/local.d/00-elish` | local DB enables `screen-keyboard-enabled`; `dconf update` at build time |
 | `home/elish/.config/monitors.xml` | default GNOME display scale **166%** (`1.6666666269302368`, `1536×960` logical on `2560×1600@120`); `elish-hdr` and `elish-display-color hdr` preserve current scale and transform |
-| `usr/share/gnome-shell/extensions/elish-autorotate@elish`, `schemas/99-elish-shell.gschema.override` | the quick-settings Auto Rotate switch writes only `orientation-lock`; the default-on state is a schema override, never system dconf |
+| `usr/share/gnome-shell/extensions/elish-autorotate@elish` (rootfs), `usr/share/glib-2.0/schemas/99-elish-shell.gschema.override` (shipped by `elish-system-tweaks` with the default extension list) | the quick-settings Auto Rotate switch writes only `orientation-lock`; the default-on state is a schema override, never system dconf |
 | builder user section | default `elish`, groups wheel/audio/video/input/render; re-check GDM/home when changing `ELISH_USER` |
 
 Target GNOME 51.2 (current resolution: shell `1:51.2-1`, GDM/mutter `51.2-1`,
@@ -353,9 +356,10 @@ device photo exists, say so instead of substituting a config diff.
   service raised `AttributeError` and the D-Bus checks failed there; the
   charge-control backend and tests use the portable API. The separate
   `configs/rootfs/usr/local/bin/elish-powerprofiles` still contains
-  `GLibUnix.signal_add` and is not exercised by the Ubuntu D-Bus tests; migrate
-  it when touching that script.
-- Local `libfprint` fpcqsee carries `0005-fpcqsee-wait-hardening.patch` (capture-loop and lift-wait fixes, B-212), `0006-fpcqsee-always-on.patch` (`temp_hot_seconds = -1`, matching upstream FPC/Goodix drivers, B-213) and a retrying `fpcqsee-fprintd` loader wrapper (B-214). `tests/run.sh` guards all three; keep the wrapper checksum in sync when editing it.
+  `GLibUnix.signal_add` used to ship in `configs/rootfs/usr/local/bin/elish-powerprofiles`;
+  it is now migrated to `GLib.unix_signal_add` and packaged in
+  `elish-system-tweaks` (`1.0.0-4`) so `update.sh` delivers it to existing devices.
+- Local `libfprint` fpcqsee carries `0005-fpcqsee-wait-hardening.patch` (capture-loop and lift-wait fixes, B-212), `0006-fpcqsee-always-on.patch` (`temp_hot_seconds = -1`, matching upstream FPC/Goodix drivers, B-213) and a retrying `fpcqsee-fprintd` loader wrapper (B-214), plus `0007-fpcqsee-factory-set-gid.patch` (`libfprint 1.94.100-19`, FPC factory group-id `route 11 cmd 10` fix; keeps the original `.tar` source pin and `-flto` removal). `tests/run.sh` guards the wrapper/checksums; keep the wrapper checksum and PKGBUILD `sha256sums` in sync when editing them.
 - Kernel patches must be verified on a freshly extracted pinned
   `elish-7.3.8` tarball, not only `.build/kbuild/src`: patch `0013` duplicated
   the baseline `CHARGING_ENABLE_CMD` ordering hunks, so 2/6 hunks failed on

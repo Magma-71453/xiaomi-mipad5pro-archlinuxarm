@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""Safe airplane mode for Elish (no /dev/rfkill writes, no `nmcli radio` calls).
+
+Commands:
+  on      Stop hotspot (NM connection down + ap0 link down, vif kept) and
+          disconnect Wi-Fi STA, temporarily disabling STA profile autoconnect.
+          Records prior STA/hotspot state and original autoconnect values.
+  off     Restore saved connection.autoconnect values, bring the previous Wi-Fi STA connection back up,
+          restart hotspot ONLY if it was active before `on` (otherwise hotspot
+          is left off by default), and remove the airplane state files.
+  status  Print JSON status (airplane, wifi_sta, hotspot, ap_link, ...).
+
+Concurrency: holds an flock on /run/elish-safe-airplane.lock for on/off, which
+elish-wifi-recovery also tries (non-blocking) before reconnecting. The flag file
+/run/elish-airplane-safe/on is written FIRST on `on` so recovery backs off ASAP.
+"""
+
+import fcntl
+import json
+import os
+import sys
+import time
+
+os.environ["LC_ALL"] = "C"
+os.environ["LANG"] = "C"
+
+STA_IFACE = os.environ.get("ELISH_WIFI_IFACE", "wlp1s0")
+def resolve_sta_con():
+    """Explicit override, else current active STA profile, else top-priority STA profile."""
+    explicit = os.environ.get("ELISH_WIFI_CON", "")
+    if explicit:
+        return explicit
+    _, out, _ = run(["nmcli", "-g", "GENERAL.CONNECTION", "device", "show", STA_IFACE], timeout=8)
+    name = out.strip()
+    if name and name != "--":
+        return name
+    profs = sta_profiles_autoconnect()
+    if profs:
+        return next(iter(profs.values()))[0]
+    return ""
+AP_IFACE = os.environ.get("ELISH_HOTSPOT_IFACE", "ap0")
+HOTSPOT_CON = os.environ.get("ELISH_HOTSPOT_CON", "elish-hotspot")
+HOTSPOT_SCRIPT = "/usr/local/bin/elish-hotspot"
+
+STATE_DIR = "/run/elish-airplane-safe"
+FLAG_FILE = os.path.join(STATE_DIR, "on")
+STATE_JSON = os.path.join(STATE_DIR, "state.json")
+LOCK_FILE = "/run/elish-safe-airplane.lock"
+
+
+def run(cmd, timeout=20):
+    import subprocess
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout"
+    except OSError as e:
+        return 127, "", str(e)
+
+
+def write_atomic(path, content, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w") as f:
+        f.write(content)
+        f.flush()
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def split_nmcli(line):
+    out, cur, esc = [], [], False
+    for ch in line:
+        if esc:
+            cur.append(ch)
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    if esc:
+        cur.append("\\")
+    out.append("".join(cur))
+    return out
+
+
+def sta_profiles_autoconnect():
+    """Map {uuid: (name, autoconnect_yes_no)} for STA profiles usable on STA_IFACE."""
+    rc, out, _ = run([
+        "nmcli", "-t", "-f",
+        "connection.uuid,connection.id,connection.type,connection.interface-name,"
+        "connection.autoconnect,802-11-wireless.mode",
+        "connection", "show",
+    ], timeout=15)
+    res = {}
+    if rc != 0:
+        return res
+    for line in out.splitlines():
+        parts = split_nmcli(line)
+        if len(parts) < 6:
+            continue
+        uuid, name, ctype, iface, auto, mode = parts[:6]
+        if ctype != "802-11-wireless":
+            continue
+        if mode not in ("infrastructure", ""):
+            continue
+        if iface not in ("", STA_IFACE):
+            continue
+        res[uuid] = (name, auto or "yes")
+    return res
+
+
+def profile_autoconnect(con=None):
+    con = con or resolve_sta_con()
+    if not con:
+        return "yes"
+    rc, out, _ = run(["nmcli", "-g", "connection.autoconnect", "connection", "show", con], timeout=8)
+    return out.strip() if rc == 0 and out.strip() else "yes"
+
+
+def sta_info():
+    rc, out, _ = run([
+        "nmcli", "-f", "GENERAL.STATE,GENERAL.CONNECTION", "device", "show", STA_IFACE,
+    ], timeout=8)
+    state = -1
+    conn = ""
+    if rc == 0:
+        for line in out.splitlines():
+            if ":" not in line:
+                continue
+            k, v = line.split(":", 1)
+            k, v = k.strip(), v.strip()
+            if k == "GENERAL.STATE":
+                try:
+                    state = int(v.split()[0])
+                except (ValueError, IndexError):
+                    pass
+            elif k == "GENERAL.CONNECTION":
+                conn = "" if v == "--" else v
+    # Confirm association at 802.11 layer as well (avoids stale NM state).
+    rc_iw, out_iw, _ = run(["iw", "dev", STA_IFACE, "link"], timeout=5)
+    associated = rc_iw == 0 and "Connected to" in out_iw
+    connected = associated and state == 100
+    state_text = f"{state}" + (f"({conn})" if conn else "")
+    return {
+        "connected": connected,
+        "associated": associated,
+        "nm_state": state,
+        "nm_state_text": state_text,
+        "connection": conn,
+        "autoconnect": profile_autoconnect(),
+    }
+
+
+def ap_status():
+    rc_link, out_link, _ = run(["ip", "-br", "link", "show", "dev", AP_IFACE], timeout=6)
+    exists = rc_link == 0 and bool(out_link)
+    link_state = "MISSING"
+    if exists:
+        parts = out_link.split()
+        link_state = parts[1] if len(parts) > 1 else "UNKNOWN"
+
+    rc_iw, out_iw, _ = run(["iw", "dev", AP_IFACE, "info"], timeout=6)
+    iw_type = ""
+    iw_ssid = ""
+    if rc_iw == 0:
+        for line in out_iw.splitlines():
+            s = line.strip()
+            if s.startswith("type "):
+                iw_type = s.split()[1]
+            elif s.startswith("ssid "):
+                iw_ssid = s[5:]
+
+    rc_act, out_act, _ = run(["nmcli", "-t", "-f", "NAME,DEVICE", "connection", "show", "--active"], timeout=8)
+    hotspot_active = False
+    if rc_act == 0:
+        for line in out_act.splitlines():
+            parts = line.split(":", 1)
+            if len(parts) == 2 and parts[1] == AP_IFACE:
+                hotspot_active = True
+    if iw_type == "AP" and iw_ssid:
+        hotspot_active = True
+
+    return {
+        "hotspot": "active" if hotspot_active else "inactive",
+        "hotspot_active": hotspot_active,
+        "ap_iface": AP_IFACE,
+        "ap_exists": exists,
+        "ap_link": link_state,
+        "ap_iw_type": iw_type,
+        "ap_ssid": iw_ssid,
+    }
+
+
+def status_dict():
+    st = sta_info()
+    ap = ap_status()
+    sta_str = f"connected:{st['connection']}" if st["connected"] else (
+        f"{st['nm_state']}" if st["nm_state"] >= 0 else "unknown"
+    )
+    if not st["connected"] and not st["associated"]:
+        sta_str = "disconnected" if st["nm_state"] in (20, 30) else sta_str
+    return {
+        "airplane": os.path.exists(FLAG_FILE),
+        "wifi_sta": sta_str,
+        "wifi_sta_connected": st["connected"],
+        "wifi_sta_nm_state": st["nm_state"],
+        "wifi_sta_connection": st["connection"],
+        "sta_autoconnect": st["autoconnect"],
+        **ap,
+    }
+
+
+def acquire_lock(max_wait=10.0):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    f = open(LOCK_FILE, "a+")
+    deadline = time.monotonic() + max_wait
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                print("warning: lock busy after timeout, continuing under airplane flag", file=sys.stderr)
+                return f
+            time.sleep(0.2)
+
+
+def stop_hotspot_safe():
+    # No vif deletion (elish-hotspot stop only deactivates NM profile + link down).
+    run([HOTSPOT_SCRIPT, "stop"], timeout=30)
+    run(["nmcli", "connection", "down", HOTSPOT_CON], timeout=15)
+    # Bring down any other profile currently active on ap0.
+    rc, out, _ = run(["nmcli", "-t", "-f", "NAME,DEVICE", "connection", "show", "--active"], timeout=8)
+    if rc == 0:
+        for line in out.splitlines():
+            parts = line.split(":", 1)
+            if len(parts) == 2 and parts[1] == AP_IFACE and parts[0] != HOTSPOT_CON:
+                run(["nmcli", "connection", "down", parts[0]], timeout=15)
+    # Keep ap0 vif present but link DOWN (never `iw dev ap0 del`).
+    run(["ip", "link", "set", "dev", AP_IFACE, "down"], timeout=8)
+    # Mark ap0 unmanaged in NM while in airplane mode so NM/supplicant cannot
+    # auto-reactivate elish-hotspot (e.g. after an ath11k firmware reset).
+    run(["nmcli", "device", "set", AP_IFACE, "managed", "no"], timeout=10)
+
+
+def enforce_sta_off(saved_autoconnect=None):
+    # Set autoconnect no on known STA profiles (and any resolved preferred profile).
+    uuids = []
+    if saved_autoconnect:
+        uuids = list(saved_autoconnect.keys())
+    else:
+        uuids = list(sta_profiles_autoconnect().keys())
+    sta_con = resolve_sta_con()
+    if sta_con:
+        rc, out, _ = run(["nmcli", "-t", "-f", "UUID", "connection", "show", sta_con], timeout=8)
+        cur_uuid = out.strip().splitlines()[0].strip() if rc == 0 and out.strip() else ""
+        if cur_uuid and cur_uuid not in uuids:
+            uuids.append(cur_uuid)
+    for u in uuids:
+        if u:
+            run(["nmcli", "connection", "modify", "uuid", u, "connection.autoconnect", "no"], timeout=10)
+    # Disconnect STA in NM (does NOT write /dev/rfkill).
+    run(["nmcli", "device", "disconnect", STA_IFACE], timeout=20)
+    run(["ip", "link", "set", "dev", AP_IFACE, "down"], timeout=8)
+
+
+def cmd_on():
+    lock_f = acquire_lock(10)
+    try:
+        already = os.path.exists(FLAG_FILE)
+        meta = {}
+        if already:
+            try:
+                with open(STATE_JSON) as f:
+                    meta = json.load(f)
+            except (OSError, ValueError):
+                meta = {}
+        else:
+            profiles = sta_profiles_autoconnect()
+            st0 = sta_info()
+            ap0 = ap_status()
+            prev_con = st0["connection"] or resolve_sta_con()
+            prev_uuid = run(["nmcli", "-g", "connection.uuid", "connection", "show", prev_con], timeout=6)[1].strip() if prev_con else ""
+            auto_prev = profiles.get(prev_uuid, (prev_con, "yes"))[1] if prev_con else "yes"
+            meta = {
+                "created_at": time.time(),
+                "sta_connected": st0["connected"],
+                "sta_autoconnect": st0["autoconnect"],
+                "sta_connection": prev_con,
+                "sta_prev_autoconnect": auto_prev,
+                "hotspot_active": ap0["hotspot_active"],
+                "autoconnect_saved": {u: auto for u, (_n, auto) in profiles.items()},
+                "names_saved": {u: name for u, (name, _a) in profiles.items()},
+            }
+
+        # Write flag + state BEFORE shutting down links so wifi-recovery backs off.
+        write_atomic(STATE_JSON, json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+        write_atomic(FLAG_FILE, "1\n")
+
+        stop_hotspot_safe()
+        enforce_sta_off(meta.get("autoconnect_saved") or {None: meta.get("sta_autoconnect", "yes")})
+
+        # Verify over up to 10s that STA is disconnected and hotspot is inactive.
+        deadline = time.monotonic() + 10
+        final = status_dict()
+        while time.monotonic() < deadline:
+            final = status_dict()
+            if final["hotspot_active"]:
+                run(["nmcli", "connection", "down", HOTSPOT_CON], timeout=10)
+                run(["ip", "link", "set", "dev", AP_IFACE, "down"], timeout=6)
+                run(["nmcli", "device", "set", AP_IFACE, "managed", "no"], timeout=8)
+                final = status_dict()
+            if not final["wifi_sta_connected"] and not final["hotspot_active"]:
+                break
+            time.sleep(1)
+        # Hold briefly to confirm hotspot stays off and STA stays down.
+        time.sleep(3)
+        final = status_dict()
+        print(json.dumps(final, ensure_ascii=False))
+        return 0
+    finally:
+        try:
+            fcntl.flock(lock_f, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        lock_f.close()
+
+
+def cmd_off():
+    lock_f = acquire_lock(15)
+    try:
+        meta = {}
+        try:
+            with open(STATE_JSON) as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            meta = {}
+
+        # 0. Return ap0 to NetworkManager management (set unmanaged during `on`).
+        run(["nmcli", "device", "set", AP_IFACE, "managed", "yes"], timeout=10)
+
+        # 1. Restore saved connection.autoconnect values for all saved profiles.
+        saved = meta.get("autoconnect_saved") or {}
+        for uuid, auto in saved.items():
+            val = "yes" if auto not in ("yes", "no") else auto
+            run(["nmcli", "connection", "modify", "uuid", uuid, "connection.autoconnect", val], timeout=10)
+        target_con = meta.get("sta_connection") or resolve_sta_con()
+        if target_con:
+            run(["nmcli", "connection", "modify", target_con, "connection.autoconnect", "yes"], timeout=10)
+
+        # 2. Bring the previous STA connection back while flag is still present.
+        run(["nmcli", "device", "wifi", "rescan", "ifname", STA_IFACE], timeout=10)
+        rc, out, err = (run(["nmcli", "-w", "25", "connection", "up", target_con, "ifname", STA_IFACE], timeout=32)
+                        if target_con else (1, "", "no-profile"))
+        if rc != 0:
+            run(["nmcli", "-w", "20", "device", "connect", STA_IFACE], timeout=25)
+
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if sta_info()["connected"]:
+                break
+            time.sleep(1)
+
+        # 3. Restore hotspot ONLY if it was active before entering airplane mode.
+        hotspot_restored = False
+        if meta.get("hotspot_active"):
+            run([HOTSPOT_SCRIPT, "start"], timeout=45)
+            hotspot_restored = True
+
+        # 4. Remove airplane state files.
+        for p in (FLAG_FILE, STATE_JSON):
+            try:
+                os.remove(p)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                print(f"warning: failed removing {p}: {e}", file=sys.stderr)
+        try:
+            os.rmdir(STATE_DIR)
+        except OSError:
+            pass
+
+        final = status_dict()
+        final["hotspot_restored"] = hotspot_restored
+        print(json.dumps(final, ensure_ascii=False))
+        return 0 if final["wifi_sta_connected"] else 1
+    finally:
+        try:
+            fcntl.flock(lock_f, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        lock_f.close()
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    if cmd == "on":
+        return cmd_on()
+    if cmd == "off":
+        return cmd_off()
+    if cmd == "status":
+        print(json.dumps(status_dict(), ensure_ascii=False))
+        return 0
+    print("usage: elish-safe-airplane {on|off|status}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

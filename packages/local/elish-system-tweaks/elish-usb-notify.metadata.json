@@ -1,0 +1,8 @@
+{
+  "uuid": "elish-usb-notify@elish",
+  "name": "USB 设备接入提示 (USB Connect Toast)",
+  "description": "Shows a GNOME toast with device type icon, product, vendor and VID:PID when a USB mouse, keyboard, storage, network adapter, camera or other USB device is plugged in, and a brief disconnect toast. Config: /etc/elish/usb-notify.json.",
+  "shell-version": [
+    "51"
+  ]
+}

@@ -607,13 +607,13 @@ stops after kernel packages, U-Boot and the kernel/package quality gates (a boot
 artifact has no ESP or rootfs). [ci.yml](../.github/workflows/ci.yml) runs `tests/run.sh`,
 the host-only `checkpatch` gate and drzee resolution; `publish-pacman.yml`
 (push on main path-filtered plus `workflow_dispatch` with `scope=auto|all|kernel|local-pkgs|mesa-turnip-git`)
-builds the twenty-one-package `[elish]` repository (`linux-elish`,
+builds the twenty-three-package `[elish]` repository (`linux-elish`,
 `linux-elish-headers`, `libssc`, `iio-sensor-proxy`, `libgtop`,
 `elish-charge-control`, `qsee-supplicant`, `libfprint`,
 `elish-speaker-compressor`, `elish-speaker-dsp`, `pipewire-pulse`, `wireplumber`,
 `libpulse`, `elish-airoha-gnss`, `elish-display-color`, `libcamera`,
 `libcamera-ipa`, `elish-camera-bridge`, `elish-camera`, `elish-system-tweaks`,
-opt-in `mesa-turnip-git`) with the same `KERNEL_W=1` build and
+`gnome-control-center`, `gnome-keybindings`, opt-in `mesa-turnip-git`) with the same `KERNEL_W=1` build and
 `check-kernel-quality.sh` gates as `build-boot.yml`, verifies reused signed
 packages fail-closed, signs and verifies every package/database with the GPG
 preflight secrets, and publishes to the moving `pacman-latest` Release with a

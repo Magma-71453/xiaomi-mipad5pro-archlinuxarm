@@ -1,0 +1,1036 @@
+--- a/include/libcamera/internal/software_isp/swisp_stats.h
++++ b/include/libcamera/internal/software_isp/swisp_stats.h
+@@ -63,6 +63,18 @@
+ 	 * \brief Sum of green-channel samples in the AF ROI
+ 	 */
+ 	uint64_t afMeanSum;
++	/**
++	 * \brief Number of 4x3 spatial tiles for Top-K autofocus statistics
++	 */
++	static constexpr unsigned int kAfTiles = 12;
++	/**
++	 * \brief Per-tile accumulated noise-gated squared gradient
++	 */
++	std::array<uint64_t, kAfTiles> afTileContrast;
++	/**
++	 * \brief Per-tile gradient sample count (all samples in tile)
++	 */
++	std::array<uint32_t, kAfTiles> afTileCount;
+ };
+ 
+ } /* namespace libcamera */
+--- a/include/libcamera/internal/software_isp/swstats_cpu.h
++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
+@@ -69,6 +69,9 @@
+ 
+ 		const bool afRow = (y >= window_.height / 4 &&
+ 				    y < (window_.height * 3) / 4);
++		unsigned int tr = window_.height ? (static_cast<unsigned int>(y - window_.y) * 3u) / window_.height : 0;
++		curAfTileRow_ = tr > 2 ? 2 : tr;
++		curAfY_ = y;
+ 		(this->*stats0_)(src, stats_[statsBufferIndex], afRow);
+ 	}
+ 
+@@ -83,6 +86,9 @@
+ 
+ 		const bool afRow = (y >= window_.height / 4 &&
+ 				    y < (window_.height * 3) / 4);
++		unsigned int tr = window_.height ? (static_cast<unsigned int>(y - window_.y) * 3u) / window_.height : 0;
++		curAfTileRow_ = tr > 2 ? 2 : tr;
++		curAfY_ = y;
+ 		(this->*stats2_)(src, stats_[statsBufferIndex], afRow);
+ 	}
+ 
+@@ -125,6 +131,16 @@
+ 	unsigned int stride_;
+ 	unsigned int sumShift_;
+ 
++	unsigned int curAfTileRow_ = 0;
++	int afThreshold_ = 10;
++	unsigned int lastAfCols_ = 0;
++	unsigned int curAfY_ = 0;
++	uint64_t afLineSeq_ = 0;
++	std::vector<uint16_t> curAfGreen_;
++	std::vector<uint16_t> afRingRows_[3];
++	unsigned int afRingY_[3] = { 0, 0, 0 };
++	void accumulateAfTiles(SwIspStats &stats, unsigned int lineY);
++
+ 	std::vector<SwIspStats> stats_;
+ 	SharedMemObject<SwIspStats> sharedStats_;
+ 	Benchmark bench_;
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -11,6 +11,8 @@
+ 
+ #include "libcamera/internal/software_isp/swstats_cpu.h"
+ 
++#include <cstdlib>
++
+ #include <libcamera/base/log.h>
+ 
+ #include <libcamera/stream.h>
+@@ -162,6 +164,11 @@
+ SwStatsCpu::SwStatsCpu(const CameraManager &cm)
+ 	: sharedStats_("softIsp_stats"), bench_(cm, "CPU stats")
+ {
++	if (const char *envTh = std::getenv("ELISH_AF_THRESHOLD")) {
++		const int v = std::atoi(envTh);
++		if (v >= 1 && v <= 100)
++			afThreshold_ = v;
++	}
+ 	if (!sharedStats_)
+ 		LOG(SwStatsCpu, Error)
+ 			<< "Failed to create shared memory for statistics";
+@@ -190,7 +197,7 @@
+ 	[[maybe_unused]] uint8_t afHistCount = 0;              \
+ 	unsigned int afIdx = 0;                                \
+ 	const unsigned int afStart = window_.width / 16;       \
+-	const unsigned int afEnd = (window_.width * 3) / 16;
++	const unsigned int afEnd = (window_.width * 3) / 16;;
+ 
+ #define SWSTATS_ACCUMULATE_LINE_STATS(div)                                     \
+ 	sumR += r;                                                             \
+@@ -212,6 +219,7 @@
+ 	yVal += b * kBlueYMul;                                                 \
+ 	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div))]++; \
+                                                                                \
++	curAfGreen_[afIdx] = static_cast<uint16_t>(g8);                        \
+ 	if (afRow && afIdx >= afStart && afIdx < afEnd) {                      \
+ 		int afG = static_cast<int>(g8);                                \
+ 		afMeanSum += g8;                                               \
+@@ -230,11 +238,11 @@
+ 	}                                                                      \
+ 	afIdx++;
+ 
+-#define SWSTATS_ACCUMULATE_LINE_STATS_10P(gFirstG, gNextG)                              \
++#define SWSTATS_ACCUMULATE_LINE_STATS_10P(gFirstG, gNextG, gDiagG)  \
+ 	sumR += r;                                                             \
+ 	sumG += g;                                                             \
+ 	sumB += b;                                                             \
+-                                                                               \
++                                                                       \
+ 	const unsigned int r8 = static_cast<unsigned int>(r);                  \
+ 	const unsigned int g8 = static_cast<unsigned int>(g);                  \
+ 	const unsigned int b8 = static_cast<unsigned int>(b);                  \
+@@ -244,24 +252,28 @@
+ 		awbB += b8;                                                    \
+ 		awbCnt++;                                                      \
+ 	}                                                                      \
+-                                                                               \
++                                                                       \
+ 	yVal = r * kRedYMul;                                                   \
+ 	yVal += g * kGreenYMul;                                                \
+ 	yVal += b * kBlueYMul;                                                 \
+ 	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256)]++;  \
+-                                                                               \
+-	if (afRow && afIdx >= afStart && afIdx < afEnd) {                       \
+-		int afDiff = static_cast<int>(gNextG) - static_cast<int>(gFirstG); \
+-		if (afDiff < 0)                                                \
+-			afDiff = -afDiff;                                      \
+-		if (afDiff > 6)                                                \
+-			afContrast += static_cast<uint64_t>(afDiff) * afDiff;  \
+-		afMeanSum += (gFirstG + (gNextG)) >> 1;                        \
+-		afCount++;                                                     \
++                                                                       \
++	curAfGreen_[afIdx] = static_cast<uint16_t>(g8);                        \
++	if (afRow && afIdx >= afStart && afIdx < afEnd) {                      \
++		int dH = static_cast<int>(gNextG) - static_cast<int>(gFirstG);      \
++		if (dH < 0) dH = -dH;                                              \
++		int dD = static_cast<int>(gDiagG) - static_cast<int>(gFirstG);      \
++		if (dD < 0) dD = -dD;                                              \
++		if (dH > 2) afContrast += static_cast<uint64_t>(dH) * dH;          \
++		if (dD > 2) afContrast += static_cast<uint64_t>(dD) * dD;          \
++		afMeanSum += (gFirstG + (gNextG)) >> 1;                            \
++		afCount++;                                                         \
+ 	}                                                                      \
+ 	afIdx++;
+ 
+ #define SWSTATS_FINISH_LINE_STATS()    \
++	lastAfCols_ = afIdx;           \
++	accumulateAfTiles(stats, curAfY_); \
+ 	stats.sum_.r() += sumR;        \
+ 	stats.sum_.g() += sumG;        \
+ 	stats.sum_.b() += sumB;        \
+@@ -369,8 +381,8 @@
+ 		g2 = src1[x];
+ 		r = src1[x + 1];
+ 		g = (g + g2) / 2;
+-		unsigned int gFirstG = src0[x + 1]; unsigned int gNextG = src0[x + 3];
+-		SWSTATS_ACCUMULATE_LINE_STATS_10P(gFirstG, gNextG)
++		unsigned int gFirstG = src0[x + 1]; unsigned int gNextG = src0[x + 3]; unsigned int gDiagG = src1[x];
++		SWSTATS_ACCUMULATE_LINE_STATS_10P(gFirstG, gNextG, gDiagG)
+ 	}
+ 
+ 	SWSTATS_FINISH_LINE_STATS()
+@@ -395,8 +407,8 @@
+ 		r = src1[x];
+ 		g2 = src1[x + 1];
+ 		g = (g + g2) / 2;
+-		unsigned int gFirstG = src0[x]; unsigned int gNextG = src0[x + 2];
+-		SWSTATS_ACCUMULATE_LINE_STATS_10P(gFirstG, gNextG)
++		unsigned int gFirstG = src0[x]; unsigned int gNextG = src0[x + 2]; unsigned int gDiagG = src1[x + 1];
++		SWSTATS_ACCUMULATE_LINE_STATS_10P(gFirstG, gNextG, gDiagG)
+ 	}
+ 
+ 	SWSTATS_FINISH_LINE_STATS()
+@@ -468,6 +480,7 @@
+ 	if (window_.width == 0)
+ 		LOG(SwStatsCpu, Error) << "Calling startFrame() without setWindow()";
+ 
++	afLineSeq_ = 0;
+ 	for (auto &s : stats_) {
+ 		s.sum_ = RGB<uint64_t>({ 0, 0, 0 });
+ 		s.awbSum = RGB<uint64_t>({ 0, 0, 0 });
+@@ -476,6 +489,8 @@
+ 		s.afContrast = 0;
+ 		s.afSampleCount = 0;
+ 		s.afMeanSum = 0;
++		s.afTileContrast.fill(0);
++		s.afTileCount.fill(0);
+ 	}
+ }
+ 
+@@ -498,6 +513,8 @@
+ 		sharedStats_->afContrast = 0;
+ 		sharedStats_->afSampleCount = 0;
+ 		sharedStats_->afMeanSum = 0;
++		sharedStats_->afTileContrast.fill(0);
++		sharedStats_->afTileCount.fill(0);
+ 		for (const auto &s : stats_) {
+ 			sharedStats_->sum_ += s.sum_;
+ 			sharedStats_->awbSum += s.awbSum;
+@@ -505,6 +522,10 @@
+ 			sharedStats_->afContrast += s.afContrast;
+ 			sharedStats_->afSampleCount += s.afSampleCount;
+ 			sharedStats_->afMeanSum += s.afMeanSum;
++			for (unsigned int t = 0; t < SwIspStats::kAfTiles; t++) {
++				sharedStats_->afTileContrast[t] += s.afTileContrast[t];
++				sharedStats_->afTileCount[t] += s.afTileCount[t];
++			}
+ 			for (unsigned int j = 0; j < SwIspStats::kYHistogramSize; j++)
+ 				sharedStats_->yHistogram[j] += s.yHistogram[j];
+ 		}
+@@ -563,6 +584,10 @@
+ {
+ 	stride_ = inputCfg.stride;
+ 	stats_.resize(statsBufferCount);
++	for (auto &s : stats_) {
++		s.afTileContrast.fill(0);
++		s.afTileCount.fill(0);
++	}
+ 
+ 	BayerFormat bayerFormat =
+ 		BayerFormat::fromPixelFormat(inputCfg.pixelFormat);
+@@ -664,6 +689,10 @@
+ 	window_.width = (window_.width > xShift_ ? window_.width - xShift_ : 0);
+ 	window_.width &= ~(patternSize_.width - 1);
+ 	window_.height &= ~(patternSize_.height - 1);
++	const unsigned int cap = window_.width / 4 + 16;
++	curAfGreen_.assign(cap, 0);
++	for (int r = 0; r < 3; r++)
++		afRingRows_[r].assign(cap, 0);
+ }
+ 
+ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
+@@ -685,6 +714,9 @@
+ 		linePointers[2] = src + stride_;
+ 		const bool afRow = (y >= window_.height / 4 &&
+ 				    y < (window_.height * 3) / 4);
++		unsigned int tr = window_.height ? (y * 3u) / window_.height : 0;
++		curAfTileRow_ = tr > 2 ? 2 : tr;
++		curAfY_ = window_.y + y;
+ 		(this->*stats0_)(linePointers, stats_[0], afRow);
+ 		src += stride_ * 2;
+ 	}
+@@ -698,6 +730,75 @@
+  *
+  * This may only be called after a successful setWindow() call.
+  */
++
++/**
++ * \brief Accumulate 3x3 Gaussian-smoothed Sobel energy per 4x3 tile
++ *
++ * Samples arrive on an isotropic ~4-pixel-spaced grid. Applying the separable
++ * 3x3 Gaussian kernel [1,2,1] horizontally and vertically before taking spatial
++ * differences suppresses sensor grain noise (which dominates raw gradients on
++ * OV13B10) and matches the proven engine AF sharpness metric.
++ */
++void SwStatsCpu::accumulateAfTiles(SwIspStats &stats, unsigned int lineY)
++{
++	const unsigned int ncols = lastAfCols_;
++	if (ncols < 8 || curAfGreen_.size() < ncols)
++		return;
++	for (int r = 0; r < 3; r++) {
++		if (afRingRows_[r].size() < ncols)
++			afRingRows_[r].assign(ncols + 16, 0);
++	}
++
++	const unsigned int slot = static_cast<unsigned int>(afLineSeq_ % 3);
++	for (unsigned int j = 0; j < ncols; j++)
++		afRingRows_[slot][j] = curAfGreen_[j];
++	afRingY_[slot] = lineY;
++	afLineSeq_++;
++
++	if (afLineSeq_ < 3)
++		return;
++
++	const int sTop = static_cast<int>((afLineSeq_ - 3) % 3);
++	const int sMid = static_cast<int>((afLineSeq_ - 2) % 3);
++	const int sBot = static_cast<int>((afLineSeq_ - 1) % 3);
++	const uint16_t *top = afRingRows_[sTop].data();
++	const uint16_t *mid = afRingRows_[sMid].data();
++	const uint16_t *bot = afRingRows_[sBot].data();
++
++	const unsigned int centerY = afRingY_[sMid];
++	int relYi = static_cast<int>(centerY) - static_cast<int>(window_.y);
++	const unsigned int relY = relYi > 0 ? static_cast<unsigned int>(relYi) : 0;
++	unsigned int tr = window_.height ? (relY * 3u) / static_cast<unsigned int>(window_.height) : 0;
++	if (tr > 2)
++		tr = 2;
++
++	const int thSq = afThreshold_ * afThreshold_;
++
++	auto h3 = [](const uint16_t *row, unsigned int j) -> int {
++		return static_cast<int>(row[j - 1]) + 2 * static_cast<int>(row[j]) + static_cast<int>(row[j + 1]);
++	};
++	auto v3 = [&](unsigned int j) -> int {
++		return h3(top, j) + 2 * h3(mid, j) + h3(bot, j);
++	};
++
++	for (unsigned int j = 2; j + 2 < ncols; j += 2) {
++		/* V is on 16x luma scale; convert central differences to ~8-bit scale. */
++		const int gx = static_cast<int>((v3(j + 1) - v3(j - 1)) / 32);
++		const int topH = static_cast<int>(h3(top, j) / 4);
++		const int botH = static_cast<int>(h3(bot, j) / 4);
++		const int gy = topH - botH;
++		const int g2 = gx * gx + gy * gy;
++
++		unsigned int tc = (j * 4u) / ncols;
++		if (tc > 3u)
++			tc = 3u;
++		const unsigned int tIdx = tr * 4u + tc;
++		stats.afTileCount[tIdx]++;
++		if (g2 > thSq)
++			stats.afTileContrast[tIdx] += static_cast<uint64_t>(g2);
++	}
++}
++
+ void SwStatsCpu::processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer &input)
+ {
+ 	if (frame % kStatPerNumFrames) {
+--- a/src/ipa/simple/algorithms/af.h
++++ b/src/ipa/simple/algorithms/af.h
+@@ -2,12 +2,15 @@
+ /*
+  * Copyright (C) 2026, elish-archlinux
+  *
+- * Simple Software ISP contrast-detection autofocus
++ * Fast Top-K tile contrast-detect autofocus for Simple Software ISP
+  */
+ 
+ #pragma once
+ 
+-#include <stdint.h>
++#include <array>
++#include <chrono>
++#include <cstdint>
++#include <vector>
+ 
+ #include "algorithm.h"
+ 
+@@ -38,6 +41,8 @@
+ 		Warmup,
+ 		CoarseScan,
+ 		FineScan,
++		Verify,
++		FinalPark,
+ 		Locked,
+ 		Manual,
+ 	};
+@@ -45,44 +50,80 @@
+ 	float positionToDiopters(int32_t position) const;
+ 	int32_t dioptersToPosition(float diopters) const;
+ 	void moveTo(int32_t pos);
++	void resetSampling();
+ 	void startScan();
+-	void startFineScan();
++
++	std::array<double, 12> extractTileMeans(const SwIspStats *stats) const;
++	double scoreTiles(const std::array<double, 12> &t, uint32_t mask) const;
++	uint32_t topTilesMask(const std::array<double, 12> &t, int k) const;
++	bool collectSample(const SwIspStats *stats, bool aecOk);
++	int parabolicPeakDac(int d0, double y0, int d1, double y1, int d2, double y2) const;
++	double elapsedMs() const;
+ 
+ 	bool enabled_ = false;
++	/* Full VCM DAC span used for LensPosition diopters conversion. */
+ 	int32_t minPos_ = 100;
+ 	int32_t maxPos_ = 920;
+-	int32_t defaultPos_ = 330;
+-	int32_t coarseStep_ = 80;
+-	int32_t fineStep_ = 20;
+-	int32_t settleFrames_ = 0;
++	/* Fast AF search window in raw VCM DAC units. */
++	int32_t scanMinPos_ = 120;
++	int32_t scanMaxPos_ = 430;
++	int32_t defaultPos_ = 360;
++	int coarseSteps_ = 7;
++	int fineSteps_ = 5;
++	int topTiles_ = 4;
++	int settleFrames_ = 0;
++	int sampleFrames_ = 2;
++	int warmupMinTicks_ = 4;
++	int warmupMaxTicks_ = 30;
++	int maxPosTicks_ = 25;
+ 	float retriggerDropRatio_ = 0.35f;
+ 
+ 	int32_t mode_ = 2; /* controls::AfModeContinuous */
+ 	int32_t state_ = 0; /* controls::AfStateIdle */
+ 	Phase phase_ = Phase::Warmup;
+-	int32_t currentPos_ = 330;
+-	int32_t targetPos_ = 330;
+-	int32_t scanPos_ = 100;
+-	int32_t fineMin_ = 100;
+-	int32_t fineMax_ = 500;
+-	int32_t bestPos_ = 330;
+-	double bestFom_ = 0.0;
+-	double fomSum_ = 0.0;
+-	int fomSamples_ = 0;
+ 
++	int32_t currentPos_ = 360;
++	int32_t targetPos_ = 360;
++	int32_t coarseBestPos_ = 360;
++	int32_t fineBestPos_ = 360;
++	int32_t finalPos_ = 360;
++	int fineMin_ = 120;
++	int fineMax_ = 430;
++	double fineBestFom_ = 0.0;
++	double coarseBestFomSave_ = 0.0;
++
++	std::vector<int32_t> coarsePlan_;
++	std::vector<int32_t> finePlan_;
++	std::vector<double> fineScores_;
++	std::array<double, 12> bestCoarseTiles_{};
++	uint32_t coarseMask_ = 0xFFFu;
++	uint32_t fineMask_ = 0xFFFu;
++	int coarseIdx_ = 0;
++	int fineIdx_ = 0;
++
++	/* Per-position settle and sample accumulation. */
+ 	int samplesSinceMove_ = 0;
+ 	int cleanCount_ = 0;
+-	int warmupTotal_ = 0;
++	int posTicks_ = 0;
++	int sampleCount_ = 0;
++	std::array<double, 12> sampleTileSum_{};
++	std::array<double, 12> lastAvgTiles_{};
++
++	/* AGC & warmup tracking (per valid stats tick). */
++	int warmupTicks_ = 0;
+ 	int warmupClean_ = 0;
+ 	double lastAgcExp_ = 0.0;
+ 	double lastAgcGain_ = -1.0;
+ 
++	/* Continuous AF scene-change monitoring. */
+ 	double lockedFom_ = 0.0;
+ 	double lockedMeanG_ = 0.0;
+ 	int lockHoldCount_ = 0;
+ 	int dropCount_ = 0;
+ 	int sceneChangeCount_ = 0;
+ 	int32_t lastFomInt_ = 0;
++
++	std::chrono::steady_clock::time_point scanStart_{};
+ };
+ 
+ } /* namespace ipa::soft::algorithms */
+--- a/src/ipa/simple/algorithms/af.cpp
++++ b/src/ipa/simple/algorithms/af.cpp
+@@ -2,7 +2,12 @@
+ /*
+  * Copyright (C) 2026, elish-archlinux
+  *
+- * Simple Software ISP contrast-detection autofocus
++ * Fast Top-K tile contrast-detection autofocus for Simple Software ISP:
++ * - Noise-thresholded squared green-gradient energy per 4x3 tile grid
++ * - Coarse N (default 7) evenly spaced DAC positions across [scanMin, scanMax]
++ * - Top-K (default 4) high-texture tiles selected from coarse best point
++ * - Fine M (default 5) DAC positions around coarse peak + parabolic refinement
++ * - Verification and final motor park, AfTrigger / AfModeAuto handling
+  */
+ 
+ #include "af.h"
+@@ -21,11 +26,9 @@
+ namespace ipa::soft::algorithms {
+ 
+ static constexpr float kMaxDiopters = 10.0f;
+-/* Reach coarse/fine targets within one sensor frame; hardware SAC slews smoothly. */
++/* Reach coarse/fine targets within one sensor frame (steps are ~52 DAC). */
+ static constexpr int32_t kMaxStepPerFrame = 128;
+-static constexpr int kWarmupMinFrames = 16;
+-static constexpr int kWarmupCleanSamples = 3;
+-static constexpr int kLockCooldownSamples = 8;
++static constexpr int kLockCooldownSamples = 10;
+ static constexpr int kRetriggerSamples = 6;
+ 
+ float Af::positionToDiopters(int32_t position) const
+@@ -48,35 +51,114 @@
+ void Af::moveTo(int32_t pos)
+ {
+ 	pos = std::clamp(pos, minPos_, maxPos_);
+-	if (pos != targetPos_) {
+-		targetPos_ = pos;
++	targetPos_ = pos;
++	resetSampling();
++}
++
++void Af::resetSampling()
++{
++	samplesSinceMove_ = 0;
++	cleanCount_ = 0;
++	posTicks_ = 0;
++	sampleCount_ = 0;
++	sampleTileSum_.fill(0.0);
++}
++
++std::array<double, 12> Af::extractTileMeans(const SwIspStats *stats) const
++{
++	std::array<double, 12> out{};
++	for (unsigned int i = 0; i < 12; i++) {
++		const uint32_t n = stats->afTileCount[i];
++		out[i] = n ? static_cast<double>(stats->afTileContrast[i]) / static_cast<double>(n) : 0.0;
++	}
++	return out;
++}
++
++double Af::scoreTiles(const std::array<double, 12> &t, uint32_t mask) const
++{
++	if (!mask)
++		mask = 0xFFFu;
++	double s = 0.0;
++	int n = 0;
++	for (int i = 0; i < 12; i++) {
++		if (mask & (1u << i)) {
++			s += t[i];
++			n++;
++		}
++	}
++	return n ? s / n : 0.0;
++}
++
++uint32_t Af::topTilesMask(const std::array<double, 12> &t, int k) const
++{
++	std::vector<int> idx(12);
++	for (int i = 0; i < 12; i++)
++		idx[i] = i;
++	std::sort(idx.begin(), idx.end(), [&](int a, int b) { return t[a] > t[b]; });
++	uint32_t m = 0;
++	for (int i = 0; i < std::clamp(k, 1, 12); i++)
++		m |= (1u << idx[i]);
++	return m;
++}
++
++bool Af::collectSample(const SwIspStats *stats, bool aecOk)
++{
++	posTicks_++;
++
++	if (currentPos_ == targetPos_)
++		samplesSinceMove_++;
++	else
+ 		samplesSinceMove_ = 0;
++
++	/* Motor position must be settled for >=1 valid stats tick (4 camera frames). */
++	if (samplesSinceMove_ >= 1 && currentPos_ == targetPos_ && aecOk) {
++		cleanCount_++;
++	} else {
+ 		cleanCount_ = 0;
+-		fomSum_ = 0.0;
+-		fomSamples_ = 0;
++		sampleCount_ = 0;
++		sampleTileSum_.fill(0.0);
++	}
++
++	if (cleanCount_ > settleFrames_) {
++		const std::array<double, 12> tm = extractTileMeans(stats);
++		for (unsigned int i = 0; i < 12; i++)
++			sampleTileSum_[i] += tm[i];
++		sampleCount_++;
++	}
++
++	if (sampleCount_ >= sampleFrames_) {
++		const double inv = 1.0 / static_cast<double>(sampleCount_);
++		for (unsigned int i = 0; i < 12; i++)
++			lastAvgTiles_[i] = sampleTileSum_[i] * inv;
++		return true;
++	}
++
++	/* Never stall the AF state machine on persistent AGC fluctuations. */
++	if (posTicks_ > maxPosTicks_) {
++		lastAvgTiles_ = extractTileMeans(stats);
++		LOG(IPASoftAf, Warning) << "AF sample timeout at DAC=" << targetPos_
++					<< " (posTicks=" << posTicks_ << "), using current FoM";
++		return true;
+ 	}
++	return false;
+ }
+ 
+-void Af::startScan()
++int Af::parabolicPeakDac(int d0, double y0, int d1, double y1, int d2, double y2) const
+ {
+-	phase_ = Phase::CoarseScan;
+-	state_ = controls::AfStateScanning;
+-	bestPos_ = defaultPos_;
+-	bestFom_ = 0.0;
+-	scanPos_ = minPos_;
+-	moveTo(minPos_);
+-	/* Force clean settle sampling even when already at minPos_. */
+-	samplesSinceMove_ = 0;
+-	cleanCount_ = 0;
++	const double denom = y0 - 2.0 * y1 + y2;
++	if (denom >= -1e-6)
++		return d1;
++	double off = 0.5 * (y0 - y2) / denom;
++	off = std::clamp(off, -0.5, 0.5);
++	const double step = (d2 - d0) / 2.0;
++	const int v = static_cast<int>(std::lround(d1 + off * step));
++	return std::clamp(v, std::min(d0, d2), std::max(d0, d2));
+ }
+ 
+-void Af::startFineScan()
++double Af::elapsedMs() const
+ {
+-	fineMin_ = std::max(minPos_, bestPos_ - coarseStep_);
+-	fineMax_ = std::min(maxPos_, bestPos_ + coarseStep_);
+-	phase_ = Phase::FineScan;
+-	scanPos_ = fineMin_;
+-	moveTo(fineMin_);
++	const auto now = std::chrono::steady_clock::now();
++	return std::chrono::duration<double, std::milli>(now - scanStart_).count();
+ }
+ 
+ int Af::init(IPAContext &context, const ValueNode &tuningData)
+@@ -89,14 +171,20 @@
+ 	enabled_ = true;
+ 	const int32_t hwMin = context.lens.minPosition;
+ 	const int32_t hwMax = context.lens.maxPosition;
+-	[[maybe_unused]] const int32_t hwDef = context.lens.defaultPosition;
+ 
+ 	minPos_ = std::clamp(tuningData["minPosition"].get<int32_t>(100), hwMin, hwMax);
+ 	maxPos_ = std::clamp(tuningData["maxPosition"].get<int32_t>(920), minPos_, hwMax);
+-	defaultPos_ = std::clamp(tuningData["defaultPosition"].get<int32_t>(330), minPos_, maxPos_);
+-	coarseStep_ = std::max<int32_t>(1, tuningData["coarseStep"].get<int32_t>(80));
+-	fineStep_ = std::max<int32_t>(1, tuningData["fineStep"].get<int32_t>(20));
++	scanMinPos_ = std::clamp(tuningData["scanMinPosition"].get<int32_t>(120), minPos_, maxPos_);
++	scanMaxPos_ = std::clamp(tuningData["scanMaxPosition"].get<int32_t>(430), scanMinPos_, maxPos_);
++	defaultPos_ = std::clamp(tuningData["defaultPosition"].get<int32_t>(360), scanMinPos_, scanMaxPos_);
++	coarseSteps_ = std::clamp(tuningData["coarseSteps"].get<int32_t>(7), 3, 32);
++	fineSteps_ = std::clamp(tuningData["fineSteps"].get<int32_t>(5), 3, 32);
++	topTiles_ = std::clamp(tuningData["topTiles"].get<int32_t>(4), 1, 12);
+ 	settleFrames_ = std::max<int32_t>(0, tuningData["settleFrames"].get<int32_t>(0));
++	sampleFrames_ = std::max<int32_t>(1, tuningData["sampleFrames"].get<int32_t>(2));
++	warmupMinTicks_ = std::max(2, tuningData["warmupMinTicks"].get<int32_t>(4));
++	warmupMaxTicks_ = std::max(warmupMinTicks_ + 2, tuningData["warmupMaxTicks"].get<int32_t>(30));
++	maxPosTicks_ = std::max(10, tuningData["maxPosTicks"].get<int32_t>(25));
+ 	retriggerDropRatio_ = std::clamp(
+ 		tuningData["retriggerDropRatio"].get<float>(0.35f), 0.05f, 0.80f);
+ 
+@@ -108,9 +196,10 @@
+ 		ControlInfo(0.0f, kMaxDiopters, positionToDiopters(defaultPos_));
+ 
+ 	LOG(IPASoftAf, Info)
+-		<< "Contrast-AF initialized: pos [" << minPos_ << ", " << maxPos_
+-		<< "] def=" << defaultPos_ << " coarse=" << coarseStep_
+-		<< " fine=" << fineStep_ << " settle=" << settleFrames_;
++		<< "Fast Top-K Contrast-AF initialized: mapDac [" << minPos_ << ", " << maxPos_
++		<< "] scanDac [" << scanMinPos_ << ", " << scanMaxPos_ << "] def=" << defaultPos_
++		<< " coarseSteps=" << coarseSteps_ << " fineSteps=" << fineSteps_
++		<< " topTiles=" << topTiles_ << " settle=" << settleFrames_ << " samples=" << sampleFrames_;
+ 
+ 	return 0;
+ }
+@@ -124,14 +213,14 @@
+ 	mode_ = controls::AfModeContinuous;
+ 	currentPos_ = defaultPos_;
+ 	targetPos_ = defaultPos_;
+-	bestPos_ = defaultPos_;
+-	bestFom_ = 0.0;
+-	scanPos_ = minPos_;
+-	fineMin_ = minPos_;
+-	fineMax_ = maxPos_;
+-	samplesSinceMove_ = 0;
+-	cleanCount_ = 0;
+-	warmupTotal_ = 0;
++	coarseBestPos_ = defaultPos_;
++	fineBestPos_ = defaultPos_;
++	finalPos_ = defaultPos_;
++	fineBestFom_ = 0.0;
++	fineMask_ = 0xFFFu;
++	lastAvgTiles_.fill(0.0);
++	resetSampling();
++	warmupTicks_ = 0;
+ 	warmupClean_ = 0;
+ 	lastAgcExp_ = 0.0;
+ 	lastAgcGain_ = -1.0;
+@@ -147,6 +236,31 @@
+ 	return 0;
+ }
+ 
++void Af::startScan()
++{
++	coarsePlan_.clear();
++	finePlan_.clear();
++	fineScores_.clear();
++	fineMask_ = 0xFFFu;
++	coarseIdx_ = 0;
++	fineIdx_ = 0;
++
++	const int nC = std::max(2, coarseSteps_);
++	for (int i = 0; i < nC; i++) {
++		const int32_t d = static_cast<int32_t>(std::lround(
++			scanMinPos_ + static_cast<double>(scanMaxPos_ - scanMinPos_) * i / (nC - 1)));
++		coarsePlan_.push_back(d);
++	}
++
++	phase_ = Phase::CoarseScan;
++	state_ = controls::AfStateScanning;
++	scanStart_ = std::chrono::steady_clock::now();
++	moveTo(coarsePlan_[0]);
++	LOG(IPASoftAf, Info) << "AF scan started: coarseSteps=" << coarseSteps_
++			     << " fineSteps=" << fineSteps_ << " DAC range ["
++			     << scanMinPos_ << ", " << scanMaxPos_ << "]";
++}
++
+ void Af::queueRequest([[maybe_unused]] typename Module::Context &context,
+ 		      [[maybe_unused]] const uint32_t frame,
+ 		      [[maybe_unused]] typename Module::FrameContext &frameContext,
+@@ -159,31 +273,35 @@
+ 	if (afMode.has_value() && afMode.value() != mode_) {
+ 		mode_ = afMode.value();
+ 		if (mode_ == controls::AfModeContinuous) {
+-			startScan();
++			if (phase_ == Phase::Idle || phase_ == Phase::Manual || phase_ == Phase::Locked)
++				startScan();
+ 		} else if (mode_ == controls::AfModeAuto) {
+-			phase_ = Phase::Idle;
+-			state_ = controls::AfStateIdle;
++			startScan();
+ 		} else {
+ 			phase_ = Phase::Manual;
+ 			state_ = controls::AfStateIdle;
++			moveTo(currentPos_);
+ 		}
+ 	}
+ 
+ 	const auto &afTrigger = controls.get(controls::AfTrigger);
+-	if (afTrigger.has_value() && mode_ == controls::AfModeAuto) {
++	if (afTrigger.has_value()) {
+ 		if (afTrigger.value() == controls::AfTriggerStart) {
++			/* Honor AfTrigger regardless of Continuous/Auto mode. */
+ 			startScan();
+ 		} else if (afTrigger.value() == controls::AfTriggerCancel) {
+ 			phase_ = Phase::Idle;
+ 			state_ = controls::AfStateIdle;
++			moveTo(currentPos_);
+ 		}
+ 	}
+ 
+ 	const auto &lensPos = controls.get(controls::LensPosition);
+ 	if (lensPos.has_value() && mode_ == controls::AfModeManual) {
+-		targetPos_ = dioptersToPosition(lensPos.value());
++		const int32_t targetDac = dioptersToPosition(lensPos.value());
+ 		phase_ = Phase::Manual;
+ 		state_ = controls::AfStateIdle;
++		moveTo(targetDac);
+ 	}
+ }
+ 
+@@ -196,25 +314,19 @@
+ 	if (!enabled_)
+ 		return;
+ 
+-	warmupTotal_++;
+-
+-	/* Slew VCM position toward target on every frame (hardware SAC smooths steps). */
++	/* Slew VCM position on every sensor frame; 50-DAC search steps finish in 1 frame. */
+ 	if (currentPos_ < targetPos_)
+ 		currentPos_ = std::min(targetPos_, currentPos_ + kMaxStepPerFrame);
+ 	else if (currentPos_ > targetPos_)
+ 		currentPos_ = std::max(targetPos_, currentPos_ - kMaxStepPerFrame);
+ 
+ 	if (stats && stats->valid) {
+-		double rawVar = stats->afSampleCount
+-					? (static_cast<double>(stats->afContrast) / stats->afSampleCount)
+-					: 0.0;
+-		double fom = rawVar;
+-		lastFomInt_ = static_cast<int32_t>(std::clamp(fom, 0.0, 1e9));
+-		double roiMeanG = stats->afSampleCount
++		const std::array<double, 12> tm = extractTileMeans(stats);
++		const double globalFom = scoreTiles(tm, 0xFFFu);
++		const double roiMeanG = stats->afSampleCount
+ 					  ? (static_cast<double>(stats->afMeanSum) / stats->afSampleCount)
+ 					  : 0.0;
+ 
+-		/* AGC changes scale contrast energy; only compare FoM at stable exposure/gain. */
+ 		const double agcExp = context.activeState.agc.exposure;
+ 		const double agcGain = context.activeState.agc.again;
+ 		const bool aecOk = (lastAgcExp_ > 0.5) && (lastAgcGain_ > 0.0) &&
+@@ -223,91 +335,133 @@
+ 		lastAgcExp_ = agcExp;
+ 		lastAgcGain_ = agcGain;
+ 
+-		if (currentPos_ == targetPos_)
+-			samplesSinceMove_++;
+-		else
+-			samplesSinceMove_ = 0;
+-
+-		if (samplesSinceMove_ >= 1 && currentPos_ == targetPos_ && aecOk)
+-			cleanCount_++;
+-		else {
+-			cleanCount_ = 0;
+-			fomSum_ = 0.0;
+-			fomSamples_ = 0;
+-		}
+-
+-		const bool sampleReady = (cleanCount_ > settleFrames_);
+-		const int32_t measPos = currentPos_;
+-
+ 		switch (phase_) {
+ 		case Phase::Warmup:
+-			if (sampleReady)
++			warmupTicks_++;
++			if (samplesSinceMove_ >= 1 && currentPos_ == targetPos_ && aecOk)
+ 				warmupClean_++;
+ 			else
+ 				warmupClean_ = 0;
+-			if ((warmupTotal_ >= kWarmupMinFrames &&
+-			     warmupClean_ >= kWarmupCleanSamples) ||
+-			    (warmupTotal_ > 600 && sampleReady))
++			if ((warmupTicks_ >= warmupMinTicks_ && warmupClean_ >= 2) ||
++			    warmupTicks_ >= warmupMaxTicks_) {
++				LOG(IPASoftAf, Info) << "AF warmup done in ticks=" << warmupTicks_;
+ 				startScan();
++			}
+ 			break;
+ 
+ 		case Phase::CoarseScan:
+-			if (!sampleReady)
+-				break;
+-			fomSum_ += fom;
+-			fomSamples_++;
+-			if (fomSamples_ < 3)
+-				break;
+-			{
+-				double avgFom = fomSum_ / fomSamples_;
+-				fomSum_ = 0.0;
+-				fomSamples_ = 0;
+-				LOG(IPASoftAf, Info) << "AF coarse pos=" << measPos << " fom=" << static_cast<int>(avgFom);
+-				if (avgFom > bestFom_) {
+-					bestFom_ = avgFom;
+-					bestPos_ = measPos;
++			if (collectSample(stats, aecOk)) {
++				const double sc = scoreTiles(lastAvgTiles_, coarseMask_);
++				LOG(IPASoftAf, Info) << "AF coarse [" << coarseIdx_ << "] dac="
++						     << targetPos_ << " meas=" << currentPos_
++						     << " fom=" << static_cast<int>(std::lround(sc));
++				if (coarseIdx_ == 0 || sc > fineBestFom_) {
++					/* Temporarily reuse fineBestFom_ to track best coarse score. */
++					fineBestFom_ = sc;
++					coarseBestPos_ = targetPos_;
++					bestCoarseTiles_ = lastAvgTiles_;
++				}
++				coarseIdx_++;
++				if (coarseIdx_ >= static_cast<int>(coarsePlan_.size())) {
++					fineMask_ = topTilesMask(bestCoarseTiles_, topTiles_);
++					coarseBestFomSave_ = fineBestFom_;
++					const int32_t coarseStep = std::max<int32_t>(1, static_cast<int32_t>(std::lround(
++						static_cast<double>(scanMaxPos_ - scanMinPos_) /
++						std::max(1, static_cast<int>(coarsePlan_.size()) - 1))));
++					fineMin_ = std::max(scanMinPos_, coarseBestPos_ - coarseStep);
++					fineMax_ = std::min(scanMaxPos_, coarseBestPos_ + coarseStep);
++					if (fineMax_ <= fineMin_)
++						fineMax_ = std::min(scanMaxPos_, fineMin_ + 1);
++					finePlan_.clear();
++					fineScores_.clear();
++					for (int i = 0; i < fineSteps_; i++) {
++						const int32_t d = static_cast<int32_t>(std::lround(
++							fineMin_ + static_cast<double>(fineMax_ - fineMin_) * i /
++							std::max(1, fineSteps_ - 1)));
++						finePlan_.push_back(d);
++					}
++					fineBestFom_ = -1.0;
++					fineBestPos_ = finePlan_[0];
++					fineIdx_ = 0;
++					phase_ = Phase::FineScan;
++					moveTo(finePlan_[0]);
++					LOG(IPASoftAf, Info) << "AF coarse best DAC=" << coarseBestPos_
++							     << " fom=" << static_cast<int>(std::lround(coarseBestFomSave_))
++							     << " -> fine range [" << fineMin_ << ", " << fineMax_
++							     << "] mask=0x" << std::hex << fineMask_ << std::dec;
++				} else {
++					moveTo(coarsePlan_[coarseIdx_]);
+ 				}
+-			}
+-			if (scanPos_ + coarseStep_ > maxPos_) {
+-				startFineScan();
+-			} else {
+-				scanPos_ = std::min(maxPos_, scanPos_ + coarseStep_);
+-				moveTo(scanPos_);
+ 			}
+ 			break;
+ 
+ 		case Phase::FineScan:
+-			if (!sampleReady)
+-				break;
+-			fomSum_ += fom;
+-			fomSamples_++;
+-			if (fomSamples_ < 3)
+-				break;
+-			{
+-				double avgFom = fomSum_ / fomSamples_;
+-				fomSum_ = 0.0;
+-				fomSamples_ = 0;
+-				LOG(IPASoftAf, Info) << "AF fine pos=" << measPos << " fom=" << static_cast<int>(avgFom);
+-				if (avgFom > bestFom_) {
+-					bestFom_ = avgFom;
+-					bestPos_ = measPos;
++			if (collectSample(stats, aecOk)) {
++				const double sc = scoreTiles(lastAvgTiles_, fineMask_);
++				fineScores_.push_back(sc);
++				LOG(IPASoftAf, Info) << "AF fine [" << fineIdx_ << "] dac="
++						     << targetPos_ << " fom=" << static_cast<int>(std::lround(sc));
++				if (fineBestFom_ < 0.0 || sc > fineBestFom_) {
++					fineBestFom_ = sc;
++					fineBestPos_ = finePlan_[fineIdx_];
++				}
++				fineIdx_++;
++				if (fineIdx_ >= static_cast<int>(finePlan_.size())) {
++					int refined = fineBestPos_;
++					for (size_t i = 0; i < fineScores_.size(); i++) {
++						if (finePlan_[i] == fineBestPos_ && i > 0 && i + 1 < finePlan_.size()) {
++							refined = parabolicPeakDac(
++								finePlan_[i - 1], fineScores_[i - 1],
++								finePlan_[i], fineScores_[i],
++								finePlan_[i + 1], fineScores_[i + 1]);
++							refined = std::clamp(refined, fineMin_, fineMax_);
++							break;
++						}
++					}
++					finalPos_ = fineBestPos_;
++					if (refined != fineBestPos_) {
++						phase_ = Phase::Verify;
++						moveTo(refined);
++					} else {
++						phase_ = Phase::FinalPark;
++						moveTo(finalPos_);
++					}
++				} else {
++					moveTo(finePlan_[fineIdx_]);
+ 				}
+ 			}
+-			if (scanPos_ + fineStep_ > fineMax_) {
+-				moveTo(bestPos_);
+-				lockedFom_ = bestFom_;
++			break;
++
++		case Phase::Verify:
++			if (collectSample(stats, aecOk)) {
++				const double verFom = scoreTiles(lastAvgTiles_, fineMask_);
++				LOG(IPASoftAf, Info) << "AF verify refined dac=" << targetPos_
++						     << " fom=" << static_cast<int>(std::lround(verFom))
++						     << " fineBest=" << static_cast<int>(std::lround(fineBestFom_));
++				if (verFom < 0.85 * fineBestFom_)
++					finalPos_ = fineBestPos_;
++				else
++					finalPos_ = targetPos_;
++				phase_ = Phase::FinalPark;
++				moveTo(finalPos_);
++			}
++			break;
++
++		case Phase::FinalPark:
++			if (collectSample(stats, aecOk)) {
++				const double finFom = scoreTiles(lastAvgTiles_, fineMask_);
++				phase_ = Phase::Locked;
++				state_ = controls::AfStateFocused;
++				lockedFom_ = finFom;
+ 				lockedMeanG_ = roiMeanG;
+ 				lockHoldCount_ = 0;
+ 				dropCount_ = 0;
+ 				sceneChangeCount_ = 0;
+-				phase_ = Phase::Locked;
+-				state_ = controls::AfStateFocused;
++				lastFomInt_ = static_cast<int32_t>(std::clamp(finFom, 0.0, 1e9));
+ 				LOG(IPASoftAf, Info)
+-					<< "AF focused at pos=" << bestPos_
+-					<< " fom=" << lastFomInt_;
+-			} else {
+-				scanPos_ = std::min(fineMax_, scanPos_ + fineStep_);
+-				moveTo(scanPos_);
++					<< "AF focused at DAC=" << finalPos_
++					<< " fom=" << lastFomInt_
++					<< " scan_ms=" << static_cast<int>(elapsedMs());
+ 			}
+ 			break;
+ 
+@@ -315,47 +469,54 @@
+ 			if (mode_ != controls::AfModeContinuous)
+ 				break;
+ 
++			const double curFom = scoreTiles(tm, fineMask_);
+ 			if (lockHoldCount_ < kLockCooldownSamples) {
+ 				lockHoldCount_++;
+ 				dropCount_ = 0;
+ 				sceneChangeCount_ = 0;
+ 				lockedMeanG_ = lockedMeanG_ * 0.9 + roiMeanG * 0.1;
+-				if (fom > lockedFom_)
+-					lockedFom_ = lockedFom_ * 0.8 + fom * 0.2;
++				if (curFom > lockedFom_)
++					lockedFom_ = lockedFom_ * 0.8 + curFom * 0.2;
++				lastFomInt_ = static_cast<int32_t>(std::clamp(curFom, 0.0, 1e9));
+ 				break;
+ 			}
+ 
++			lastFomInt_ = static_cast<int32_t>(std::clamp(curFom, 0.0, 1e9));
+ 			const bool brightnessJump =
+ 				lockedMeanG_ > 1.0 &&
+ 				std::abs(roiMeanG - lockedMeanG_) > std::max(8.0, 0.22 * lockedMeanG_);
+ 			const bool fomDrop =
+-				lockedFom_ >= 10.0 && fom < lockedFom_ * (1.0 - retriggerDropRatio_);
++				lockedFom_ >= 10.0 && curFom < lockedFom_ * (1.0 - retriggerDropRatio_);
+ 
+ 			if (brightnessJump) {
+ 				dropCount_ = 0;
+ 				if (++sceneChangeCount_ >= kRetriggerSamples) {
+-					warmupTotal_ = kWarmupMinFrames;
++					warmupTicks_ = warmupMinTicks_;
+ 					warmupClean_ = 0;
+-					cleanCount_ = 0;
+ 					phase_ = Phase::Warmup;
+ 					state_ = controls::AfStateScanning;
++					LOG(IPASoftAf, Info) << "AF scene brightness change -> re-AF";
+ 				}
+ 			} else if (fomDrop) {
+ 				sceneChangeCount_ = 0;
+-				if (++dropCount_ >= kRetriggerSamples)
++				if (++dropCount_ >= kRetriggerSamples) {
++					LOG(IPASoftAf, Info) << "AF FoM drop " << static_cast<int>(curFom)
++							     << " vs locked " << static_cast<int>(lockedFom_) << " -> re-AF";
+ 					startScan();
++				}
+ 			} else {
+ 				dropCount_ = 0;
+ 				sceneChangeCount_ = 0;
+ 				lockedMeanG_ = lockedMeanG_ * 0.9 + roiMeanG * 0.1;
+-				if (fom > lockedFom_)
+-					lockedFom_ = lockedFom_ * 0.8 + fom * 0.2;
++				if (curFom > lockedFom_)
++					lockedFom_ = lockedFom_ * 0.8 + curFom * 0.2;
+ 			}
+ 			break;
+ 		}
+ 
+ 		case Phase::Idle:
+ 		case Phase::Manual:
++			lastFomInt_ = static_cast<int32_t>(std::clamp(globalFom, 0.0, 1e9));
+ 			break;
+ 		}
+ 	}

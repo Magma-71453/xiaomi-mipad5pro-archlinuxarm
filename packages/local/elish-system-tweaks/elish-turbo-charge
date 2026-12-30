@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# MIUI-derived 67W Turbo Charge policy for the Elish SC8551 charge-pump path.
+#
+# Kernel closed loop (sc8551_cp_manager, patches 0013-0016) remains in charge of
+# PPS negotiation, 20 mV PPS voltage steps, pump enable sequencing and all safety
+# interlocks (gauge fault, thermal lock, topoff, charge_hold/charge_paused).
+# This userspace policy never writes SC8551 registers, never sets force=1 or
+# auto=0, never touches charge_paused/charge_limit and never changes FV.
+#
+# MIUI values reverse-engineered from MIUI slot _a (see subagent-67w-miui-re-result.md):
+#   - dtbo_a_6.dtb (model "xiaomi elish"), /usbpd_pm (xiaomi,usbpd-pm):
+#       mi,pd-bat-curr-max=12400 mA, mi,pd-bus-curr-max=6200 mA,
+#       mi,pd-bus-volt-max=12000 mV, mi,pd-bat-volt-max=4480 mV,
+#       mi,pd-non-ffc-bat-volt-max=4450 mV, mi,pd-bus-curr-compensate=50 mA,
+#       mi,step-charge-high-vol-curr-max=6720 mA,
+#       mi,cell-vol-high-threshold-mv=4450 mV, mi,cell-vol-max-threshold-mv=4487 mV,
+#       mi,therm-level-threshold=12, mi,pd-battery-warm-th=480 (48.0 C)
+#   - pd_policy_manager.c in boot_a kernel (4.19.113-perf):
+#       FC2 pump temperature hysteresis: disable at T >= warm_th (48.0 C) or
+#       T <= 10.0 C, re-enable at 12.0 C <= T <= warm_th-2 C (46.0 C).
+#       PPS voltage loop step 20 mV; high-voltage taper voter caps FCC at
+#       6720 mA when vcell > 4450 mV for 4 ticks; exits FC2 when thermal level
+#       >= mi,therm-level-threshold (12).
+#   - qcom,k81 battery profile (k81_profile):
+#       step-chg-ranges (OCV-based, mV here compared to terminal VBAT as a
+#       conservative proxy since terminal VBAT >= OCV during charge):
+#         <3.35 V -> 1.0 A, 3.35..4.199 V -> 12.4 A, 4.20..4.449 V -> 10.8 A,
+#         4.45..4.50 V -> 6.72 A
+#       jeita-fcc-ranges (0.1 C bands): -10..0 C 0.81 A, 0.1..5 C 1.68 A,
+#         5.1..10 C 4.2 A, 10.1..15 C 6.72 A, 15.1..48 C 12.4 A, 48.1..58 C 4.2 A;
+#         too-cold -10 C, too-hot 58 C (enforced by hardware/gauge JEITA, not here).
+#
+# Usage: elish-turbo-charge [on|off|apply|stock|status|run]
+set -euo pipefail
+
+CONF=${ELISH_TURBO_CONF:-/etc/elish-turbo-charge.conf}
+DBG=${ELISH_TURBO_DEBUGFS:-/sys/kernel/debug/sc8551_cp_manager}
+PS=${ELISH_TURBO_PS:-/sys/class/power_supply}
+
+TARGET_FCC=12400000
+STOCK_FCC=10000000
+ENABLED=1
+MIUI_CURVE=1
+MIUI_TEMP_KNOBS=1
+MIUI_TOPOFF_SOC=94
+MIUI_MAX_TEMP=460
+MIUI_CUTOFF_TEMP=480
+INTERVAL_SEC=10
+CHANGES=0
+
+# Linux stock defaults from DT / sc8551_cp_manager.c (patch 0013).
+STOCK_TOPOFF_SOC=80
+STOCK_MAX_TEMP=500
+STOCK_CUTOFF_TEMP=550
+MIUI_HW_MAX_FCC=12400000
+
+load_conf() {
+    # Strict numeric key whitelist instead of sourcing a shell file as root.
+    local k v line
+    if [ -r "$CONF" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            line=${line%$'\r'}
+            [[ "$line" =~ ^[[:space:]]*([A-Z0-9_]+)[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*$ ]] || continue
+            k=${BASH_REMATCH[1]}; v=${BASH_REMATCH[2]}
+            case "$k" in
+                ENABLED|TARGET_FCC|STOCK_FCC|MIUI_CURVE|MIUI_TEMP_KNOBS|MIUI_TOPOFF_SOC|MIUI_MAX_TEMP|MIUI_CUTOFF_TEMP|INTERVAL_SEC)
+                    printf -v "$k" '%s' "$v" ;;
+            esac
+        done < "$CONF"
+    fi
+    # Enforce MIUI ceiling and never loosen thermal cutoffs above MIUI's values.
+    (( TARGET_FCC >= 200000 )) || TARGET_FCC=200000
+    (( TARGET_FCC <= MIUI_HW_MAX_FCC )) || TARGET_FCC=$MIUI_HW_MAX_FCC
+    (( STOCK_FCC >= 200000 && STOCK_FCC <= MIUI_HW_MAX_FCC )) || STOCK_FCC=10000000
+    (( MIUI_TOPOFF_SOC >= 50 && MIUI_TOPOFF_SOC <= 94 )) || MIUI_TOPOFF_SOC=94
+    (( MIUI_MAX_TEMP >= 250 && MIUI_MAX_TEMP <= 460 )) || MIUI_MAX_TEMP=460
+    if (( MIUI_CUTOFF_TEMP > 480 || MIUI_CUTOFF_TEMP < MIUI_MAX_TEMP + 10 )); then
+        MIUI_CUTOFF_TEMP=480
+        (( MIUI_CUTOFF_TEMP >= MIUI_MAX_TEMP + 10 )) || MIUI_CUTOFF_TEMP=$((MIUI_MAX_TEMP + 10))
+    fi
+    (( MIUI_CURVE == 0 )) || MIUI_CURVE=1
+    (( MIUI_TEMP_KNOBS == 0 )) || MIUI_TEMP_KNOBS=1
+    (( INTERVAL_SEC >= 5 && INTERVAL_SEC <= 300 )) || INTERVAL_SEC=10
+}
+
+save_conf() {
+    local enabled=$1 fcc=$2 tmp
+    load_conf
+    tmp=$(mktemp "${CONF}.tmp.XXXXXX")
+    cat > "$tmp" <<EOC
+# Elish Turbo Charge persistent policy (MIUI 67W k81 profile derived).
+# TARGET_FCC is battery-side max FCC in uA; driver clamps to 12,400,000 uA max.
+ENABLED=$enabled
+TARGET_FCC=$fcc
+STOCK_FCC=$STOCK_FCC
+# MIUI_CURVE=1 applies MIUI k81 step-charge + JEITA FCC tiers via target_fcc.
+MIUI_CURVE=$MIUI_CURVE
+# MIUI_TEMP_KNOBS=1 aligns pump thermal cutoffs to MIUI FC2 48.0 C cutoff /
+# 46.0 C hysteresis band and topoff SOC to MIUI k81 max pump SOC (94 %).
+MIUI_TEMP_KNOBS=$MIUI_TEMP_KNOBS
+MIUI_TOPOFF_SOC=$MIUI_TOPOFF_SOC
+MIUI_MAX_TEMP=$MIUI_MAX_TEMP
+MIUI_CUTOFF_TEMP=$MIUI_CUTOFF_TEMP
+INTERVAL_SEC=$INTERVAL_SEC
+EOC
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$CONF"
+}
+
+# write_knob name value: idempotent write with exact readback verification.
+write_knob() {
+    local name=$1 val=$2 cur
+    if [ ! -e "$DBG/$name" ]; then
+        echo "error: $DBG/$name missing" >&2
+        return 1
+    fi
+    cur=$(cat "$DBG/$name")
+    [ "$cur" = "$val" ] && return 0
+    if [ ! -w "$DBG/$name" ]; then
+        echo "error: $DBG/$name not writable (run as root)" >&2
+        return 1
+    fi
+    printf '%s\n' "$val" > "$DBG/$name"
+    CHANGES=$((CHANGES + 1))
+    cur=$(cat "$DBG/$name")
+    if [ "$cur" != "$val" ]; then
+        echo "error: $name readback mismatch: wrote $val got $cur" >&2
+        return 1
+    fi
+}
+
+apply_stock_knobs() {
+    # Raise cutoff before raising max_temp to keep cutoff_temp > max_temp valid.
+    local cur_cut
+    cur_cut=$(cat "$DBG/cutoff_temp" 2>/dev/null || echo 550)
+    if (( cur_cut < STOCK_CUTOFF_TEMP )); then
+        write_knob cutoff_temp "$STOCK_CUTOFF_TEMP"
+    fi
+    write_knob max_temp "$STOCK_MAX_TEMP"
+    write_knob cutoff_temp "$STOCK_CUTOFF_TEMP"
+    write_knob topoff_soc "$STOCK_TOPOFF_SOC"
+    write_knob target_fcc "$STOCK_FCC"
+}
+
+# Sets CURVE_FCC and CURVE_REASON from MIUI k81 jeita-fcc-ranges + step-chg-ranges.
+compute_curve_fcc() {
+    local t_dg vbat_uv vbat_mv soc
+    t_dg=$(cat "$PS/battery/temp" 2>/dev/null || echo 250)
+    vbat_uv=$(cat "$PS/battery/voltage_now" 2>/dev/null || echo 3800000)
+    soc=$(cat "$PS/battery/capacity" 2>/dev/null || echo 50)
+    vbat_mv=$((vbat_uv / 1000))
+    local jeita_fcc step_fcc
+    if (( t_dg < -100 || t_dg > 580 )); then
+        CURVE_FCC=$STOCK_FCC
+        CURVE_REASON="temp ${t_dg}dC outside MIUI JEITA [-100,580]dC; stock target (JEITA guards charge)"
+        return 0
+    fi
+    if (( t_dg <= 0 )); then
+        jeita_fcc=810000; CURVE_REASON="MIUI jeita -10.0..0.0C band 0.81A"
+    elif (( t_dg <= 50 )); then
+        jeita_fcc=1680000; CURVE_REASON="MIUI jeita 0.1..5.0C band 1.68A"
+    elif (( t_dg <= 100 )); then
+        jeita_fcc=4200000; CURVE_REASON="MIUI jeita 5.1..10.0C band 4.2A"
+    elif (( t_dg <= 150 )); then
+        jeita_fcc=6720000; CURVE_REASON="MIUI jeita 10.1..15.0C band 6.72A"
+    elif (( t_dg <= 480 )); then
+        # Normal/turbo band: apply MIUI OCV step-chg ladder (terminal VBAT proxy).
+        if (( vbat_mv < 3350 )); then
+            step_fcc=1000000; CURVE_REASON="MIUI step <3.35V precharge 1.0A"
+        elif (( vbat_mv <= 4199 )); then
+            step_fcc=12400000; CURVE_REASON="MIUI step 3.35..4.199V turbo 12.4A"
+        elif (( vbat_mv <= 4449 )); then
+            step_fcc=10800000; CURVE_REASON="MIUI step 4.20..4.449V 10.8A"
+        else
+            step_fcc=6720000; CURVE_REASON="MIUI step >=4.45V high-vol taper 6.72A"
+        fi
+        jeita_fcc=$TARGET_FCC
+        (( step_fcc < jeita_fcc )) && jeita_fcc=$step_fcc
+        CURVE_FCC=$jeita_fcc
+        CURVE_REASON="$CURVE_REASON (T=${t_dg}dC VBAT=${vbat_mv}mV SOC=${soc}%)"
+        return 0
+    else
+        jeita_fcc=4200000; CURVE_REASON="MIUI jeita 48.1..58.0C warm band 4.2A (CP pump already cutoff at 48C)"
+    fi
+    (( jeita_fcc > TARGET_FCC )) && jeita_fcc=$TARGET_FCC
+    CURVE_FCC=$jeita_fcc
+    CURVE_REASON="$CURVE_REASON (T=${t_dg}dC VBAT=${vbat_mv}mV SOC=${soc}%)"
+}
+
+apply() {
+    CHANGES=0
+    load_conf
+    # Never force non-PPS contracts; keep kernel auto regulation active.
+    if [ -w "$DBG/auto" ] && [ "$(cat "$DBG/auto")" != "1" ]; then
+        printf '1\n' > "$DBG/auto"
+    fi
+    if [ "$ENABLED" != "1" ]; then
+        apply_stock_knobs
+        if [ "${2:-}" != "quiet" ] || (( CHANGES > 0 )); then
+            echo "turbo policy disabled: stock target_fcc=${STOCK_FCC} topoff=${STOCK_TOPOFF_SOC}% thermal=500/550 (changes=$CHANGES)"
+        fi
+        return 0
+    fi
+    if [ "$MIUI_TEMP_KNOBS" = "1" ]; then
+        # Validated MIUI_MAX_TEMP <= 460 < 480 and MIUI_CUTOFF_TEMP > MIUI_MAX_TEMP.
+        write_knob max_temp "$MIUI_MAX_TEMP"
+        write_knob cutoff_temp "$MIUI_CUTOFF_TEMP"
+        write_knob topoff_soc "$MIUI_TOPOFF_SOC"
+    fi
+    compute_curve_fcc
+    if [ "$MIUI_CURVE" = "1" ]; then
+        write_knob target_fcc "$CURVE_FCC"
+    else
+        CURVE_FCC=$TARGET_FCC
+        write_knob target_fcc "$TARGET_FCC"
+    fi
+    if [ "${2:-}" != "quiet" ] || (( CHANGES > 0 )) || [ "${FORCE_LOG:-0}" = "1" ]; then
+        echo "applied: target_fcc=$(cat "$DBG/target_fcc") uA (curve=$CURVE_FCC changes=$CHANGES reason: ${CURVE_REASON:-static TARGET_FCC})"
+        echo "knobs: topoff_soc=$(cat "$DBG/topoff_soc") max_temp=$(cat "$DBG/max_temp") cutoff_temp=$(cat "$DBG/cutoff_temp") auto=$(cat "$DBG/auto" 2>/dev/null || echo NA)"
+    fi
+}
+
+show_status() {
+    local t_fcc cp pps smb5 soc vbat ibat tbat tcpm u_online u_utype u_vnow u_cmax
+    load_conf
+    compute_curve_fcc
+    t_fcc=$(cat "$DBG/target_fcc" 2>/dev/null || echo NA)
+    cp=$(cat "$DBG/cp" 2>/dev/null || echo NA)
+    pps=$(cat "$DBG/pps" 2>/dev/null || echo NA)
+    smb5=$(cat "$DBG/smb5" 2>/dev/null || echo NA)
+    soc=$(cat "$PS/battery/capacity" 2>/dev/null || echo 0)
+    vbat=$(cat "$PS/battery/voltage_now" 2>/dev/null || echo 0)
+    ibat=$(cat "$PS/battery/current_now" 2>/dev/null || echo 0)
+    tbat=$(cat "$PS/battery/temp" 2>/dev/null || echo 0)
+    tcpm=$(ls -d "$PS"/tcpm-source-psy-* 2>/dev/null | head -n 1 || true)
+    u_online="NA"; u_utype="NA"; u_vnow="NA"; u_cmax="NA"
+    if [ -n "$tcpm" ] && [ -r "$tcpm/uevent" ]; then
+        u_online=$(sed -n 's/^POWER_SUPPLY_ONLINE=//p' "$tcpm/uevent" | head -n 1)
+        u_utype=$(sed -n 's/^POWER_SUPPLY_USB_TYPE=//p' "$tcpm/uevent" | head -n 1)
+        u_vnow=$(sed -n 's/^POWER_SUPPLY_VOLTAGE_NOW=//p' "$tcpm/uevent" | head -n 1)
+        u_cmax=$(sed -n 's/^POWER_SUPPLY_CURRENT_MAX=//p' "$tcpm/uevent" | head -n 1)
+    fi
+    local watts
+    watts=$(awk -v v="$vbat" -v i="$ibat" 'BEGIN { w = v*i/1000000000000.0; if (w < 0) w = -w; printf "%.2f", w }')
+    cat <<EOC
+turbo_enabled=$ENABLED (MIUI_CURVE=$MIUI_CURVE MIUI_TEMP_KNOBS=$MIUI_TEMP_KNOBS)
+config: TARGET_FCC=$TARGET_FCC STOCK_FCC=$STOCK_FCC MIUI_TOPOFF_SOC=$MIUI_TOPOFF_SOC MIUI_MAX_TEMP=$MIUI_MAX_TEMP MIUI_CUTOFF_TEMP=$MIUI_CUTOFF_TEMP
+curve_now: miui_target_fcc=${CURVE_FCC}uA reason="$CURVE_REASON"
+kernel: target_fcc=${t_fcc}uA topoff_soc=$(cat "$DBG/topoff_soc" 2>/dev/null || echo NA)% max_temp=$(cat "$DBG/max_temp" 2>/dev/null || echo NA) cutoff_temp=$(cat "$DBG/cutoff_temp" 2>/dev/null || echo NA)
+flags: cp=${cp} pps=${pps} smb5_status=${smb5} (smb5 1=Charging 2=Discharging 3=Not charging 4=Full)
+tcpm: online=${u_online:-NA} usb_type="${u_utype:-NA}" voltage_now=${u_vnow:-NA}uV current_max=${u_cmax:-NA}uA
+battery: ${soc}% voltage=${vbat}uV current=${ibat}uA temp=$(awk -v t="$tbat" 'BEGIN { printf "%.1f", t/10.0 }')C pack_power=${watts}W
+note: true 67W PPS requires Xiaomi PD-PPS 11V/6.2A-class adapter + E-Marker 5A/6A cable, SOC < topoff_soc and pump thermal window; current real values are never fabricated.
+EOC
+}
+
+case "${1:-status}" in
+    on) save_conf 1 "$TARGET_FCC"; apply ;;
+    off) save_conf 0 "$STOCK_FCC"; apply ;;
+    apply) apply ;;
+    stock) load_conf; apply_stock_knobs; echo "restored stock debugfs knobs (config unchanged)" ;;
+    run)
+        load_conf
+        FORCE_LOG=1 apply quiet || echo "warn: initial apply failed" >&2
+        trap 'exit 0' TERM INT
+        while true; do
+            sleep "$INTERVAL_SEC" &
+            wait $! || true
+            # load_conf inside apply refreshes INTERVAL_SEC each cycle
+            apply quiet || echo "warn: periodic apply failed" >&2
+        done
+        ;;
+    status) show_status ;;
+    -h|--help|help)
+        echo "usage: ${0##*/} [on|off|apply|stock|status|run]"
+        ;;
+    *) echo "usage: ${0##*/} [on|off|apply|stock|status|run]" >&2; exit 2 ;;
+esac

@@ -1,0 +1,657 @@
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -230,7 +230,7 @@
+ 	}                                                                      \
+ 	afIdx++;
+ 
+-#define SWSTATS_ACCUMULATE_LINE_STATS_10P(gPair2)                              \
++#define SWSTATS_ACCUMULATE_LINE_STATS_10P(gFirstG, gNextG)                              \
+ 	sumR += r;                                                             \
+ 	sumG += g;                                                             \
+ 	sumB += b;                                                             \
+@@ -250,13 +250,13 @@
+ 	yVal += b * kBlueYMul;                                                 \
+ 	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256)]++;  \
+                                                                                \
+-	if (afRow && afIdx >= afStart && afIdx < afEnd) {                      \
+-		int afDiff = static_cast<int>(gPair2) - static_cast<int>(g8);  \
++	if (afRow && afIdx >= afStart && afIdx < afEnd) {                       \
++		int afDiff = static_cast<int>(gNextG) - static_cast<int>(gFirstG); \
+ 		if (afDiff < 0)                                                \
+ 			afDiff = -afDiff;                                      \
+-		if (afDiff > 4)                                                \
++		if (afDiff > 6)                                                \
+ 			afContrast += static_cast<uint64_t>(afDiff) * afDiff;  \
+-		afMeanSum += (g8 + (gPair2)) >> 1;                             \
++		afMeanSum += (gFirstG + (gNextG)) >> 1;                        \
+ 		afCount++;                                                     \
+ 	}                                                                      \
+ 	afIdx++;
+@@ -369,8 +369,8 @@
+ 		g2 = src1[x];
+ 		r = src1[x + 1];
+ 		g = (g + g2) / 2;
+-		unsigned int gPair2 = (static_cast<unsigned int>(src0[x + 3]) + src1[x + 2]) / 2;
+-		SWSTATS_ACCUMULATE_LINE_STATS_10P(gPair2)
++		unsigned int gFirstG = src0[x + 1]; unsigned int gNextG = src0[x + 3];
++		SWSTATS_ACCUMULATE_LINE_STATS_10P(gFirstG, gNextG)
+ 	}
+ 
+ 	SWSTATS_FINISH_LINE_STATS()
+@@ -395,8 +395,8 @@
+ 		r = src1[x];
+ 		g2 = src1[x + 1];
+ 		g = (g + g2) / 2;
+-		unsigned int gPair2 = (static_cast<unsigned int>(src0[x + 2]) + src1[x + 3]) / 2;
+-		SWSTATS_ACCUMULATE_LINE_STATS_10P(gPair2)
++		unsigned int gFirstG = src0[x]; unsigned int gNextG = src0[x + 2];
++		SWSTATS_ACCUMULATE_LINE_STATS_10P(gFirstG, gNextG)
+ 	}
+ 
+ 	SWSTATS_FINISH_LINE_STATS()
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /* SPDX-License-Identifier: LGPL-2.1-or-later */
+ /*
+  * Copyright (C) 2020, Laurent Pinchart
+@@ -1544,7 +1545,19 @@
+ 	 */
+ 	{
+ 		IPACameraSensorInfo sensorInfo;
+-		if (data->sensor_->sensorInfo(&sensorInfo) == 0 &&
++		bool highFps = (getenv("ELISH_CAM_FPS") && atoi(getenv("ELISH_CAM_FPS")) >= 50);
++		if (highFps) {
++			/* Restore default VBLANK for native 60 fps sensor modes. */
++			const ControlInfoMap &sensorCtrls = data->sensor_->controls();
++			auto it = sensorCtrls.find(V4L2_CID_VBLANK);
++			if (it != sensorCtrls.end()) {
++				ControlList vb(sensorCtrls);
++				vb.set(V4L2_CID_VBLANK, it->second.def().get<int32_t>());
++				data->sensor_->setControls(&vb);
++				data->sensor_->device()->updateControlInfo();
++			}
++		}
++		if (!highFps && data->sensor_->sensorInfo(&sensorInfo) == 0 &&
+ 		    sensorInfo.pixelRate > 0 && sensorInfo.minLineLength > 0) {
+ 			const ControlInfoMap &sensorCtrls = data->sensor_->controls();
+ 			auto it = sensorCtrls.find(V4L2_CID_VBLANK);
+--- a/src/ipa/simple/algorithms/af.cpp
++++ b/src/ipa/simple/algorithms/af.cpp
+@@ -21,17 +21,12 @@
+ namespace ipa::soft::algorithms {
+ 
+ static constexpr float kMaxDiopters = 10.0f;
+-static constexpr int32_t kWarmupStatsFrames = 4;
+-static constexpr int32_t kRetriggerFrames = 6;
+-static constexpr int32_t kLockCooldownStatsFrames = 12;
+-static constexpr double kShakeJitterRatio = 0.14;
+-static constexpr double kLowFomThreshold = 0.002;
+-static constexpr int32_t kMaxStepPerFrame = 48;
+-static constexpr int32_t kLocalProbeStep = 36;
+-static constexpr int32_t kLocalClimbStep = 24;
+-static constexpr int32_t kLocalMaxSteps = 6;
+-static constexpr double kCoarseEarlyStopBestFom = 0.008;
+-static constexpr double kCoarseEarlyStopRatio = 0.55;
++/* Reach coarse/fine targets within one sensor frame; hardware SAC slews smoothly. */
++static constexpr int32_t kMaxStepPerFrame = 128;
++static constexpr int kWarmupMinFrames = 16;
++static constexpr int kWarmupCleanSamples = 3;
++static constexpr int kLockCooldownSamples = 8;
++static constexpr int kRetriggerSamples = 6;
+ 
+ float Af::positionToDiopters(int32_t position) const
+ {
+@@ -50,60 +45,38 @@
+ 	return std::clamp(pos, minPos_, maxPos_);
+ }
+ 
+-void Af::startScan()
++void Af::moveTo(int32_t pos)
+ {
+-	phase_ = Phase::CoarseScan;
+-	state_ = controls::AfStateScanning;
+-	if ((currentPos_ - minPos_) <= (maxPos_ - currentPos_)) {
+-		scanPos_ = minPos_;
+-		scanDir_ = 1;
+-	} else {
+-		scanPos_ = maxPos_;
+-		scanDir_ = -1;
++	pos = std::clamp(pos, minPos_, maxPos_);
++	if (pos != targetPos_) {
++		targetPos_ = pos;
++		samplesSinceMove_ = 0;
++		cleanCount_ = 0;
++		fomSum_ = 0.0;
++		fomSamples_ = 0;
+ 	}
+-	targetPos_ = scanPos_;
+-	bestPos_ = defaultPos_;
+-	bestFom_ = 0.0;
+-	coarseSteps_ = 0;
+-	coarseDropCount_ = 0;
+-	settleCount_ = 0;
+-	dropCount_ = 0;
+-	sceneChangeCount_ = 0;
+-	lowFomRecoveryCount_ = 0;
+ }
+ 
+-void Af::startLocalSearch(double baseFom)
++void Af::startScan()
+ {
+-	phase_ = Phase::LocalSearch;
++	phase_ = Phase::CoarseScan;
+ 	state_ = controls::AfStateScanning;
+-	localBasePos_ = currentPos_;
+-	localBaseFom_ = baseFom;
+-	bestPos_ = currentPos_;
+-	bestFom_ = baseFom;
+-	localStage_ = 0;
+-	localDir_ = 1;
+-	localSteps_ = 0;
+-	targetPos_ = std::clamp(localBasePos_ + kLocalProbeStep, minPos_, maxPos_);
+-	settleCount_ = 0;
+-	dropCount_ = 0;
+-	sceneChangeCount_ = 0;
+-	lowFomRecoveryCount_ = 0;
++	bestPos_ = defaultPos_;
++	bestFom_ = 0.0;
++	scanPos_ = minPos_;
++	moveTo(minPos_);
++	/* Force clean settle sampling even when already at minPos_. */
++	samplesSinceMove_ = 0;
++	cleanCount_ = 0;
+ }
+ 
+ void Af::startFineScan()
+ {
+ 	fineMin_ = std::max(minPos_, bestPos_ - coarseStep_);
+ 	fineMax_ = std::min(maxPos_, bestPos_ + coarseStep_);
+-	if ((currentPos_ - fineMin_) <= (fineMax_ - currentPos_)) {
+-		scanPos_ = fineMin_;
+-		scanDir_ = 1;
+-	} else {
+-		scanPos_ = fineMax_;
+-		scanDir_ = -1;
+-	}
+-	targetPos_ = scanPos_;
+ 	phase_ = Phase::FineScan;
+-	settleCount_ = 0;
++	scanPos_ = fineMin_;
++	moveTo(fineMin_);
+ }
+ 
+ int Af::init(IPAContext &context, const ValueNode &tuningData)
+@@ -116,16 +89,16 @@
+ 	enabled_ = true;
+ 	const int32_t hwMin = context.lens.minPosition;
+ 	const int32_t hwMax = context.lens.maxPosition;
+-	const int32_t hwDef = context.lens.defaultPosition;
++	[[maybe_unused]] const int32_t hwDef = context.lens.defaultPosition;
+ 
+-	minPos_ = std::clamp(tuningData["minPosition"].get<int32_t>(hwMin), hwMin, hwMax);
+-	maxPos_ = std::clamp(tuningData["maxPosition"].get<int32_t>(hwMax), minPos_, hwMax);
+-	defaultPos_ = std::clamp(tuningData["defaultPosition"].get<int32_t>(hwDef), minPos_, maxPos_);
+-	coarseStep_ = std::max<int32_t>(1, tuningData["coarseStep"].get<int32_t>(48));
+-	fineStep_ = std::max<int32_t>(1, tuningData["fineStep"].get<int32_t>(12));
++	minPos_ = std::clamp(tuningData["minPosition"].get<int32_t>(100), hwMin, hwMax);
++	maxPos_ = std::clamp(tuningData["maxPosition"].get<int32_t>(920), minPos_, hwMax);
++	defaultPos_ = std::clamp(tuningData["defaultPosition"].get<int32_t>(330), minPos_, maxPos_);
++	coarseStep_ = std::max<int32_t>(1, tuningData["coarseStep"].get<int32_t>(80));
++	fineStep_ = std::max<int32_t>(1, tuningData["fineStep"].get<int32_t>(20));
+ 	settleFrames_ = std::max<int32_t>(0, tuningData["settleFrames"].get<int32_t>(0));
+ 	retriggerDropRatio_ = std::clamp(
+-		tuningData["retriggerDropRatio"].get<float>(0.20f), 0.05f, 0.80f);
++		tuningData["retriggerDropRatio"].get<float>(0.35f), 0.05f, 0.80f);
+ 
+ 	context.ctrlMap[&controls::AfMode] =
+ 		ControlInfo(controls::AfModeValues, controls::AfModeContinuous);
+@@ -151,25 +124,22 @@
+ 	mode_ = controls::AfModeContinuous;
+ 	currentPos_ = defaultPos_;
+ 	targetPos_ = defaultPos_;
+-	movedSinceStats_ = false;
+ 	bestPos_ = defaultPos_;
+ 	bestFom_ = 0.0;
++	scanPos_ = minPos_;
++	fineMin_ = minPos_;
++	fineMax_ = maxPos_;
++	samplesSinceMove_ = 0;
++	cleanCount_ = 0;
++	warmupTotal_ = 0;
++	warmupClean_ = 0;
++	lastAgcExp_ = 0.0;
++	lastAgcGain_ = -1.0;
+ 	lockedFom_ = 0.0;
+ 	lockedMeanG_ = 0.0;
+-	coarseSteps_ = 0;
+-	coarseDropCount_ = 0;
+-	localStage_ = 0;
+-	localDir_ = 1;
+-	localSteps_ = 0;
+-	localBasePos_ = defaultPos_;
+-	localBaseFom_ = 0.0;
+-	settleCount_ = 0;
+-	warmupCount_ = 0;
++	lockHoldCount_ = 0;
+ 	dropCount_ = 0;
+ 	sceneChangeCount_ = 0;
+-	lowFomRecoveryCount_ = 0;
+-	lockHoldFrames_ = 0;
+-	prevFom_ = 0.0;
+ 	lastFomInt_ = 0;
+ 	phase_ = Phase::Warmup;
+ 	state_ = controls::AfStateScanning;
+@@ -226,212 +196,163 @@
+ 	if (!enabled_)
+ 		return;
+ 
+-	/* Slew-rate limit VCM movement on every frame to avoid spring clicks. */
+-	if (currentPos_ < targetPos_) {
++	warmupTotal_++;
++
++	/* Slew VCM position toward target on every frame (hardware SAC smooths steps). */
++	if (currentPos_ < targetPos_)
+ 		currentPos_ = std::min(targetPos_, currentPos_ + kMaxStepPerFrame);
+-		movedSinceStats_ = true;
+-	} else if (currentPos_ > targetPos_) {
++	else if (currentPos_ > targetPos_)
+ 		currentPos_ = std::max(targetPos_, currentPos_ - kMaxStepPerFrame);
+-		movedSinceStats_ = true;
+-	}
+ 
+ 	if (stats && stats->valid) {
+-		uint64_t histCount = 0;
+-		for (uint32_t c : stats->yHistogram)
+-			histCount += c;
+-		double meanG = histCount ? (static_cast<double>(stats->sum_.g()) / histCount) : 0.0;
+-		double roiMeanG = stats->afSampleCount
+-					  ? (static_cast<double>(stats->afMeanSum) / (stats->afSampleCount + 2))
+-					  : meanG;
+-		double roiSignal = std::max(roiMeanG - context.activeState.blc.level, 1.0);
+ 		double rawVar = stats->afSampleCount
+ 					? (static_cast<double>(stats->afContrast) / stats->afSampleCount)
+ 					: 0.0;
+-		double fom = rawVar / (roiSignal * roiSignal + 64.0);
+-		lastFomInt_ = static_cast<int32_t>(std::clamp(fom * 10000.0, 0.0, 1e9));
++		double fom = rawVar;
++		lastFomInt_ = static_cast<int32_t>(std::clamp(fom, 0.0, 1e9));
++		double roiMeanG = stats->afSampleCount
++					  ? (static_cast<double>(stats->afMeanSum) / stats->afSampleCount)
++					  : 0.0;
++
++		/* AGC changes scale contrast energy; only compare FoM at stable exposure/gain. */
++		const double agcExp = context.activeState.agc.exposure;
++		const double agcGain = context.activeState.agc.again;
++		const bool aecOk = (lastAgcExp_ > 0.5) && (lastAgcGain_ > 0.0) &&
++			(std::abs(agcExp - lastAgcExp_) <= std::max(2.0, lastAgcExp_ * 0.025)) &&
++			(std::abs(agcGain - lastAgcGain_) <= std::max(0.02, lastAgcGain_ * 0.03));
++		lastAgcExp_ = agcExp;
++		lastAgcGain_ = agcGain;
++
++		if (currentPos_ == targetPos_)
++			samplesSinceMove_++;
++		else
++			samplesSinceMove_ = 0;
++
++		if (samplesSinceMove_ >= 1 && currentPos_ == targetPos_ && aecOk)
++			cleanCount_++;
++		else {
++			cleanCount_ = 0;
++			fomSum_ = 0.0;
++			fomSamples_ = 0;
++		}
+ 
+-		const bool lensSettled = (currentPos_ == targetPos_) && !movedSinceStats_;
+-		movedSinceStats_ = false;
++		const bool sampleReady = (cleanCount_ > settleFrames_);
++		const int32_t measPos = currentPos_;
+ 
+ 		switch (phase_) {
+ 		case Phase::Warmup:
+-			if (++warmupCount_ >= kWarmupStatsFrames)
++			if (sampleReady)
++				warmupClean_++;
++			else
++				warmupClean_ = 0;
++			if ((warmupTotal_ >= kWarmupMinFrames &&
++			     warmupClean_ >= kWarmupCleanSamples) ||
++			    (warmupTotal_ > 600 && sampleReady))
+ 				startScan();
+ 			break;
+ 
+-		case Phase::LocalSearch:
+-			if (!lensSettled)
+-				break;
+-			if (settleCount_ < settleFrames_) {
+-				settleCount_++;
+-				break;
+-			}
+-			if (fom > bestFom_) {
+-				bestFom_ = fom;
+-				bestPos_ = targetPos_;
+-			}
+-			if (localStage_ == 0) {
+-				if (fom > localBaseFom_ * 1.08 && targetPos_ < maxPos_) {
+-					localDir_ = 1;
+-					localStage_ = 2;
+-					localSteps_ = 1;
+-					targetPos_ = std::min(maxPos_, targetPos_ + kLocalClimbStep);
+-					settleCount_ = 0;
+-				} else {
+-					localStage_ = 1;
+-					targetPos_ = std::max(minPos_, localBasePos_ - kLocalProbeStep);
+-					settleCount_ = 0;
+-				}
+-			} else if (localStage_ == 1) {
+-				if (fom > localBaseFom_ * 1.08 && targetPos_ > minPos_) {
+-					localDir_ = -1;
+-					localStage_ = 2;
+-					localSteps_ = 1;
+-					targetPos_ = std::max(minPos_, targetPos_ - kLocalClimbStep);
+-					settleCount_ = 0;
+-				} else if (bestFom_ > localBaseFom_ * 1.08) {
+-					startFineScan();
+-				} else {
+-					startScan();
+-				}
+-			} else {
+-				const int32_t nextPos = std::clamp(targetPos_ + localDir_ * kLocalClimbStep,
+-								   minPos_, maxPos_);
+-				if (fom >= bestFom_ && localSteps_ < kLocalMaxSteps && nextPos != targetPos_) {
+-					localSteps_++;
+-					targetPos_ = nextPos;
+-					settleCount_ = 0;
+-				} else {
+-					startFineScan();
+-				}
+-			}
+-			break;
+-
+ 		case Phase::CoarseScan:
+-			if (!lensSettled)
++			if (!sampleReady)
+ 				break;
+-			if (settleCount_ < settleFrames_) {
+-				settleCount_++;
++			fomSum_ += fom;
++			fomSamples_++;
++			if (fomSamples_ < 3)
+ 				break;
++			{
++				double avgFom = fomSum_ / fomSamples_;
++				fomSum_ = 0.0;
++				fomSamples_ = 0;
++				LOG(IPASoftAf, Info) << "AF coarse pos=" << measPos << " fom=" << static_cast<int>(avgFom);
++				if (avgFom > bestFom_) {
++					bestFom_ = avgFom;
++					bestPos_ = measPos;
++				}
+ 			}
+-			if (fom > bestFom_) {
+-				bestFom_ = fom;
+-				bestPos_ = scanPos_;
+-				coarseDropCount_ = 0;
+-			} else if (coarseSteps_ >= 4 &&
+-				   bestFom_ > kCoarseEarlyStopBestFom &&
+-				   fom < bestFom_ * kCoarseEarlyStopRatio) {
+-				coarseDropCount_++;
+-			}
+-			coarseSteps_++;
+-			if (coarseDropCount_ >= 2 ||
+-			    (scanDir_ > 0 && scanPos_ >= maxPos_) ||
+-			    (scanDir_ < 0 && scanPos_ <= minPos_)) {
++			if (scanPos_ + coarseStep_ > maxPos_) {
+ 				startFineScan();
+ 			} else {
+-				scanPos_ = std::clamp(scanPos_ + scanDir_ * coarseStep_, minPos_, maxPos_);
+-				targetPos_ = scanPos_;
+-				settleCount_ = 0;
++				scanPos_ = std::min(maxPos_, scanPos_ + coarseStep_);
++				moveTo(scanPos_);
+ 			}
+ 			break;
+ 
+ 		case Phase::FineScan:
+-			if (!lensSettled)
++			if (!sampleReady)
+ 				break;
+-			if (settleCount_ < settleFrames_) {
+-				settleCount_++;
++			fomSum_ += fom;
++			fomSamples_++;
++			if (fomSamples_ < 3)
+ 				break;
++			{
++				double avgFom = fomSum_ / fomSamples_;
++				fomSum_ = 0.0;
++				fomSamples_ = 0;
++				LOG(IPASoftAf, Info) << "AF fine pos=" << measPos << " fom=" << static_cast<int>(avgFom);
++				if (avgFom > bestFom_) {
++					bestFom_ = avgFom;
++					bestPos_ = measPos;
++				}
+ 			}
+-			if (fom > bestFom_) {
+-				bestFom_ = fom;
+-				bestPos_ = scanPos_;
+-			}
+-			if ((scanDir_ > 0 && scanPos_ >= fineMax_) ||
+-			    (scanDir_ < 0 && scanPos_ <= fineMin_)) {
+-				targetPos_ = bestPos_;
++			if (scanPos_ + fineStep_ > fineMax_) {
++				moveTo(bestPos_);
+ 				lockedFom_ = bestFom_;
+ 				lockedMeanG_ = roiMeanG;
+-				lockHoldFrames_ = 0;
+-				prevFom_ = fom;
++				lockHoldCount_ = 0;
+ 				dropCount_ = 0;
+ 				sceneChangeCount_ = 0;
+-				lowFomRecoveryCount_ = 0;
+ 				phase_ = Phase::Locked;
+ 				state_ = controls::AfStateFocused;
+-				LOG(IPASoftAf, Debug)
++				LOG(IPASoftAf, Info)
+ 					<< "AF focused at pos=" << bestPos_
+ 					<< " fom=" << lastFomInt_;
+ 			} else {
+-				scanPos_ = std::clamp(scanPos_ + scanDir_ * fineStep_, fineMin_, fineMax_);
+-				targetPos_ = scanPos_;
+-				settleCount_ = 0;
++				scanPos_ = std::min(fineMax_, scanPos_ + fineStep_);
++				moveTo(scanPos_);
+ 			}
+ 			break;
+ 
+-		case Phase::Locked:
+-			if (mode_ == controls::AfModeContinuous) {
+-				const double fomJitter =
+-					std::abs(fom - prevFom_) / std::max(std::max(fom, prevFom_), 1e-6);
+-				prevFom_ = fom;
+-
+-				if (lockHoldFrames_ < kLockCooldownStatsFrames) {
+-					lockHoldFrames_++;
+-					dropCount_ = 0;
+-					sceneChangeCount_ = 0;
+-					lowFomRecoveryCount_ = 0;
+-					lockedMeanG_ = lockedMeanG_ * 0.9 + roiMeanG * 0.1;
+-					if (fom > lockedFom_)
+-						lockedFom_ = lockedFom_ * 0.8 + fom * 0.2;
+-					break;
+-				}
++		case Phase::Locked: {
++			if (mode_ != controls::AfModeContinuous)
++				break;
+ 
+-				const bool brightnessJump =
+-					std::abs(roiMeanG - lockedMeanG_) > std::max(8.0, 0.30 * lockedMeanG_);
+-				const bool fomDrop =
+-					lockedFom_ > 0.0 && fom < lockedFom_ * (1.0 - retriggerDropRatio_);
+-				const bool lowFomRecovery =
+-					lockedFom_ < kLowFomThreshold && roiMeanG > 25.0;
+-
+-				if (brightnessJump) {
+-					dropCount_ = 0;
+-					lowFomRecoveryCount_ = 0;
+-					if (++sceneChangeCount_ >= kRetriggerFrames) {
+-						sceneChangeCount_ = 0;
+-						warmupCount_ = 0;
+-						phase_ = Phase::Warmup;
+-						state_ = controls::AfStateScanning;
+-					}
+-				} else if (lowFomRecovery) {
+-					dropCount_ = 0;
+-					sceneChangeCount_ = 0;
+-					if (++lowFomRecoveryCount_ >= kRetriggerFrames) {
+-						lowFomRecoveryCount_ = 0;
+-						warmupCount_ = 0;
+-						phase_ = Phase::Warmup;
+-						state_ = controls::AfStateScanning;
+-					}
+-				} else if (fomDrop) {
+-					sceneChangeCount_ = 0;
+-					lowFomRecoveryCount_ = 0;
+-					if (fomJitter > kShakeJitterRatio) {
+-						/* Active hand shake or panning: hold lock instead of hunting. */
+-						dropCount_ = 0;
+-					} else if (++dropCount_ >= kRetriggerFrames) {
+-						if (lockedFom_ >= kLowFomThreshold)
+-							startLocalSearch(fom);
+-						else
+-							startScan();
+-					}
+-				} else {
+-					dropCount_ = 0;
+-					sceneChangeCount_ = 0;
+-					lowFomRecoveryCount_ = 0;
+-					lockedMeanG_ = lockedMeanG_ * 0.9 + roiMeanG * 0.1;
+-					if (fom > lockedFom_)
+-						lockedFom_ = lockedFom_ * 0.8 + fom * 0.2;
++			if (lockHoldCount_ < kLockCooldownSamples) {
++				lockHoldCount_++;
++				dropCount_ = 0;
++				sceneChangeCount_ = 0;
++				lockedMeanG_ = lockedMeanG_ * 0.9 + roiMeanG * 0.1;
++				if (fom > lockedFom_)
++					lockedFom_ = lockedFom_ * 0.8 + fom * 0.2;
++				break;
++			}
++
++			const bool brightnessJump =
++				lockedMeanG_ > 1.0 &&
++				std::abs(roiMeanG - lockedMeanG_) > std::max(8.0, 0.22 * lockedMeanG_);
++			const bool fomDrop =
++				lockedFom_ >= 10.0 && fom < lockedFom_ * (1.0 - retriggerDropRatio_);
++
++			if (brightnessJump) {
++				dropCount_ = 0;
++				if (++sceneChangeCount_ >= kRetriggerSamples) {
++					warmupTotal_ = kWarmupMinFrames;
++					warmupClean_ = 0;
++					cleanCount_ = 0;
++					phase_ = Phase::Warmup;
++					state_ = controls::AfStateScanning;
+ 				}
++			} else if (fomDrop) {
++				sceneChangeCount_ = 0;
++				if (++dropCount_ >= kRetriggerSamples)
++					startScan();
++			} else {
++				dropCount_ = 0;
++				sceneChangeCount_ = 0;
++				lockedMeanG_ = lockedMeanG_ * 0.9 + roiMeanG * 0.1;
++				if (fom > lockedFom_)
++					lockedFom_ = lockedFom_ * 0.8 + fom * 0.2;
+ 			}
+ 			break;
++		}
+ 
+ 		case Phase::Idle:
+ 		case Phase::Manual:
+--- a/src/ipa/simple/algorithms/af.h
++++ b/src/ipa/simple/algorithms/af.h
+@@ -36,7 +36,6 @@
+ 	enum class Phase {
+ 		Idle,
+ 		Warmup,
+-		LocalSearch,
+ 		CoarseScan,
+ 		FineScan,
+ 		Locked,
+@@ -45,47 +44,44 @@
+ 
+ 	float positionToDiopters(int32_t position) const;
+ 	int32_t dioptersToPosition(float diopters) const;
++	void moveTo(int32_t pos);
+ 	void startScan();
+-	void startLocalSearch(double baseFom);
+ 	void startFineScan();
+ 
+ 	bool enabled_ = false;
+-	int32_t minPos_ = 0;
+-	int32_t maxPos_ = 1023;
+-	int32_t defaultPos_ = 271;
+-	int32_t coarseStep_ = 48;
+-	int32_t fineStep_ = 12;
++	int32_t minPos_ = 100;
++	int32_t maxPos_ = 920;
++	int32_t defaultPos_ = 330;
++	int32_t coarseStep_ = 80;
++	int32_t fineStep_ = 20;
+ 	int32_t settleFrames_ = 0;
+-	float retriggerDropRatio_ = 0.20f;
++	float retriggerDropRatio_ = 0.35f;
+ 
+ 	int32_t mode_ = 2; /* controls::AfModeContinuous */
+ 	int32_t state_ = 0; /* controls::AfStateIdle */
+-	Phase phase_ = Phase::Idle;
+-	int32_t currentPos_ = 271;
+-	int32_t targetPos_ = 271;
+-	bool movedSinceStats_ = false;
+-	int32_t scanPos_ = 0;
+-	int32_t scanDir_ = 1;
+-	int32_t coarseSteps_ = 0;
+-	int32_t coarseDropCount_ = 0;
+-	int32_t fineMin_ = 0;
+-	int32_t fineMax_ = 0;
+-	int32_t localStage_ = 0;
+-	int32_t localDir_ = 1;
+-	int32_t localSteps_ = 0;
+-	int32_t localBasePos_ = 271;
+-	double localBaseFom_ = 0.0;
+-	int32_t bestPos_ = 271;
++	Phase phase_ = Phase::Warmup;
++	int32_t currentPos_ = 330;
++	int32_t targetPos_ = 330;
++	int32_t scanPos_ = 100;
++	int32_t fineMin_ = 100;
++	int32_t fineMax_ = 500;
++	int32_t bestPos_ = 330;
+ 	double bestFom_ = 0.0;
++	double fomSum_ = 0.0;
++	int fomSamples_ = 0;
++
++	int samplesSinceMove_ = 0;
++	int cleanCount_ = 0;
++	int warmupTotal_ = 0;
++	int warmupClean_ = 0;
++	double lastAgcExp_ = 0.0;
++	double lastAgcGain_ = -1.0;
++
+ 	double lockedFom_ = 0.0;
+ 	double lockedMeanG_ = 0.0;
+-	int32_t settleCount_ = 0;
+-	int32_t warmupCount_ = 0;
+-	int32_t dropCount_ = 0;
+-	int32_t sceneChangeCount_ = 0;
+-	int32_t lowFomRecoveryCount_ = 0;
+-	int32_t lockHoldFrames_ = 0;
+-	double prevFom_ = 0.0;
++	int lockHoldCount_ = 0;
++	int dropCount_ = 0;
++	int sceneChangeCount_ = 0;
+ 	int32_t lastFomInt_ = 0;
+ };
+ 

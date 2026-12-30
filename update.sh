@@ -74,6 +74,10 @@ EOF
         "usr/lib/elish/elish-bt-le-latency"
         "usr/lib/systemd/system/elish-bt-le-latency.service"
         "usr/lib/systemd/system/bluetooth.service.d/10-elish-ble-latency.conf"
+        "usr/share/glib-2.0/schemas/99-elish-shell.gschema.override"
+        "usr/local/bin/elish-powerprofiles"
+        "etc/systemd/system/multi-user.target.wants/elish-powerprofiles.service"
+        "etc/samba/smb.conf"
     )
 
     local -a SUDO_CMD=()
@@ -242,7 +246,7 @@ lines = list(orig_lines)
 
 # Drop ONLY the locally built packages IgnorePkg line; preserve kernel guards.
 local_pkg_names = (
-    r"(?:libssc|iio-sensor-proxy|libgtop|libfprint|pipewire-pulse|wireplumber|libpulse|libcamera|libcamera-ipa)"
+    r"(?:libssc|iio-sensor-proxy|libgtop|libfprint|pipewire-pulse|wireplumber|libpulse|libcamera|libcamera-ipa|gnome-control-center|gnome-keybindings)"
 )
 ignore_re = re.compile(
     r"^\s*IgnorePkg\s*=\s*" + local_pkg_names +

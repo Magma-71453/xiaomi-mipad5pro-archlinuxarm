@@ -1,0 +1,2 @@
+# Allow user elish to toggle the no-rfkill safe airplane helper.
+elish ALL=(root) NOPASSWD: /usr/local/bin/elish-safe-airplane

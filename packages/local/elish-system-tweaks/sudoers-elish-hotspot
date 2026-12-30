@@ -1,0 +1,2 @@
+# Allow user elish (Settings Wi-Fi panel) to manage the hotspot via elish-hotspot.
+elish ALL=(root) NOPASSWD: /usr/local/bin/elish-hotspot

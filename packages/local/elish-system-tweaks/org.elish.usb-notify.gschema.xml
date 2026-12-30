@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.elish.usb-notify" path="/org/elish/usb-notify/">
+    <key name="enabled" type="b">
+      <default>true</default>
+      <summary>Enable USB plug/unplug notifications</summary>
+      <description>Master switch for USB insertion and removal toast notifications.</description>
+    </key>
+    <key name="notify-insert" type="b">
+      <default>true</default>
+      <summary>Show notification when a USB device is connected</summary>
+      <description>Controls toast notifications on USB device insertion.</description>
+    </key>
+    <key name="notify-remove" type="b">
+      <default>true</default>
+      <summary>Show notification when a USB device is disconnected</summary>
+      <description>Controls toast notifications on USB device removal.</description>
+    </key>
+  </schema>
+</schemalist>

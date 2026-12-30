@@ -1,0 +1,8 @@
+{
+  "uuid": "elish-wifi-dedup@elish",
+  "name": "快捷设置 Wi-Fi 去重 (Hide ap0)",
+  "description": "Filters the hotspot interface ap0 out of GNOME Quick Settings Wi-Fi menu items without changing NetworkManager device state.",
+  "shell-version": [
+    "51"
+  ]
+}

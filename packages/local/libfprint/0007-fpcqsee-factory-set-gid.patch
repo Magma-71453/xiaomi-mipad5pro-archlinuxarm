@@ -1,0 +1,62 @@
+--- a/libfprint/drivers/fpcqsee/fpc-qsee-client.h
++++ b/libfprint/drivers/fpcqsee/fpc-qsee-client.h
+@@ -41,10 +41,11 @@
+     FPC_BIO_LOAD_EMPTY_DB = 7,
+     FPC_BIO_ENUMERATE_IDS = 8,
+     FPC_BIO_DELETE = 9,
+-    FPC_BIO_STORE_INDICES = 10,
++    /* Factory fingerprint.fpc.so fpc_tee_set_gid is route 11 command 10. */
++    FPC_BIO_SET_GID = 10,
++    FPC_BIO_STORE_INDICES = 10, /* unused legacy alias; do not call */
+     FPC_BIO_GET_DATABASE_ID = 11,
+     FPC_BIO_LOAD_INSTANCE_DATA = 19,
+-    FPC_BIO_SET_GID = 20,
+ };
+ 
+ enum fpc_db_op {
+--- a/libfprint/drivers/fpcqsee/fpc-qsee.c
++++ b/libfprint/drivers/fpcqsee/fpc-qsee.c
+@@ -333,9 +333,6 @@
+     return 0;
+ 
+   group_paths (state, gid, &directory, &main_path, &backup_path);
+-  ret = fpc_qtee_bio_set_gid (state->client, gid);
+-  if (ret)
+-    return ret;
+ 
+   /* Validate a candidate by asking the TA to open it.  A readable but stale
+    * primary may be rejected by the TA, so retry the backup independently. */
+@@ -389,9 +386,11 @@
+   if (ret)
+     return ret;
+ 
+-  ret = fpc_qtee_bio_set_active_group (state->client);
+-  if (!ret)
+-    ret = fpc_qtee_bio_load_instance_data (state->client);
++  /* Match factory fingerprint.fpc.so fpc_set_active_group order:
++   * load_template_db (or load_empty_db) -> load_instance_data -> set_gid. */
++  ret = fpc_qtee_bio_load_instance_data (state->client);
++  if (!ret)
++    ret = fpc_qtee_bio_set_gid (state->client, gid);
+   if (!ret)
+     ret = fpc_qtee_bio_get_database_id (state->client, &(uint64_t) { 0 });
+   if (!ret)
+--- a/libfprint/drivers/fpcqsee/fpc_qtee_client.c
++++ b/libfprint/drivers/fpcqsee/fpc_qtee_client.c
+@@ -193,13 +193,9 @@
+ 
+ int fpc_qtee_bio_set_active_group(struct fpc_qtee_client *client)
+ {
+-	int32_t status = 0;
+-	int ret;
+-
+-	if (!client || !client->qsee)
+-		return -EINVAL;
+-	ret = fpc_qsee_bio_store_indices(client->qsee, &status);
+-	return result_status(ret, status);
++	/* Command 10 is SET_GID, not STORE_INDICES; load_group calls set_gid. */
++	(void)client;
++	return 0;
+ }
+ 
+ int fpc_qtee_bio_load_instance_data(struct fpc_qtee_client *client)

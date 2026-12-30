@@ -1,0 +1,2 @@
+# Allow user elish to change only its own password via the PAM-verified helper.
+elish ALL=(root) NOPASSWD: /usr/local/bin/elish-set-password

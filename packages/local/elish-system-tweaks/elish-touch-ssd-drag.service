@@ -1,0 +1,15 @@
+[Unit]
+Description=Touch drag bridge for X11 server-side-decorated window titlebars
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/elish-touch-ssd-drag
+Restart=on-failure
+RestartSec=3
+CPUQuota=20%
+MemoryMax=128M
+
+[Install]
+WantedBy=graphical-session.target

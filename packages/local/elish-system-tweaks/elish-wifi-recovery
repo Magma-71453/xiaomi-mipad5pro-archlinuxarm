@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""Self-healing daemon for Wi-Fi STA connection failures on WCN6855 (Elish).
+
+Safe for ath11k on this tablet:
+  * NEVER writes /dev/rfkill (no `rfkill block/unblock`) and NEVER runs
+    `nmcli radio wifi off/on` (which also writes rfkill). Both can panic ath11k
+    while an AP vif is present or being stopped.
+  * NEVER restarts NetworkManager.service.
+  * NEVER runs `iw dev ap0 del` directly; L3 module unload tears down all vifs
+    inside the kernel driver in one serialized path without rfkill writes.
+
+Ladder:
+  L1: `nmcli device wifi rescan` + `nmcli connection up <con>` (fallback
+      `nmcli device connect wlp1s0`).
+  L2: after L1 fails 3 times in a row, restart wpa_supplicant.service (only if
+      systemd-managed and active, and not in airplane mode) and reconnect STA.
+  L3: after L2 fails 2 times in a row, reload ath11k_pci (`modprobe -r` +
+      `modprobe`), restore the derived STA MAC, and reconnect STA. This unwedges
+      the WCN6855 firmware STA vdev after a hotspot-triggered MHI RDDM reset,
+      where scan/probe still works but every auth frame times out and
+      wpa_supplicant restarts cannot heal it. Rate-limited to once per 180s.
+
+Coordination:
+  * Backs off immediately when /run/elish-airplane-safe/on exists, when profile
+    autoconnect is disabled, radio is off, or rfkill is already soft-blocked.
+  * Takes flock on /run/elish-safe-airplane.lock non-blocking before acting so
+    it never races `elish-safe-airplane on|off`.
+"""
+
+import argparse
+import fcntl
+import glob
+import os
+import subprocess
+import syslog
+import time
+
+os.environ["LC_ALL"] = "C"
+os.environ["LANG"] = "C"
+
+IFACE = os.environ.get("ELISH_WIFI_IFACE", "wlp1s0")
+def load_con_config(path="/etc/elish-wifi-recovery.conf"):
+    cfg = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                cfg[k.strip()] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return cfg
+
+
+_CON_CFG = load_con_config()
+# Empty default means "auto-detect": active STA profile first, then highest-priority
+# autoconnect STA profile. Override via ELISH_WIFI_CON env or /etc/elish-wifi-recovery.conf.
+PREFERRED_CON = os.environ.get("ELISH_WIFI_CON") or _CON_CFG.get("ELISH_WIFI_CON", "")
+THRESHOLD = float(os.environ.get("ELISH_WIFI_THRESHOLD", "24"))
+INTERVAL = float(os.environ.get("ELISH_WIFI_INTERVAL", "3"))
+COOLDOWN_AFTER_ACTION = float(os.environ.get("ELISH_WIFI_COOLDOWN", "12"))
+
+SAFE_AIRPLANE_FLAG = "/run/elish-airplane-safe/on"
+LOCK_FILE = "/run/elish-safe-airplane.lock"
+MODULE_NAME = os.environ.get("ELISH_WIFI_MODULE", "ath11k_pci")
+DRIVER_RESET_MIN_INTERVAL = float(os.environ.get("ELISH_WIFI_RESET_MIN_INTERVAL", "180"))
+
+# 20=unavailable, 30=disconnected, 40=prepare, 50=config, 120=failed.
+# Exclude 60..90 (secrets/auth/DHCP already progressing).
+CANDIDATE_STATES = {20, 30, 40, 50, 120}
+
+syslog.openlog("elish-wifi-recovery", syslog.LOG_PID, syslog.LOG_DAEMON)
+
+
+def log(msg):
+    syslog.syslog(syslog.LOG_NOTICE, str(msg))
+
+
+def run(cmd, timeout=15):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout"
+    except OSError as e:
+        return 127, "", str(e)
+
+
+def split_nmcli(line):
+    out, cur, esc = [], [], False
+    for ch in line:
+        if esc:
+            cur.append(ch)
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    if esc:
+        cur.append("\\")
+    out.append("".join(cur))
+    return out
+
+
+def rfkill_soft_blocked():
+    """Read-only sysfs check; never opens /dev/rfkill."""
+    for d in glob.glob("/sys/class/rfkill/rfkill*"):
+        try:
+            with open(os.path.join(d, "type")) as f:
+                if f.read().strip() != "wlan":
+                    continue
+            with open(os.path.join(d, "soft")) as f:
+                if f.read().strip() == "1":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+class WifiRecovery:
+    def __init__(self):
+        self.candidates_cache = []
+        self.candidates_ts = 0.0
+
+    def airplane_flag_active(self):
+        # Only the live safe-airplane flag gates recovery. The retired legacy
+        # `/run/elish-airplane-mode` file is never written by the wrapper and a
+        # stale `1` left on disk must not permanently disable self-healing.
+        return os.path.exists(SAFE_AIRPLANE_FLAG)
+
+    def profile_autoconnect(self, con=None):
+        con = con or self.preferred_con()
+        if not con:
+            return "yes"
+        rc, out, _ = run(["nmcli", "-g", "connection.autoconnect", "con", "show", con], timeout=6)
+        return out.strip() if rc == 0 and out.strip() else "yes"
+
+    def preferred_con(self):
+        if PREFERRED_CON:
+            return PREFERRED_CON
+        rc, out, _ = run(["nmcli", "-g", "GENERAL.CONNECTION", "device", "show", IFACE], timeout=6)
+        if rc == 0:
+            name = out.strip()
+            if name and name != "--":
+                return name
+        cands = self.known_sta_profiles()
+        return cands[0][0] if cands else ""
+
+    def device_info(self):
+        rc, out, _ = run([
+            "nmcli", "-f", "GENERAL.STATE,GENERAL.CONNECTION,GENERAL.REASON,GENERAL.NM-MANAGED",
+            "device", "show", IFACE,
+        ], timeout=8)
+        info = {"state": -1, "conn": "", "reason": "", "managed": True, "state_text": str(-1)}
+        if rc != 0:
+            return info
+        for line in out.splitlines():
+            if ":" not in line:
+                continue
+            k, v = line.split(":", 1)
+            k, v = k.strip(), v.strip()
+            if k == "GENERAL.STATE":
+                try:
+                    info["state"] = int(v.split()[0])
+                except (ValueError, IndexError):
+                    pass
+                info["state_text"] = v
+            elif k == "GENERAL.CONNECTION":
+                info["conn"] = v if v != "--" else ""
+            elif k == "GENERAL.REASON":
+                info["reason"] = v
+            elif k == "GENERAL.NM-MANAGED":
+                info["managed"] = (v == "yes")
+        return info
+
+    def guards_block_recovery(self):
+        if self.airplane_flag_active():
+            return "airplane-mode"
+        rc, out, _ = run(["systemctl", "is-active", "NetworkManager.service"], timeout=5)
+        if rc != 0 or out.strip() != "active":
+            return f"nm-service-not-active({out.strip()})"
+        rc, out, _ = run(["busctl", "get-property", "org.freedesktop.NetworkManager",
+                          "/org/freedesktop/NetworkManager",
+                          "org.freedesktop.NetworkManager", "Sleeping"], timeout=4)
+        if rc == 0 and out.strip().endswith("true"):
+            return "nm-sleeping"
+        # Read-only radio check only; never `nmcli radio wifi on` here.
+        rc, out, _ = run(["nmcli", "radio", "wifi"], timeout=5)
+        if rc != 0 or out.strip() != "enabled":
+            return "nm-radio-off"
+        if rfkill_soft_blocked():
+            return "rfkill-soft-blocked-external"
+        if self.preferred_con() and self.profile_autoconnect(self.preferred_con()) != "yes":
+            return "sta-autoconnect-disabled"
+        return None
+
+    def known_sta_profiles(self):
+        now = time.monotonic()
+        if now - self.candidates_ts < 20.0:
+            return self.candidates_cache
+        rc, out, _ = run(["nmcli", "-t", "-f", "NAME,UUID,TYPE,AUTOCONNECT", "con", "show"], timeout=8)
+        cands = []
+        if rc == 0:
+            for line in out.splitlines():
+                parts = split_nmcli(line)
+                if len(parts) < 4 or parts[2] != "802-11-wireless" or parts[3] != "yes":
+                    continue
+                name = parts[0]
+                rc2, detail, _ = run(["nmcli", "-t", "con", "show", name], timeout=6)
+                if rc2 != 0:
+                    continue
+                props = {}
+                for dline in detail.splitlines():
+                    if ":" in dline:
+                        dk, dv = dline.split(":", 1)
+                        props[dk.strip()] = dv.strip().replace("\\:", ":")
+                mode = props.get("802-11-wireless.mode", "")
+                iface = props.get("connection.interface-name", "")
+                ssid = props.get("802-11-wireless.ssid", "")
+                if mode not in ("infrastructure", ""):
+                    continue
+                if iface not in ("", IFACE) or not ssid:
+                    continue
+                try:
+                    prio = int(props.get("connection.autoconnect-priority", "0"))
+                except ValueError:
+                    prio = 0
+                cands.append((prio, name, ssid))
+        cands.sort(key=lambda x: (-x[0], 0 if x[1] == self.preferred_con() else 1, x[1]))
+        self.candidates_cache = [(name, ssid) for _, name, ssid in cands]
+        self.candidates_ts = now
+        return self.candidates_cache
+
+    def visible_ssids(self):
+        ssids = set()
+        rc, out, _ = run(["nmcli", "-t", "-f", "SSID", "device", "wifi", "list", "ifname", IFACE], timeout=10)
+        if rc == 0:
+            for line in out.splitlines():
+                s = line.strip().replace("\\:", ":")
+                if s and s != "--":
+                    ssids.add(s)
+        return ssids
+
+    def pick_target(self):
+        cands = self.known_sta_profiles()
+        if not cands:
+            return None, "no-autoconnect-sta-profiles"
+        # Try the active/preferred profile first if configured; verify visibility once.
+        vis = self.visible_ssids()
+        pref = self.preferred_con()
+        for name, ssid in cands:
+            if name == pref and (ssid in vis or not vis):
+                return name, f"primary-ssid={ssid}"
+        for name, ssid in cands:
+            if ssid in vis:
+                return name, f"visible-ssid={ssid}"
+        return None, "no-known-ssid-visible"
+
+    def wait_device_ready(self, max_wait=15):
+        deadline = time.monotonic() + max_wait
+        while time.monotonic() < deadline:
+            if self.airplane_flag_active():
+                return False
+            st = self.device_info()["state"]
+            if st not in (20, -1):
+                return True
+            time.sleep(1.0)
+        return False
+
+    def up_connection(self, con):
+        self.wait_device_ready(12)
+        if self.airplane_flag_active():
+            log("airplane flag set before con up; aborting")
+            return False
+        rc, out, err = run(["nmcli", "-w", "25", "con", "up", con, "ifname", IFACE], timeout=32)
+        log(f"L1 con up '{con}' rc={rc} out={(out or err)[:160]}")
+        if rc == 0:
+            return True
+        if self.airplane_flag_active():
+            return False
+        rc2, out2, err2 = run(["nmcli", "-w", "20", "device", "connect", IFACE], timeout=25)
+        log(f"L1 fallback device connect {IFACE} rc={rc2} out={(out2 or err2)[:160]}")
+        return rc2 == 0
+
+    def acquire_lock_nb(self):
+        os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
+        f = open(LOCK_FILE, "a+")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except BlockingIOError:
+            f.close()
+            return None
+
+    def release_lock(self, f):
+        try:
+            fcntl.flock(f, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        f.close()
+
+    def ensure_sta_mac(self):
+        """Restore derived STA MAC when a fresh ath11k probe reports 00:00:00:00:00:00."""
+        mac = ""
+        try:
+            with open(f"/sys/class/net/{IFACE}/address") as f:
+                mac = f.read().strip()
+        except OSError:
+            pass
+        if mac and mac != "00:00:00:00:00:00":
+            return True
+        rc, out, _ = run(["/usr/local/bin/elish-mac-address", "wlan"], timeout=6)
+        target = out.strip().splitlines()[0].strip() if rc == 0 and out.strip() else ""
+        parts = target.split(":")
+        if len(parts) == 6 and all(len(p) == 2 for p in parts) and target.lower() != "00:00:00:00:00:00":
+            run(["ip", "link", "set", "dev", IFACE, "down"], timeout=8)
+            rc_s, out_s, err_s = run(["ip", "link", "set", "dev", IFACE, "address", target.lower()], timeout=8)
+            run(["ip", "link", "set", "dev", IFACE, "up"], timeout=8)
+            log(f"L3 MAC restore to {target.lower()} rc={rc_s} {(out_s or err_s)[:120]}")
+            if rc_s == 0:
+                return True
+        run(["/usr/local/bin/elish-wlan-mac"], timeout=30)
+        return True
+
+    def recover_driver_reload(self, con):
+        """Full ath11k_pci cold re-probe; never writes rfkill and never reboots."""
+        log(f"L3: reloading {MODULE_NAME} to clear wedged firmware STA vdev after RDDM")
+        run(["nmcli", "device", "disconnect", IFACE], timeout=15)
+        # Deactivate hotspot cleanly first if its NM profile is active.
+        run(["nmcli", "connection", "down", "elish-hotspot"], timeout=20)
+        if os.path.exists("/sys/class/net/ap0"):
+            run(["nmcli", "device", "set", "ap0", "managed", "no"], timeout=8)
+            run(["ip", "link", "set", "dev", "ap0", "down"], timeout=8)
+        if self.airplane_flag_active():
+            return False
+        rc, out, err = run(["modprobe", "-r", MODULE_NAME], timeout=30)
+        log(f"L3 modprobe -r {MODULE_NAME} rc={rc} {(out or err)[:160]}")
+        if rc != 0:
+            return False
+        time.sleep(2)
+        if self.airplane_flag_active():
+            # Still load module back so Wi-Fi exists even if airplane toggled mid-reset.
+            run(["modprobe", MODULE_NAME], timeout=30)
+            return False
+        rc, out, err = run(["modprobe", MODULE_NAME], timeout=30)
+        log(f"L3 modprobe {MODULE_NAME} rc={rc} {(out or err)[:160]}")
+        if rc != 0:
+            return False
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            if os.path.exists(f"/sys/class/net/{IFACE}"):
+                break
+            time.sleep(1)
+        if not os.path.exists(f"/sys/class/net/{IFACE}"):
+            log(f"L3 {IFACE} did not reappear within 40s")
+            return False
+        # Give firmware pdev/regdom init a few seconds before MAC/link ops.
+        time.sleep(5)
+        self.ensure_sta_mac()
+        run(["nmcli", "device", "set", IFACE, "managed", "yes"], timeout=10)
+        time.sleep(2)
+        if self.airplane_flag_active():
+            return False
+        run(["nmcli", "device", "wifi", "rescan", "ifname", IFACE], timeout=10)
+        return self.up_connection(con)
+
+    def do_action_locked(self, level, con):
+        t0 = time.monotonic()
+        log(f"ACTION level={level} target='{con}' START")
+        ok = False
+        try:
+            if level == 1:
+                run(["nmcli", "device", "wifi", "rescan", "ifname", IFACE], timeout=10)
+                if self.airplane_flag_active():
+                    log("airplane mode entered during rescan; aborting L1")
+                    return False
+                ok = self.up_connection(con)
+            elif level == 2:
+                log("L2: restarting wpa_supplicant.service (no rfkill, no NM restart)")
+                rc, out, _ = run(["systemctl", "is-active", "wpa_supplicant.service"], timeout=8)
+                if rc == 0 and out.strip() == "active":
+                    rc_w, out_w, err_w = run(["systemctl", "restart", "wpa_supplicant.service"], timeout=25)
+                    log(f"restart wpa_supplicant rc={rc_w} {(out_w or err_w)[:160]}")
+                    time.sleep(4)
+                else:
+                    log(f"wpa_supplicant not systemd-active ({out}); skipping restart")
+                if self.airplane_flag_active():
+                    log("airplane mode active after wpa_supplicant restart; aborting")
+                    return False
+                ok = self.up_connection(con)
+            elif level == 3:
+                ok = self.recover_driver_reload(con)
+            return ok
+        finally:
+            dt = time.monotonic() - t0
+            info = self.device_info()
+            log(f"ACTION level={level} END cmd_ok={ok} connected={info['state'] == 100} elapsed={dt:.1f}s")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Elish Wi-Fi self-healing (no-rfkill version)")
+    ap.add_argument("--force-level", type=int, choices=(1, 2, 3),
+                    help="run one recovery action at given level and exit (diagnostics)")
+    ap.add_argument("--con", default=None, help="connection profile for --force-level (default: auto-detect)")
+    args = ap.parse_args()
+
+    wr = WifiRecovery()
+    if args.force_level and not args.con:
+        args.con = wr.preferred_con()
+        f = wr.acquire_lock_nb()
+        if f is None:
+            print("lock busy (airplane transition in progress)")
+            return 2
+        try:
+            wr.do_action_locked(args.force_level, args.con)
+        finally:
+            wr.release_lock(f)
+        info = wr.device_info()
+        print(f"post-check: state={info.get('state_text')} conn='{info['conn']}'")
+        return 0 if info["state"] == 100 else 1
+
+    log(f"started (safe-no-rfkill) iface={IFACE} default_con={PREFERRED_CON or 'auto'} "
+        f"threshold={THRESHOLD:.0f}s interval={INTERVAL:.0f}s preferred_con={PREFERRED_CON or 'auto'}")
+    time.sleep(8)
+    bad_since = None
+    episode_active = False
+    episode_start = 0.0
+    attempts = 0
+    l1_failures = 0
+    l2_failures = 0
+    l3_count_episode = 0
+    last_l3_ts = 0.0
+    cooldown_until = 0.0
+    last_note_ts = 0.0
+
+    while True:
+        try:
+            now = time.monotonic()
+            if now < cooldown_until:
+                time.sleep(INTERVAL)
+                continue
+
+            info = wr.device_info()
+            st = info["state"]
+            if st == 100 and info["conn"]:
+                if episode_active:
+                    log(f"RECOVERED {IFACE} connected to '{info['conn']}' "
+                        f"episode_duration={now - episode_start:.1f}s attempts={attempts} l1_failures={l1_failures}")
+                bad_since = None
+                episode_active = False
+                attempts = 0
+                l1_failures = 0
+                l2_failures = 0
+                l3_count_episode = 0
+                time.sleep(INTERVAL)
+                continue
+
+            if not info["managed"]:
+                bad_since = None
+                episode_active = False
+                attempts = 0
+                time.sleep(INTERVAL)
+                continue
+
+            blocked_why = wr.guards_block_recovery()
+            if blocked_why:
+                if episode_active or bad_since is not None:
+                    log(f"recovery paused by guard '{blocked_why}' (was state={st}, attempts={attempts})")
+                bad_since = None
+                episode_active = False
+                attempts = 0
+                l1_failures = 0
+                l2_failures = 0
+                l3_count_episode = 0
+                time.sleep(INTERVAL)
+                continue
+
+            if st not in CANDIDATE_STATES:
+                time.sleep(INTERVAL)
+                continue
+
+            if bad_since is None:
+                bad_since = now
+                log(f"watching {IFACE}: state={info.get('state_text')} reason='{info['reason']}' "
+                    f"conn='{info['conn']}' threshold={THRESHOLD:.0f}s")
+
+            if now - bad_since < THRESHOLD:
+                time.sleep(INTERVAL)
+                continue
+
+            con, why = wr.pick_target()
+            if con is None:
+                if now - last_note_ts > 60:
+                    log(f"recovery standby ({why}); will not reconnect without known SSID")
+                    last_note_ts = now
+                time.sleep(10)
+                continue
+
+            lock_f = wr.acquire_lock_nb()
+            if lock_f is None:
+                log("action lock busy (airplane or other recovery running); deferring")
+                time.sleep(INTERVAL)
+                continue
+
+            try:
+                # Re-check guards under the lock before touching Wi-Fi.
+                blocked_why = wr.guards_block_recovery()
+                if blocked_why:
+                    log(f"guards active under lock ({blocked_why}); skip action")
+                    bad_since = None
+                    l1_failures = 0
+                    continue
+
+                if l1_failures >= 3 and l2_failures >= 2:
+                    if now - last_l3_ts >= DRIVER_RESET_MIN_INTERVAL and l3_count_episode < 3:
+                        level = 3
+                    else:
+                        level = 1
+                elif l1_failures >= 3:
+                    level = 2
+                else:
+                    level = 1
+                attempts += 1
+                if not episode_active:
+                    episode_active = True
+                    episode_start = bad_since
+                log(f"trigger self-heal: {IFACE} disconnected for {now - bad_since:.1f}s "
+                    f"(state={info.get('state_text')}, reason='{info['reason']}'), target={con} ({why}), "
+                    f"level={level} attempt={attempts} l1_failures_before={l1_failures} "
+                    f"l2_failures_before={l2_failures}")
+                t_act = time.monotonic()
+                ok = wr.do_action_locked(level, con)
+                if level == 1:
+                    l1_failures = 0 if ok else l1_failures + 1
+                    if ok:
+                        l2_failures = 0
+                elif level == 2:
+                    if ok:
+                        l1_failures = 0
+                        l2_failures = 0
+                    else:
+                        l2_failures += 1
+                else:
+                    last_l3_ts = time.monotonic()
+                    l3_count_episode += 1
+                    l1_failures = 0 if ok else 3
+                    l2_failures = 0 if ok else 2
+                # Count from end of action so we give fresh connection time to settle.
+                cooldown_until = time.monotonic() + COOLDOWN_AFTER_ACTION
+                if not ok and (time.monotonic() - t_act) > 60:
+                    log("action took unusually long; resetting bad_since timer")
+                    bad_since = time.monotonic()
+            finally:
+                wr.release_lock(lock_f)
+
+            time.sleep(INTERVAL)
+        except Exception as e:
+            log(f"loop exception: {e!r}")
+            time.sleep(5)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

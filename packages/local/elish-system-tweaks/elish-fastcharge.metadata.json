@@ -1,0 +1,8 @@
+{
+  "uuid": "elish-fastcharge@elish",
+  "name": "快充状态图标 (Fast Charge Top Bar Indicator)",
+  "description": "Shows a charging / full / fast-charging indicator icon in the GNOME top bar with a short tooltip (no Quick Settings row).",
+  "shell-version": [
+    "51"
+  ]
+}

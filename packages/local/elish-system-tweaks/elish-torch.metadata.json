@@ -1,0 +1,8 @@
+{
+  "uuid": "elish-torch@elish",
+  "name": "手电筒 (Torch)",
+  "description": "Adds a flashlight Quick Settings toggle with an independent 0-100% brightness slider backed by elish-torch.",
+  "shell-version": [
+    "51"
+  ]
+}

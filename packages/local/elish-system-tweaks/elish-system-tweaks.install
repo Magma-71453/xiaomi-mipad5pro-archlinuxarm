@@ -2,9 +2,28 @@ post_install() {
   if [ -x /usr/lib/elish/elish-bt-le-latency ]; then
     /usr/lib/elish/elish-bt-le-latency || true
   fi
-  echo "==> elish-system-tweaks installed (autorotate power gating + PCIe ASPM + BLE low-latency + glycin-jxl guard)."
+  post_upgrade
 }
 
 post_upgrade() {
-  post_install
+  # Remove legacy rootfs-overlay powerprofiles unit if still shadowing /usr/lib.
+  if [ -f /etc/systemd/system/elish-powerprofiles.service ] && [ ! -L /etc/systemd/system/elish-powerprofiles.service ]; then
+    rm -f /etc/systemd/system/elish-powerprofiles.service
+  fi
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+  if [ -x /usr/bin/glib-compile-schemas ]; then
+    glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
+  fi
+  if [ -x /usr/bin/dconf ]; then
+    dconf update >/dev/null 2>&1 || true
+  fi
+  if [ -x /usr/bin/udevadm ]; then
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+  fi
+  if id elish >/dev/null 2>&1; then
+    install -d -m0755 -o elish -g elish /home/elish/Shared >/dev/null 2>&1 || true
+  fi
+  echo "==> elish-system-tweaks installed (autorotate power gating + PCIe ASPM + BLE low-latency + glycin-jxl guard + Wi-Fi/SMB/Shell tweaks + OS switcher)."
 }

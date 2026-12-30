@@ -1,20 +1,23 @@
 #!/usr/bin/python3
-"""Expose SM8250 cpufreq profiles via the power-profiles-daemon API."""
+"""Expose SM8250 cpufreq profiles via the UPower/power-profiles-daemon API."""
 
 import argparse
 from dataclasses import dataclass
 import fcntl
 import json
+import os
 from pathlib import Path
 import signal
 import sys
 
 
-PROFILES = ("performance", "balanced", "power-saver")
+# Official order documented for org.freedesktop.UPower.PowerProfiles.Profiles.
+PROFILES = ("power-saver", "balanced", "performance")
 ENDPOINTS = (
     ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles"),
     ("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"),
 )
+DEFAULT_CONFIG = "/etc/elish-powerprofiles.conf"
 CPUFREQ = "devices/system/cpu/cpufreq"
 MIN = "scaling_min_freq"
 MAX = "scaling_max_freq"
@@ -25,7 +28,10 @@ INTERFACE = """
     <property name="ActiveProfile" type="s" access="readwrite"/>
     <property name="Profiles" type="aa{{sv}}" access="read"/>
     <property name="PerformanceDegraded" type="s" access="read"/>
+    <property name="PerformanceInhibited" type="s" access="read"/>
     <property name="ActiveProfileHolds" type="aa{{sv}}" access="read"/>
+    <property name="Actions" type="as" access="read"/>
+    <property name="Version" type="s" access="read"/>
     <method name="HoldProfile">
       <arg name="profile" type="s" direction="in"/>
       <arg name="reason" type="s" direction="in"/>
@@ -35,6 +41,9 @@ INTERFACE = """
     <method name="ReleaseProfile">
       <arg name="cookie" type="u" direction="in"/>
     </method>
+    <signal name="ProfileReleased">
+      <arg name="cookie" type="u"/>
+    </signal>
   </interface>
 </node>
 """
@@ -48,6 +57,36 @@ def read_value(path):
     return int(path.read_text().strip())
 
 
+def load_saved_profile(path):
+    """Read ACTIVE_PROFILE=... (or a bare profile name) from the config file."""
+    try:
+        text = Path(path).read_text()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        log(f"warning: cannot read {path}: {error}")
+        return None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("ACTIVE_PROFILE="):
+            line = line.split("=", 1)[1].strip().strip("'\"")
+        if line in PROFILES:
+            return line
+        log(f"warning: ignoring invalid profile {line!r} in {path}")
+    return None
+
+
+def save_profile(path, profile):
+    """Atomically persist the user's chosen profile so restarts keep it."""
+    path = Path(path)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(f"ACTIVE_PROFILE={profile}\n")
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, path)
+
+
 @dataclass
 class Policy:
     name: str
@@ -56,12 +95,14 @@ class Policy:
 
 
 class CpuFreq:
-    def __init__(self, dry_run):
+    def __init__(self, dry_run, config=DEFAULT_CONFIG):
         self.base = Path("/sys") / CPUFREQ
         self.snapshot = Path("/run/elish-powerprofiles/original.json")
+        self.config = Path(config)
         self.dry_run = dry_run
         self.lock = None
         self.active = "balanced"
+        self.user_profile = "balanced"
         self.policies = []
         self.original = {}
 
@@ -209,7 +250,7 @@ class CpuFreq:
 
 
 def serve(cpu):
-    from gi.repository import Gio, GLib, GLibUnix
+    from gi.repository import Gio, GLib
 
     loop = GLib.MainLoop()
     profiles = GLib.Variant("aa{sv}", [
@@ -218,51 +259,145 @@ def serve(cpu):
         )}
         for profile in PROFILES
     ])
-    holds = set()
+    holds = {}
     next_cookie = 1
     registered = []
     acquired = set()
     status = 0
     initialized = False
 
+    def holds_variant():
+        items = []
+        for hold in holds.values():
+            items.append({
+                "ApplicationId": GLib.Variant("s", hold["application_id"]),
+                "Profile": GLib.Variant("s", hold["profile"]),
+                "Reason": GLib.Variant("s", hold["reason"]),
+            })
+        return GLib.Variant("aa{sv}", items)
+
+    def emit_properties(connection, changed):
+        # Emit each interface only on its own object path (never a cross-product).
+        for interface, path in ENDPOINTS:
+            connection.emit_signal(None, path, "org.freedesktop.DBus.Properties",
+                                   "PropertiesChanged", GLib.Variant("(sa{sv}as)", (
+                                       interface, changed, []
+                                   )))
+
+    def apply_profile(connection, profile):
+        old = cpu.active
+        ok = cpu.apply(profile)
+        changed = {}
+        if old != profile:
+            changed["ActiveProfile"] = GLib.Variant("s", profile)
+        if holds_changed[0]:
+            changed["ActiveProfileHolds"] = holds_variant()
+            holds_changed[0] = False
+        if changed:
+            emit_properties(connection, changed)
+        return ok
+
+    holds_changed = [False]
+
+    def effective_profile():
+        # Per spec, power-saver wins when holds conflict.
+        if not holds:
+            return cpu.user_profile
+        for hold in holds.values():
+            if hold["profile"] == "power-saver":
+                return "power-saver"
+        return next(iter(holds.values()))["profile"]
+
+    def release_holds(connection, predicate, emit_signal=True):
+        removed = [cookie for cookie, hold in list(holds.items()) if predicate(hold)]
+        if not removed:
+            return False
+        for cookie in removed:
+            hold = holds.pop(cookie)
+            if emit_signal and connection:
+                connection.emit_signal(hold["bus"], hold["path"], hold["interface"],
+                                       "ProfileReleased", GLib.Variant("(u)", (cookie,)))
+        holds_changed[0] = True
+        return True
+
+    def sender_label(connection, sender):
+        if not sender:
+            return "unknown"
+        try:
+            result = connection.call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                GLib.Variant("(s)", (sender,)), None,
+                Gio.DBusCallFlags.NONE, 1000, None)
+            return f"{sender} (pid {result.unpack()[0]})"
+        except GLib.Error:
+            return sender
+
+    def persist_profile(profile):
+        cpu.user_profile = profile
+        if not cpu.dry_run:
+            try:
+                save_profile(cpu.config, profile)
+            except OSError as error:
+                log(f"warning: cannot save {cpu.config}: {error}")
+
     def get_property(_connection, _sender, _path, _interface, name):
         if name == "ActiveProfile":
             return GLib.Variant("s", cpu.active)
         if name == "Profiles":
             return profiles
-        if name == "PerformanceDegraded":
+        if name in ("PerformanceDegraded", "PerformanceInhibited"):
             return GLib.Variant("s", "")
-        return GLib.Variant("aa{sv}", [])
+        if name == "ActiveProfileHolds":
+            return holds_variant()
+        if name == "Actions":
+            return GLib.Variant("as", [])
+        if name == "Version":
+            return GLib.Variant("s", "0.21")
+        return None
 
-    def set_property(connection, _sender, _path, _interface, name, value):
-        profile = value.get_string()
-        if not initialized or name != "ActiveProfile" or profile not in PROFILES:
+    def set_property(connection, sender, _path, _interface, name, value):
+        if not initialized or name != "ActiveProfile":
+            log(f"warning: rejected D-Bus property write {name} from {sender}")
             return False
-        old = cpu.active
-        cpu.apply(profile)
-        if old != profile:
-            for interface, path in ENDPOINTS:
-                connection.emit_signal(None, path, "org.freedesktop.DBus.Properties",
-                                       "PropertiesChanged", GLib.Variant("(sa{sv}as)", (
-                                           interface, {name: GLib.Variant("s", profile)}, []
-                                       )))
+        profile = value.get_string()
+        if profile not in PROFILES:
+            log(f"warning: rejected invalid ActiveProfile {profile!r} from {sender}")
+            return False
+        log(f"ActiveProfile set to {profile} via D-Bus by {sender_label(connection, sender)}")
+        # Manual user choice releases active holds per PowerProfiles spec.
+        release_holds(connection, lambda _hold: True)
+        persist_profile(profile)
+        apply_profile(connection, profile)
         return True
 
-    def method_call(_connection, _sender, _path, _interface, method, parameters, invocation):
+    def method_call(connection, sender, path, interface, method, parameters, invocation):
         nonlocal next_cookie
         if method == "HoldProfile":
-            profile, _, _ = parameters.unpack()
+            profile, reason, application_id = parameters.unpack()
             if profile not in PROFILES:
                 invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs",
                                              f"Unknown profile: {profile}")
                 return
             cookie = next_cookie
             next_cookie += 1
-            holds.add(cookie)
+            holds[cookie] = {
+                "bus": sender, "path": path, "interface": interface,
+                "profile": profile, "reason": reason, "application_id": application_id,
+            }
+            holds_changed[0] = True
+            log(f"HoldProfile {profile} cookie={cookie} by {sender_label(connection, sender)}")
+            apply_profile(connection, effective_profile())
             invocation.return_value(GLib.Variant("(u)", (cookie,)))
         else:
             cookie, = parameters.unpack()
-            holds.discard(cookie)
+            if cookie in holds:
+                holds.pop(cookie)
+                holds_changed[0] = True
+                log(f"ReleaseProfile cookie={cookie} by {sender_label(connection, sender)}")
+                apply_profile(connection, effective_profile())
+            else:
+                log(f"ReleaseProfile ignored unknown cookie={cookie} from {sender}")
             invocation.return_value(None)
 
     def stop_with_error(error):
@@ -291,8 +426,6 @@ def serve(cpu):
         if len(acquired) == len(ENDPOINTS) and not status:
             initialized = True
             log("owned both D-Bus names on the system bus")
-            if cpu.snapshot.exists():
-                cpu.apply("balanced")
 
     def name_lost(_connection, name):
         stop_with_error(f"cannot own {name} on the system D-Bus (check policy and conflicts)")
@@ -301,8 +434,10 @@ def serve(cpu):
         loop.quit()
         return GLib.SOURCE_REMOVE
 
+    # Portable PyGObject API (AGENTS.md packaging traps).
+    add_signal = GLib.unix_signal_add
     for sig in (signal.SIGTERM, signal.SIGINT):
-        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, stop)
+        add_signal(GLib.PRIORITY_DEFAULT, sig, stop)
     owners = [Gio.bus_own_name(Gio.BusType.SYSTEM, name, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
                               bus_acquired, name_acquired, name_lost) for name, _ in ENDPOINTS]
     try:
@@ -312,8 +447,8 @@ def serve(cpu):
             connection.unregister_object(registration)
         for owner in owners:
             Gio.bus_unown_name(owner)
-        if initialized:
-            cpu.apply("balanced")
+        # Never reset limits on service stop/restart: keep the selected profile active.
+        log(f"daemon stopping; cpufreq limits left at {cpu.active}")
     return status
 
 
@@ -321,12 +456,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", choices=PROFILES, help="apply one profile and exit")
     parser.add_argument("--dry-run", action="store_true", help="print changes without writing")
+    parser.add_argument("--config", default=DEFAULT_CONFIG,
+                        help="profile persistence file (default: %(default)s)")
     args = parser.parse_args()
-    cpu = CpuFreq(args.dry_run)
+    cpu = CpuFreq(args.dry_run, args.config)
     try:
         cpu.prepare()
         if args.apply:
-            return 0 if cpu.apply(args.apply) else 1
+            ok = cpu.apply(args.apply)
+            if ok and not args.dry_run:
+                cpu.user_profile = args.apply
+                save_profile(cpu.config, args.apply)
+            return 0 if ok else 1
+        # Restore the persisted choice on startup instead of resetting to balanced.
+        initial = load_saved_profile(cpu.config)
+        if initial is None:
+            initial = cpu.active if cpu.active in PROFILES else "balanced"
+        cpu.user_profile = initial
+        cpu.apply(initial)
         return serve(cpu)
     except (OSError, ValueError, ImportError) as error:
         log(f"error: {error}")

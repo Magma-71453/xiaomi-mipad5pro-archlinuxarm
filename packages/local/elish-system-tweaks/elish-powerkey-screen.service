@@ -1,0 +1,14 @@
+[Unit]
+Description=Elish power-key short-press screen lock+backlight toggle (no suspend)
+After=systemd-logind.service
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/elish-powerkey-screen
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

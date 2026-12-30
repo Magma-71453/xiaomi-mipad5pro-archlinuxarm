@@ -1,0 +1,2 @@
+# Allow user elish to run only the validated torch helper as root.
+elish ALL=(root) NOPASSWD: /usr/local/bin/elish-torch

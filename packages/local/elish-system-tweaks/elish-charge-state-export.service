@@ -1,0 +1,6 @@
+[Unit]
+Description=Elish charge state JSON exporter
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/elish-charge-state-export

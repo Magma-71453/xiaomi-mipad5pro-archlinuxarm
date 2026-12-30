@@ -1,0 +1,15 @@
+[Unit]
+Description=Elish Wi-Fi activation failure self-healing daemon
+Documentation=file:///usr/local/bin/elish-wifi-recovery
+After=NetworkManager.service wpa_supplicant.service
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/elish-wifi-recovery
+Restart=always
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

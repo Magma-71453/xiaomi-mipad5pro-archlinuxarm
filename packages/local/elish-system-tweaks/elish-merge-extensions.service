@@ -1,0 +1,11 @@
+[Unit]
+Description=Merge default elish GNOME Shell extensions into user enabled list once
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/elish/elish-merge-extensions
+RemainAfterExit=yes
+
+[Install]
+WantedBy=graphical-session.target

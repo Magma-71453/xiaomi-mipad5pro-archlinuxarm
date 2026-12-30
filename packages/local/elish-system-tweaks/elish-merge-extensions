@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Merge default elish GNOME Shell extensions into the user's enabled-extensions once.
+
+Never removes extensions the user already enabled, and never re-enables an extension
+the user disables afterwards (a one-time marker in XDG state home prevents that).
+"""
+import ast
+import os
+import pathlib
+import subprocess
+import sys
+
+DEFAULTS = ['elish-autorotate@elish', 'elish-torch@elish', 'elish-refresh-toggle@elish', 'elish-airplane-safe@elish', 'elish-smb-tile@elish', 'elish-fastcharge@elish', 'elish-usb-notify@elish', 'elish-auto-brightness@elish', 'elish-wifi-dedup@elish']
+
+
+def main() -> int:
+    state_home = os.environ.get("XDG_STATE_HOME") or str(pathlib.Path.home() / ".local" / "state")
+    marker = pathlib.Path(state_home) / "elish" / "extensions-defaults-merged"
+    if marker.exists():
+        return 0
+    p = subprocess.run(["gsettings", "get", "org.gnome.shell", "enabled-extensions"],
+                       capture_output=True, text=True, timeout=15)
+    cur = []
+    if p.returncode == 0:
+        try:
+            val = ast.literal_eval(p.stdout.strip())
+            if isinstance(val, list):
+                cur = [str(x) for x in val]
+        except (ValueError, SyntaxError):
+            cur = []
+    merged = list(cur)
+    for uuid in DEFAULTS:
+        if uuid not in merged:
+            merged.append(uuid)
+    if merged != cur:
+        lit = "[" + ", ".join(repr(x) for x in merged) + "]"
+        subprocess.run(["gsettings", "set", "org.gnome.shell", "enabled-extensions", lit],
+                       check=False, timeout=15)
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("1\n", encoding="utf-8")
+    except OSError:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

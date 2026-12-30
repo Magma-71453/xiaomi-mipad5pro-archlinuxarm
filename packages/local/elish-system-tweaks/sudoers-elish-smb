@@ -1,0 +1,2 @@
+# Allow user elish to toggle the Samba/WS-Discovery services via elish-smb.
+elish ALL=(root) NOPASSWD: /usr/local/bin/elish-smb

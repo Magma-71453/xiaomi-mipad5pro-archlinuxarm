@@ -1,0 +1,2 @@
+# Allow user elish (Settings Wi-Fi panel) to start/stop only the USB network service.
+elish ALL=(root) NOPASSWD: /usr/bin/systemctl start elish-usb-net.service, /usr/bin/systemctl stop elish-usb-net.service, /usr/bin/systemctl restart elish-usb-net.service

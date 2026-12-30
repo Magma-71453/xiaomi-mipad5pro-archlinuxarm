@@ -1,13 +1,40 @@
-# System power, autorotate, BLE latency and glycin-jxl guard tweaks for Xiaomi Mi Pad 5 Pro (xiaomi-elish).
+# System power, autorotate, Wi-Fi safety/hotspot, SMB sharing, GNOME Shell extensions,
+# OS switcher, touch drag bridge and daily UX tweaks for Xiaomi Mi Pad 5 Pro (xiaomi-elish).
 pkgname=elish-system-tweaks
 pkgver=1.0.0
-pkgrel=3
-pkgdesc="System power, autorotate, BLE latency and glycin-jxl guard tweaks for Xiaomi Mi Pad 5 Pro (xiaomi-elish)"
+pkgrel=4
+pkgdesc="Daily UX, Wi-Fi safety, SMB sharing, Shell extensions and dual-boot OS switcher tweaks for xiaomi-elish"
 arch=('aarch64')
 url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
 license=('GPL-2.0-only')
-depends=('python' 'glib2' 'libssc')
+depends=(
+    'bash'
+    'python'
+    'python-gobject'
+    'glib2'
+    'libssc'
+    'networkmanager'
+    'iw'
+    'sudo'
+    'wireplumber'
+    'samba'
+    'wsdd'
+    'dnsmasq'
+    'nftables'
+    'gst-libav'
+    'gst-plugins-ugly'
+    'gst-plugins-bad'
+    'mold'
+    'ccache'
+    'mutter'
+)
 install=elish-system-tweaks.install
+backup=(
+    'etc/samba/smb.conf'
+    'etc/elish-powerprofiles.conf'
+    'etc/elish-turbo-charge.conf'
+    'etc/NetworkManager/conf.d/60-elish-wifi-powersave-off.conf'
+)
 source=(
     'elish-autorotate'
     'elish-autorotate.service'
@@ -17,6 +44,66 @@ source=(
     '10-elish-ble-latency.conf'
     'elish-glycin-jxl'
     'glycin-jxl.conf'
+    'elish-wifi-recovery'
+    'elish-wifi-recovery.service'
+    'elish-hotspot'
+    'elish-safe-airplane'
+    '99-elish-rfkill-guard.rules'
+    '60-elish-wifi-powersave-off.conf'
+    'elish-smb'
+    'smb.conf'
+    'elish-torch'
+    'elish-charge-state-export'
+    'elish-charge-state-export.service'
+    'elish-charge-state-export.timer'
+    'elish-refresh-rate'
+    'elish-touch-ssd-drag'
+    'elish-touch-ssd-drag.service'
+    'elish-powerkey-screen'
+    'elish-powerkey-screen.service'
+    'elish-powerprofiles'
+    'elish-powerprofiles.service'
+    'elish-powerprofiles.conf'
+    'elish-turbo-charge'
+    'elish-turbo-charge.conf'
+    'elish-turbo-charge.service'
+    'elish-usb-net'
+    'elish-usb-net.service'
+    '50-elish-gstreamer.conf'
+    '30-elish-powerkey-screen'
+    'elish-unmute.service'
+    'quick-tiles.json'
+    'org.elish.usb-notify.gschema.xml'
+    '99-elish-shell.gschema.override'
+    'elish-merge-extensions'
+    'elish-merge-extensions.service'
+    'org.elish.OsSwitcher.desktop'
+    'sudoers-elish-torch'
+    'sudoers-elish-smb'
+    'sudoers-elish-safe-airplane'
+    'sudoers-elish-hotspot'
+    'sudoers-elish-usb-net'
+    'elish-torch.extension.js'
+    'elish-torch.metadata.json'
+    'torch-off-symbolic.svg'
+    'torch-on-symbolic.svg'
+    'elish-fastcharge.extension.js'
+    'elish-fastcharge.metadata.json'
+    'fastcharge-idle.svg'
+    'fastcharge-normal.svg'
+    'fastcharge-turbo.svg'
+    'elish-usb-notify.extension.js'
+    'elish-usb-notify.metadata.json'
+    'elish-airplane-safe.extension.js'
+    'elish-airplane-safe.metadata.json'
+    'elish-refresh-toggle.extension.js'
+    'elish-refresh-toggle.metadata.json'
+    'elish-smb-tile.extension.js'
+    'elish-smb-tile.metadata.json'
+    'elish-auto-brightness.extension.js'
+    'elish-auto-brightness.metadata.json'
+    'elish-wifi-dedup.extension.js'
+    'elish-wifi-dedup.metadata.json'
 )
 sha256sums=(
     'ec0b5c82b930985405d5888be734d4e4e5251fe2fe16805dac40341843010ddd'
@@ -27,26 +114,147 @@ sha256sums=(
     '6551c79d4ffe23bfec69f38ba497dba4d0f0804c95bffda5be7aa1f7106b4c94'
     '0e77bc9dce28a9fac0270c5d752acaa1af1d1df683412c7af0877f613aa625df'
     '9d0b72e364d6bf76634d0459ac5bd1f99f4c88df7506c6a47a2a7fe8655ae5d8'
+    '37372e364e47c8c620e95f2a99cfc611e70cd44e7b97757a861eadaf0b80e18d'
+    '4ba471a75c7822321923bc9d73804a7f32a6e9deb24d0276082e5f70305447e8'
+    'a99e2fc5fe991b23facacd68eaa3d2fce7e757bfce831d570416582e60de9683'
+    '7e8e0b450a581c363819d906dc5f3058fd94a299825ba68793903ac85133b2d6'
+    '2c531514bf8b600780ac0e0d01798a0f6442142d346b8520478ebb1ec558aed7'
+    '9382eae12d1827043efdc6a11f42bd9ccedb99eabc6b0447a7daac87d953faee'
+    'ad0f36782e5789e1dc5e5c0852d23a6966a52f8f4a6d373693b90d131d7c1359'
+    '95b8e81e32adb2ba899308761d2b4d5e8b4992a4cd3315a059656b287d247a8b'
+    'd86efa93e6c96ba80de494f215409d86fd06a49f640e02f907a6d1266d9f06b5'
+    'bd4d59f60fccf8697684e2d2133d01aaf3b106610fc1afd02532f3ef0141f4bf'
+    'f8a004355f723b027def4f3fd781a892f5fae83df0c86c29d23fe5f5bdf9f786'
+    'f095fb962a700fff0b272fef8d015135c71203c15f53337fb908953c6efe7c8c'
+    '615e66820a34a178195554f4af431088347a967c8e77f03f3745cc0ae289bc87'
+    '554b4e5ddbddb03ccecade3c3d907708891f84d56c4a85d35f5c081289109761'
+    '484588b436e4dbcee0e837ca593d9a2971c1bc3d2dcd65502bb749234a2c1f75'
+    '668e534d11089c9818c2ae4f6f3686bc68a297933c1e2be24d19960a2954c478'
+    '59c69ee2c9535e79e90e9ee35984f632a47d075c29530990048fbac6b0291f09'
+    '14b0009b1a3a5a9b0f7afb931e55adba2dd65ce9879f629fe15a3108cc2fe503'
+    '73d43e8dc1c99453679f24f61294dee4a22b886c23ea0da574b1dac52570b0d2'
+    '6dbe32aa06c75a914d5ea4b8d7bed222cb7136d7668f300410b74609668381dd'
+    'a09b1e3d1ce09cde603cd6abc429ee6bf4c0dfeed3f12222f36c3053531232b9'
+    '2f49defe27d6d85fb078ed1d654634ef8aece379a7bcc8fb59f65e5804ef162f'
+    '71819c44a1028c95e1a34c92a8987d1f5c9705613546ca5229e5127fa1589bcc'
+    '2bc7fd44ee2693490a8e8c1b50b888da788f914cdd8a1ddcd371ed26fefa0f65'
+    '15f87419b445923ebd42c7ee4642de78b8632f00973f6a2f08c93af7ff35522e'
+    '195839372302bf9135c342fcb3435689aaff0b9e6319c5b68e24028ea479b180'
+    '5a5b2c5a789eb064468facd252fb6698a6bb2f1a4644aacfcde5203d83e12934'
+    '5afaa04ab4a79d4546612c0a0aea67f42f5d3764e789da4cd344b0c46f60fa71'
+    'f8f563ed7fcdc907854cba8ef09a45bc8a172a28ff6b971fcac787f788fcc53d'
+    '888f9848302b0a6fe0f09d5637163c99bb3d0046a6b61931fa935c50700d217b'
+    '646e889d67719a7b1397ae94e9f526a0b50ff720c0509925c7da8f4f16ada0bc'
+    '0d0e5a27208fa2e027335fc8b404fa4c1114ee7444342960a4cf87d9cbaf2d15'
+    '2fcac5f89c58564a53bcef61a10154b75769cdc075f27a339d512b04179be656'
+    '2a1aa3a35ca08fef9a23b26eff949003761651d3822d4d6e18400dcb4f182bb7'
+    '827b299420ba53b482a18cc48b1e0cdac8c84a73daab45e3008292a6d795c987'
+    '2e19710bdd96ee5c5a290f3f514351ed3fb21c1316f0d25018826a7e3f218d03'
+    '31b97a97c195661776abbaf2da1c3ca31c0bc2b027eb09f1b5e1d63f3177be72'
+    '96331ee16d2fb221ad7d19d26890e287f1fd7fe7e63e9920d6e8fd745745efbf'
+    '88b41f021becc4ea39895fbe4aae1765b52d092b221abdd8062f25c602b48410'
+    '1685d5edf1e44212fe0954b77dcfc3f3b8c3f33cfb94b7347ab8529adb7c2a49'
+    '2afa1b79e95f2940c9ae6bdd4337af72addd210226f24b8add65f6c4f8e517c3'
+    '8178a52d53929649bef8a12af65584f8307165d33f632256f68512242a09b3a0'
+    'e5cc768bc4f72a837ecd8316ea6cd7e4d0115127f796caf3586179241141807c'
+    'd196f2f797be19f9d2fd9911cea3c1ddfbfff8554c060c4764d14559643fc248'
+    'a8fce0bfc7115144cf69ce301b2f12c0971609b47acabd193c8428ace18eb939'
+    '7768ed55d40a801bb3ffe13ab8ec711805fd1a4c8901e9e798687a68c1b77fb9'
+    'd124f70e21a9ab68da795afb15ee4d2ffef4bd85a9e55d7d32205103bd587539'
+    '171ca5c92f56aaacbd9050402f3589c42ac7891e448c3a3e0364f1b37c466e05'
+    '6b701b5a4bfb9ab3e3c521024aab64d285c5b4ad2d5f79a3a0655d4fd701e11d'
+    '8d2f8adfd798b740d1f72651ebcf9b1568548e5cf2ef7ed140dec8add28deed7'
+    '14be46d290580060b7b197d04d4432ac2f744fc04a2203b90ea8df82cdd75a96'
+    'e5081c4444338bb2f25dd3f7ec46b41d385be81ca75af9847d73efe03375df91'
+    'e0cf9d5cbd46c4e4bb0cc787f9b717cb29883733c048bbed0d3dc53a74989e7e'
+    '382a4900ab1c754400f2dfe1be995b009d7f2014ba1fa88a4ac04040d2a33a9f'
+    '34f3efb9add4550cf44967e8a2a4a4a66910c20f6f9a1982ce5be66238cb33b2'
+    'f4f6d546870f6dcabd4a074fc1a6839ecbab772773d78a8ca0106625fe851ad5'
+    '5468840a6fd25f05c663abdb2fc40b223632f4d4a9ba51ee3ac51206c76d8f7e'
+    '664ce4b807a193b2c32a8d8d74ba115700db069667782bc3f49d75a6c31dda09'
+    '2cde5cb94a41f360687437c1e549634439fc23e9faa3a8c51408476b3ef7bc30'
+    'b22dab1cd7572f21ffa2048f92d4f42958a9f018f3cca03de1ec991ec7064f36'
 )
 
 package() {
-    install -Dm755 "$srcdir/elish-autorotate" \
-        "$pkgdir/usr/local/bin/elish-autorotate"
-    install -Dm644 "$srcdir/elish-autorotate.service" \
-        "$pkgdir/usr/lib/systemd/user/elish-autorotate.service"
+    install -Dm755 "$srcdir/elish-autorotate" "$pkgdir/usr/local/bin/elish-autorotate"
+    install -Dm644 "$srcdir/elish-autorotate.service" "$pkgdir/usr/lib/systemd/user/elish-autorotate.service"
+    install -Dm644 "$srcdir/elish-pcie-aspm.conf" "$pkgdir/usr/lib/tmpfiles.d/elish-pcie-aspm.conf"
+    install -Dm755 "$srcdir/elish-bt-le-latency" "$pkgdir/usr/lib/elish/elish-bt-le-latency"
+    install -Dm644 "$srcdir/elish-bt-le-latency.service" "$pkgdir/usr/lib/systemd/system/elish-bt-le-latency.service"
+    install -Dm644 "$srcdir/10-elish-ble-latency.conf" "$pkgdir/usr/lib/systemd/system/bluetooth.service.d/10-elish-ble-latency.conf"
+    install -Dm755 "$srcdir/elish-glycin-jxl" "$pkgdir/usr/lib/elish/elish-glycin-jxl"
+    install -Dm644 "$srcdir/glycin-jxl.conf" "$pkgdir/usr/local/share/glycin-loaders/2+/conf.d/glycin-jxl.conf"
+    install -Dm755 "$srcdir/elish-wifi-recovery" "$pkgdir/usr/local/bin/elish-wifi-recovery"
+    install -Dm644 "$srcdir/elish-wifi-recovery.service" "$pkgdir/usr/lib/systemd/system/elish-wifi-recovery.service"
+    install -Dm755 "$srcdir/elish-hotspot" "$pkgdir/usr/local/bin/elish-hotspot"
+    install -Dm755 "$srcdir/elish-safe-airplane" "$pkgdir/usr/local/bin/elish-safe-airplane"
+    install -Dm644 "$srcdir/99-elish-rfkill-guard.rules" "$pkgdir/usr/lib/udev/rules.d/99-elish-rfkill-guard.rules"
+    install -Dm644 "$srcdir/60-elish-wifi-powersave-off.conf" "$pkgdir/etc/NetworkManager/conf.d/60-elish-wifi-powersave-off.conf"
+    install -Dm755 "$srcdir/elish-smb" "$pkgdir/usr/local/bin/elish-smb"
+    install -Dm644 "$srcdir/smb.conf" "$pkgdir/etc/samba/smb.conf"
+    install -Dm755 "$srcdir/elish-torch" "$pkgdir/usr/local/bin/elish-torch"
+    install -Dm755 "$srcdir/elish-charge-state-export" "$pkgdir/usr/local/bin/elish-charge-state-export"
+    install -Dm644 "$srcdir/elish-charge-state-export.service" "$pkgdir/usr/lib/systemd/system/elish-charge-state-export.service"
+    install -Dm644 "$srcdir/elish-charge-state-export.timer" "$pkgdir/usr/lib/systemd/system/elish-charge-state-export.timer"
+    install -Dm755 "$srcdir/elish-refresh-rate" "$pkgdir/usr/local/bin/elish-refresh-rate"
+    install -Dm755 "$srcdir/elish-touch-ssd-drag" "$pkgdir/usr/local/bin/elish-touch-ssd-drag"
+    install -Dm644 "$srcdir/elish-touch-ssd-drag.service" "$pkgdir/usr/lib/systemd/user/elish-touch-ssd-drag.service"
+    install -Dm755 "$srcdir/elish-powerkey-screen" "$pkgdir/usr/local/bin/elish-powerkey-screen"
+    install -Dm644 "$srcdir/elish-powerkey-screen.service" "$pkgdir/usr/lib/systemd/system/elish-powerkey-screen.service"
+    install -Dm755 "$srcdir/elish-powerprofiles" "$pkgdir/usr/local/bin/elish-powerprofiles"
+    install -Dm644 "$srcdir/elish-powerprofiles.service" "$pkgdir/usr/lib/systemd/system/elish-powerprofiles.service"
+    install -Dm644 "$srcdir/elish-powerprofiles.conf" "$pkgdir/etc/elish-powerprofiles.conf"
+    install -Dm755 "$srcdir/elish-turbo-charge" "$pkgdir/usr/local/bin/elish-turbo-charge"
+    install -Dm644 "$srcdir/elish-turbo-charge.conf" "$pkgdir/etc/elish-turbo-charge.conf"
+    install -Dm644 "$srcdir/elish-turbo-charge.service" "$pkgdir/usr/lib/systemd/system/elish-turbo-charge.service"
+    install -Dm755 "$srcdir/elish-usb-net" "$pkgdir/usr/local/bin/elish-usb-net"
+    install -Dm644 "$srcdir/elish-usb-net.service" "$pkgdir/usr/lib/systemd/system/elish-usb-net.service"
+    install -Dm644 "$srcdir/50-elish-gstreamer.conf" "$pkgdir/etc/environment.d/50-elish-gstreamer.conf"
+    install -Dm644 "$srcdir/30-elish-powerkey-screen" "$pkgdir/etc/dconf/db/local.d/30-elish-powerkey-screen"
+    install -Dm644 "$srcdir/elish-unmute.service" "$pkgdir/usr/lib/systemd/user/elish-unmute.service"
+    install -Dm644 "$srcdir/quick-tiles.json" "$pkgdir/usr/share/elish/quick-tiles.json"
+    install -Dm644 "$srcdir/org.elish.usb-notify.gschema.xml" "$pkgdir/usr/share/glib-2.0/schemas/org.elish.usb-notify.gschema.xml"
+    install -Dm644 "$srcdir/99-elish-shell.gschema.override" "$pkgdir/usr/share/glib-2.0/schemas/99-elish-shell.gschema.override"
+    install -Dm755 "$srcdir/elish-merge-extensions" "$pkgdir/usr/lib/elish/elish-merge-extensions"
+    install -Dm644 "$srcdir/elish-merge-extensions.service" "$pkgdir/usr/lib/systemd/user/elish-merge-extensions.service"
+    install -Dm644 "$srcdir/org.elish.OsSwitcher.desktop" "$pkgdir/usr/share/applications/org.elish.OsSwitcher.desktop"
+    install -Dm440 "$srcdir/sudoers-elish-torch" "$pkgdir/etc/sudoers.d/50-elish-torch"
+    install -Dm440 "$srcdir/sudoers-elish-smb" "$pkgdir/etc/sudoers.d/50-elish-smb"
+    install -Dm440 "$srcdir/sudoers-elish-safe-airplane" "$pkgdir/etc/sudoers.d/50-elish-safe-airplane"
+    install -Dm440 "$srcdir/sudoers-elish-hotspot" "$pkgdir/etc/sudoers.d/50-elish-hotspot"
+    install -Dm440 "$srcdir/sudoers-elish-usb-net" "$pkgdir/etc/sudoers.d/50-elish-usb-net"
+    install -Dm644 "$srcdir/elish-torch.extension.js" "$pkgdir/usr/share/gnome-shell/extensions/elish-torch@elish/extension.js"
+    install -Dm644 "$srcdir/elish-torch.metadata.json" "$pkgdir/usr/share/gnome-shell/extensions/elish-torch@elish/metadata.json"
+    install -Dm644 "$srcdir/torch-off-symbolic.svg" "$pkgdir/usr/share/gnome-shell/extensions/elish-torch@elish/icons/torch-off-symbolic.svg"
+    install -Dm644 "$srcdir/torch-on-symbolic.svg" "$pkgdir/usr/share/gnome-shell/extensions/elish-torch@elish/icons/torch-on-symbolic.svg"
+    install -Dm644 "$srcdir/elish-fastcharge.extension.js" "$pkgdir/usr/share/gnome-shell/extensions/elish-fastcharge@elish/extension.js"
+    install -Dm644 "$srcdir/elish-fastcharge.metadata.json" "$pkgdir/usr/share/gnome-shell/extensions/elish-fastcharge@elish/metadata.json"
+    install -Dm644 "$srcdir/fastcharge-idle.svg" "$pkgdir/usr/share/gnome-shell/extensions/elish-fastcharge@elish/icons/fastcharge-idle.svg"
+    install -Dm644 "$srcdir/fastcharge-normal.svg" "$pkgdir/usr/share/gnome-shell/extensions/elish-fastcharge@elish/icons/fastcharge-normal.svg"
+    install -Dm644 "$srcdir/fastcharge-turbo.svg" "$pkgdir/usr/share/gnome-shell/extensions/elish-fastcharge@elish/icons/fastcharge-turbo.svg"
+    install -Dm644 "$srcdir/elish-usb-notify.extension.js" "$pkgdir/usr/share/gnome-shell/extensions/elish-usb-notify@elish/extension.js"
+    install -Dm644 "$srcdir/elish-usb-notify.metadata.json" "$pkgdir/usr/share/gnome-shell/extensions/elish-usb-notify@elish/metadata.json"
+    install -Dm644 "$srcdir/elish-airplane-safe.extension.js" "$pkgdir/usr/share/gnome-shell/extensions/elish-airplane-safe@elish/extension.js"
+    install -Dm644 "$srcdir/elish-airplane-safe.metadata.json" "$pkgdir/usr/share/gnome-shell/extensions/elish-airplane-safe@elish/metadata.json"
+    install -Dm644 "$srcdir/elish-refresh-toggle.extension.js" "$pkgdir/usr/share/gnome-shell/extensions/elish-refresh-toggle@elish/extension.js"
+    install -Dm644 "$srcdir/elish-refresh-toggle.metadata.json" "$pkgdir/usr/share/gnome-shell/extensions/elish-refresh-toggle@elish/metadata.json"
+    install -Dm644 "$srcdir/elish-smb-tile.extension.js" "$pkgdir/usr/share/gnome-shell/extensions/elish-smb-tile@elish/extension.js"
+    install -Dm644 "$srcdir/elish-smb-tile.metadata.json" "$pkgdir/usr/share/gnome-shell/extensions/elish-smb-tile@elish/metadata.json"
+    install -Dm644 "$srcdir/elish-auto-brightness.extension.js" "$pkgdir/usr/share/gnome-shell/extensions/elish-auto-brightness@elish/extension.js"
+    install -Dm644 "$srcdir/elish-auto-brightness.metadata.json" "$pkgdir/usr/share/gnome-shell/extensions/elish-auto-brightness@elish/metadata.json"
+    install -Dm644 "$srcdir/elish-wifi-dedup.extension.js" "$pkgdir/usr/share/gnome-shell/extensions/elish-wifi-dedup@elish/extension.js"
+    install -Dm644 "$srcdir/elish-wifi-dedup.metadata.json" "$pkgdir/usr/share/gnome-shell/extensions/elish-wifi-dedup@elish/metadata.json"
     install -dm755 "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
-    ln -s ../elish-autorotate.service \
-        "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/elish-autorotate.service"
-    install -Dm644 "$srcdir/elish-pcie-aspm.conf" \
-        "$pkgdir/usr/lib/tmpfiles.d/elish-pcie-aspm.conf"
-    install -Dm755 "$srcdir/elish-bt-le-latency" \
-        "$pkgdir/usr/lib/elish/elish-bt-le-latency"
-    install -Dm644 "$srcdir/elish-bt-le-latency.service" \
-        "$pkgdir/usr/lib/systemd/system/elish-bt-le-latency.service"
-    install -Dm644 "$srcdir/10-elish-ble-latency.conf" \
-        "$pkgdir/usr/lib/systemd/system/bluetooth.service.d/10-elish-ble-latency.conf"
-    install -Dm755 "$srcdir/elish-glycin-jxl" \
-        "$pkgdir/usr/lib/elish/elish-glycin-jxl"
-    install -Dm644 "$srcdir/glycin-jxl.conf" \
-        "$pkgdir/usr/local/share/glycin-loaders/2+/conf.d/glycin-jxl.conf"
+    ln -sfn "../elish-autorotate.service" "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/elish-autorotate.service"
+    install -dm755 "$pkgdir/etc/systemd/system/multi-user.target.wants"
+    ln -sfn "/usr/lib/systemd/system/elish-wifi-recovery.service" "$pkgdir/etc/systemd/system/multi-user.target.wants/elish-wifi-recovery.service"
+    install -dm755 "$pkgdir/etc/systemd/system/timers.target.wants"
+    ln -sfn "/usr/lib/systemd/system/elish-charge-state-export.timer" "$pkgdir/etc/systemd/system/timers.target.wants/elish-charge-state-export.timer"
+    ln -sfn "../elish-touch-ssd-drag.service" "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/elish-touch-ssd-drag.service"
+    ln -sfn "/usr/lib/systemd/system/elish-powerkey-screen.service" "$pkgdir/etc/systemd/system/multi-user.target.wants/elish-powerkey-screen.service"
+    ln -sfn "/usr/lib/systemd/system/elish-powerprofiles.service" "$pkgdir/etc/systemd/system/multi-user.target.wants/elish-powerprofiles.service"
+    ln -sfn "/usr/lib/systemd/system/elish-turbo-charge.service" "$pkgdir/etc/systemd/system/multi-user.target.wants/elish-turbo-charge.service"
+    ln -sfn "../elish-unmute.service" "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/elish-unmute.service"
+    ln -sfn "../elish-merge-extensions.service" "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/elish-merge-extensions.service"
 }

@@ -1,0 +1,2211 @@
+--- a/panels/network/cc-wifi-panel.blp
++++ b/panels/network/cc-wifi-panel.blp
+@@ -34,6 +34,55 @@
+       }
+ 
+       Adw.PreferencesGroup {
++        title: _("Hotspot and USB Network");
++
++        Adw.SwitchRow hotspot_switch_row {
++          title: _("Wi-Fi Hotspot");
++          icon-name: "network-wireless-hotspot-symbolic";
++          subtitle: _("Share connection over SSID elish while keeping Wi-Fi connected");
++          notify::active => $hotspot_switch_notify_cb(template);
++        }
++
++        Adw.EntryRow hotspot_ssid_row {
++          title: _("Hotspot Name (SSID)");
++        }
++
++        Adw.PasswordEntryRow hotspot_password_row {
++          title: _("Hotspot Password");
++        }
++
++        Adw.ActionRow hotspot_save_row {
++          title: _("Hotspot Name and Password");
++          subtitle: _("WPA2 password must be 8-63 characters; applied immediately if hotspot is on");
++
++          [suffix]
++          Button hotspot_save_button {
++            label: _("Save and Apply");
++            valign: center;
++            clicked => $hotspot_save_clicked_cb(template);
++
++            styles [
++              "suggested-action",
++            ]
++          }
++        }
++
++        Adw.SwitchRow usb_net_switch_row {
++          title: _("USB Network");
++          icon-name: "network-wired-symbolic";
++          subtitle: _("USB Internet sharing and MTP file access");
++          notify::active => $usb_net_switch_notify_cb(template);
++        }
++
++        Adw.SwitchRow smb_switch_row {
++          title: _("SMB File Sharing");
++          icon-name: "folder-remote-symbolic";
++          subtitle: _("SMB file sharing over Wi-Fi or USB with Windows (user elish)");
++          notify::active => $smb_switch_notify_cb(template);
++        }
++      }
++
++      Adw.PreferencesGroup {
+         Stack main_stack {
+           hhomogeneous: false;
+           vhomogeneous: false;
+--- a/panels/network/cc-wifi-panel.c
++++ b/panels/network/cc-wifi-panel.c
+@@ -30,6 +30,9 @@
+ #include "shell/cc-window.h"
+ 
+ #include <NetworkManager.h>
++#include <signal.h>
++#include <string.h>
++#include <sys/wait.h>
+ #include <glib/gi18n.h>
+ #include <gnome-qr-gtk/gnome-qr-widget.h>
+ 
+@@ -59,6 +62,22 @@
+     GtkWidget *spinner;
+     GtkStack *stack;
+     AdwDialog *stop_hotspot_dialog;
++    AdwSwitchRow *hotspot_switch_row;
++    AdwSwitchRow *usb_net_switch_row;
++    AdwSwitchRow *smb_switch_row;
++    AdwEntryRow *hotspot_ssid_row;
++    AdwPasswordEntryRow *hotspot_password_row;
++    AdwActionRow *hotspot_save_row;
++    GtkButton *hotspot_save_button;
++    guint net_toggles_timeout_id;
++    GPid hotspot_pid;
++    guint hotspot_ticks;
++    GPid hotspot_cfg_pid;
++    guint hotspot_cfg_ticks;
++    GPid usb_pid;
++    guint usb_ticks;
++    GPid smb_pid;
++    guint smb_ticks;
+     GnomeQrWidget *wifi_qr;
+ 
+     NMClient *client;
+@@ -76,6 +95,13 @@
+ static void rfkill_switch_notify_activate_cb (CcWifiPanel *self);
+ 
+ static void update_devices_names (CcWifiPanel *self);
++static void net_toggles_refresh (CcWifiPanel *self);
++static void hotspot_switch_notify_cb (CcWifiPanel *self);
++static void usb_net_switch_notify_cb (CcWifiPanel *self);
++static void smb_switch_notify_cb (CcWifiPanel *self);
++static gboolean net_toggles_tick_cb (CcWifiPanel *self);
++static void hotspot_config_refresh (CcWifiPanel *self);
++static void hotspot_save_clicked_cb (CcWifiPanel *self);
+ 
+ G_DEFINE_FINAL_TYPE (CcWifiPanel, cc_wifi_panel, CC_TYPE_PANEL)
+ 
+@@ -202,11 +228,24 @@
+     gtk_widget_set_visible (GTK_WIDGET (self->spinner), hotspot == NULL);
+ }
+ 
++static gboolean
++is_virtual_hotspot_device (NMDevice *device)
++{
++    const gchar *iface = nm_device_get_iface (device);
++
++    /* elish: ap0 is the virtual AP interface driven by elish-hotspot; showing
++     * it alongside wlp1s0 duplicates the Qualcomm QCA6390 device section. */
++    return iface != NULL && g_strcmp0 (iface, "ap0") == 0;
++}
++
+ static void
+ add_wifi_device (CcWifiPanel *self, NMDevice *device)
+ {
+     GtkWidget *header_widget;
+     NetDeviceWifi *net_device;
++
++    if (is_virtual_hotspot_device (device))
++        return;
+ 
+     /* Create the NetDevice */
+     net_device = net_device_wifi_new (CC_PANEL (self), self->client, device);
+@@ -311,6 +350,8 @@
+ 
+             device = g_ptr_array_index (devices, i);
+             if (!NM_IS_DEVICE_WIFI (device) || !nm_device_get_managed (device))
++                continue;
++            if (is_virtual_hotspot_device (device))
+                 continue;
+             add_wifi_device (self, device);
+         }
+@@ -505,6 +546,8 @@
+     /* Don't add a device that has already been added */
+     if (!NM_IS_DEVICE_WIFI (device) || !id)
+         return;
++    if (is_virtual_hotspot_device (device))
++        return;
+ 
+     if (nm_device_get_managed (device)) {
+         if (gtk_stack_get_child_by_name (self->stack, id))
+@@ -525,6 +568,9 @@
+     if (!NM_IS_DEVICE_WIFI (device))
+         return;
+ 
++    if (is_virtual_hotspot_device (device))
++        return;
++
+     if (nm_device_get_managed (device)) {
+         add_wifi_device (self, device);
+         check_main_stack_page (self);
+@@ -639,6 +685,249 @@
+     net_device_wifi_turn_off_hotspot (child);
+ }
+ 
++
++/* elish: native toggles for the Wi-Fi hotspot (elish-hotspot script) and the
++ * USB RNDIS link (elish-usb-net.service).  State is polled from real tools so
++ * the switches also stay in sync when toggled from outside Settings. */
++
++static gboolean
++run_sync_out (const char *cmdline, char **out)
++{
++    gint status = 0;
++
++    *out = NULL;
++    if (!g_spawn_command_line_sync (cmdline, out, NULL, &status, NULL))
++        return FALSE;
++
++    return g_spawn_check_wait_status (status, NULL);
++}
++
++static void
++launch_toggle_cmd (CcWifiPanel *self, gchar **argv, GPid *pidp, guint *ticksp, GtkWidget *row)
++{
++    GError *error = NULL;
++    GPid pid = 0;
++
++    if (*pidp != 0)
++        return;
++
++    if (!g_spawn_async (NULL, argv, NULL,
++                        G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
++                        NULL, NULL, &pid, &error)) {
++        g_warning ("elish net toggle failed to spawn: %s", error->message);
++        g_clear_error (&error);
++        net_toggles_refresh (self);
++        return;
++    }
++
++    *pidp = pid;
++    *ticksp = 0;
++    gtk_widget_set_sensitive (row, FALSE);
++}
++
++static void
++hotspot_switch_notify_cb (CcWifiPanel *self)
++{
++    gboolean active = adw_switch_row_get_active (self->hotspot_switch_row);
++    gchar *argv[] = { "sudo", "-n", "/usr/local/bin/elish-hotspot",
++                      active ? "start" : "stop", NULL };
++
++    launch_toggle_cmd (self, argv, &self->hotspot_pid, &self->hotspot_ticks,
++                       GTK_WIDGET (self->hotspot_switch_row));
++}
++
++static void
++usb_net_switch_notify_cb (CcWifiPanel *self)
++{
++    gboolean active = adw_switch_row_get_active (self->usb_net_switch_row);
++    gchar *argv[] = { "sudo", "-n", "systemctl",
++                      active ? "start" : "stop", "elish-usb-net.service", NULL };
++
++    launch_toggle_cmd (self, argv, &self->usb_pid, &self->usb_ticks,
++                       GTK_WIDGET (self->usb_net_switch_row));
++}
++
++static void
++smb_switch_notify_cb (CcWifiPanel *self)
++{
++    gboolean active = adw_switch_row_get_active (self->smb_switch_row);
++    gchar *argv[] = { "sudo", "-n", "/usr/local/bin/elish-smb",
++                      active ? "start" : "stop", NULL };
++
++    launch_toggle_cmd (self, argv, &self->smb_pid, &self->smb_ticks,
++                       GTK_WIDGET (self->smb_switch_row));
++}
++
++static void
++net_toggles_refresh (CcWifiPanel *self)
++{
++    g_autofree gchar *hs_out = NULL;
++    g_autofree gchar *usb_out = NULL;
++    g_autofree gchar *smb_out = NULL;
++    gboolean hs_active = FALSE, usb_active = FALSE, smb_active = FALSE;
++
++    if (run_sync_out ("/usr/local/bin/elish-hotspot status", &hs_out))
++        hs_active = hs_out != NULL && g_str_has_prefix (hs_out, "active:");
++
++    if (run_sync_out ("systemctl is-active elish-usb-net.service", &usb_out) && usb_out) {
++        g_strstrip (usb_out);
++        usb_active = (g_strcmp0 (usb_out, "active") == 0);
++    }
++
++    if (run_sync_out ("/usr/local/bin/elish-smb status", &smb_out))
++        smb_active = TRUE;
++
++    g_signal_handlers_block_by_func (self->hotspot_switch_row, hotspot_switch_notify_cb, self);
++    g_signal_handlers_block_by_func (self->usb_net_switch_row, usb_net_switch_notify_cb, self);
++    g_signal_handlers_block_by_func (self->smb_switch_row, smb_switch_notify_cb, self);
++    if (adw_switch_row_get_active (self->hotspot_switch_row) != hs_active)
++        adw_switch_row_set_active (self->hotspot_switch_row, hs_active);
++    if (adw_switch_row_get_active (self->usb_net_switch_row) != usb_active)
++        adw_switch_row_set_active (self->usb_net_switch_row, usb_active);
++    if (adw_switch_row_get_active (self->smb_switch_row) != smb_active)
++        adw_switch_row_set_active (self->smb_switch_row, smb_active);
++
++    if (smb_active)
++        adw_action_row_set_subtitle (ADW_ACTION_ROW (self->smb_switch_row),
++                                     _("SMB file sharing is active (connect with user elish)"));
++    else
++        adw_action_row_set_subtitle (ADW_ACTION_ROW (self->smb_switch_row),
++                                     _("Turn on to share folders with Windows (user elish)"));
++
++    g_signal_handlers_unblock_by_func (self->hotspot_switch_row, hotspot_switch_notify_cb, self);
++    g_signal_handlers_unblock_by_func (self->usb_net_switch_row, usb_net_switch_notify_cb, self);
++    g_signal_handlers_unblock_by_func (self->smb_switch_row, smb_switch_notify_cb, self);
++}
++
++static void
++poll_cmd_pid (GPid *pidp, guint *ticksp, GtkWidget *row)
++{
++    int status = 0;
++    pid_t r;
++
++    if (*pidp == 0)
++        return;
++
++    r = waitpid (*pidp, &status, WNOHANG);
++    (*ticksp)++;
++    if (r == (pid_t) *pidp || *ticksp > 45) {
++        if (r != (pid_t) *pidp)
++            kill (*pidp, SIGKILL);
++        g_spawn_close_pid (*pidp);
++        *pidp = 0;
++        gtk_widget_set_sensitive (row, TRUE);
++    }
++}
++
++/* elish: read back the effective NM hotspot SSID and PSK through the script
++ * (which uses sudo for the secret PSK) and populate the credential rows. */
++static void
++hotspot_config_refresh (CcWifiPanel *self)
++{
++    gchar *argv[] = { "sudo", "-n", "/usr/local/bin/elish-hotspot", "get-config", NULL };
++    g_autofree gchar *out = NULL;
++    gint status = 0;
++
++    if (!g_spawn_sync (NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, &out, NULL, &status, NULL))
++        return;
++    if (!g_spawn_check_wait_status (status, NULL) || out == NULL)
++        return;
++
++    gchar *nl = strchr (out, '\n');
++    if (nl == NULL)
++        return;
++    *nl = '\0';
++    gchar *pass = nl + 1;
++    pass[strcspn (pass, "\r\n")] = '\0';
++
++    gtk_editable_set_text (GTK_EDITABLE (self->hotspot_ssid_row), out);
++    gtk_editable_set_text (GTK_EDITABLE (self->hotspot_password_row), pass);
++
++    g_autofree gchar *subtitle = g_strdup_printf (_("Share SSID %s while keeping Wi-Fi connected"), out);
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->hotspot_switch_row), subtitle);
++}
++
++static void
++hotspot_save_clicked_cb (CcWifiPanel *self)
++{
++    const gchar *ssid = gtk_editable_get_text (GTK_EDITABLE (self->hotspot_ssid_row));
++    const gchar *pass = gtk_editable_get_text (GTK_EDITABLE (self->hotspot_password_row));
++
++    if (self->hotspot_cfg_pid != 0)
++        return;
++
++    if (strlen (ssid) < 1 || strlen (ssid) > 32 || strlen (pass) < 8 || strlen (pass) > 63) {
++        adw_action_row_set_subtitle (self->hotspot_save_row,
++                                     _("Password must be 8-63 characters and SSID 1-32 bytes"));
++        return;
++    }
++
++    gchar *argv[] = { "sudo", "-n", "/usr/local/bin/elish-hotspot", "config",
++                      "--ssid", (gchar *) ssid, "--password", (gchar *) pass, NULL };
++    GError *error = NULL;
++    GPid pid = 0;
++
++    if (!g_spawn_async (NULL, argv, NULL,
++                        G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
++                        NULL, NULL, &pid, &error)) {
++        g_warning ("elish hotspot config failed to spawn: %s", error->message);
++        g_clear_error (&error);
++        return;
++    }
++
++    self->hotspot_cfg_pid = pid;
++    self->hotspot_cfg_ticks = 0;
++    gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_save_button), FALSE);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_ssid_row), FALSE);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_password_row), FALSE);
++    adw_action_row_set_subtitle (self->hotspot_save_row, _("Saving and applying..."));
++}
++
++static void
++poll_hotspot_cfg_pid (CcWifiPanel *self)
++{
++    int status = 0;
++    pid_t r;
++    gboolean reaped, ok;
++
++    if (self->hotspot_cfg_pid == 0)
++        return;
++
++    r = waitpid (self->hotspot_cfg_pid, &status, WNOHANG);
++    self->hotspot_cfg_ticks++;
++    if (r != (pid_t) self->hotspot_cfg_pid && self->hotspot_cfg_ticks <= 45)
++        return;
++
++    reaped = (r == (pid_t) self->hotspot_cfg_pid);
++    if (!reaped)
++        kill (self->hotspot_cfg_pid, SIGKILL);
++    g_spawn_close_pid (self->hotspot_cfg_pid);
++    self->hotspot_cfg_pid = 0;
++
++    ok = reaped && WIFEXITED (status) && WEXITSTATUS (status) == 0;
++    gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_save_button), TRUE);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_ssid_row), TRUE);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->hotspot_password_row), TRUE);
++
++    hotspot_config_refresh (self);
++    if (ok)
++        adw_action_row_set_subtitle (self->hotspot_save_row, _("Saved and applied"));
++    else
++        adw_action_row_set_subtitle (self->hotspot_save_row,
++                                     _("Password must be 8-63 characters and SSID 1-32 bytes"));
++}
++
++static gboolean
++net_toggles_tick_cb (CcWifiPanel *self)
++{
++    poll_cmd_pid (&self->hotspot_pid, &self->hotspot_ticks, GTK_WIDGET (self->hotspot_switch_row));
++    poll_cmd_pid (&self->usb_pid, &self->usb_ticks, GTK_WIDGET (self->usb_net_switch_row));
++    poll_cmd_pid (&self->smb_pid, &self->smb_ticks, GTK_WIDGET (self->smb_switch_row));
++    poll_hotspot_cfg_pid (self);
++    net_toggles_refresh (self);
++    return G_SOURCE_CONTINUE;
++}
++
+ /* Overrides */
+ 
+ static const gchar *
+@@ -654,6 +943,31 @@
+ 
+     g_clear_object (&self->client);
+     g_clear_object (&self->rfkill_proxy);
++
++    if (self->net_toggles_timeout_id != 0) {
++        g_source_remove (self->net_toggles_timeout_id);
++        self->net_toggles_timeout_id = 0;
++    }
++    if (self->hotspot_pid != 0) {
++        kill (self->hotspot_pid, SIGKILL);
++        g_spawn_close_pid (self->hotspot_pid);
++        self->hotspot_pid = 0;
++    }
++    if (self->usb_pid != 0) {
++        kill (self->usb_pid, SIGKILL);
++        g_spawn_close_pid (self->usb_pid);
++        self->usb_pid = 0;
++    }
++    if (self->smb_pid != 0) {
++        kill (self->smb_pid, SIGKILL);
++        g_spawn_close_pid (self->smb_pid);
++        self->smb_pid = 0;
++    }
++    if (self->hotspot_cfg_pid != 0) {
++        kill (self->hotspot_cfg_pid, SIGKILL);
++        g_spawn_close_pid (self->hotspot_cfg_pid);
++        self->hotspot_cfg_pid = 0;
++    }
+ 
+     g_clear_pointer (&self->devices, g_ptr_array_unref);
+ 
+@@ -755,10 +1069,21 @@
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, stack);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, stop_hotspot_dialog);
+     gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, wifi_qr);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, hotspot_switch_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, usb_net_switch_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, smb_switch_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, hotspot_ssid_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, hotspot_password_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, hotspot_save_row);
++    gtk_widget_class_bind_template_child (widget_class, CcWifiPanel, hotspot_save_button);
+ 
+     gtk_widget_class_bind_template_callback (widget_class, rfkill_switch_notify_activate_cb);
+     gtk_widget_class_bind_template_callback (widget_class, on_stack_visible_child_changed_cb);
+     gtk_widget_class_bind_template_callback (widget_class, on_stop_hotspot_dialog_response_cb);
++    gtk_widget_class_bind_template_callback (widget_class, hotspot_switch_notify_cb);
++    gtk_widget_class_bind_template_callback (widget_class, usb_net_switch_notify_cb);
++    gtk_widget_class_bind_template_callback (widget_class, smb_switch_notify_cb);
++    gtk_widget_class_bind_template_callback (widget_class, hotspot_save_clicked_cb);
+ 
+     g_object_class_override_property (object_class, PROP_PARAMETERS, "parameters");
+ 
+@@ -808,4 +1133,8 @@
+     hotspot_off_label = GTK_LABEL (gtk_button_get_child (self->hotspot_off_button));
+     gtk_label_set_wrap (hotspot_off_label, TRUE);
+     gtk_label_set_justify (hotspot_off_label, GTK_JUSTIFY_CENTER);
+-}
++
++    net_toggles_refresh (self);
++    hotspot_config_refresh (self);
++    self->net_toggles_timeout_id = g_timeout_add_seconds (2, (GSourceFunc) net_toggles_tick_cb, self);
++}
+--- a/panels/power/cc-power-panel.blp
++++ b/panels/power/cc-power-panel.blp
+@@ -98,6 +98,55 @@
+               }
+             }
+ 
++            Adw.PreferencesGroup charge_control_group {
++              title: _("Charging Control");
++
++              Adw.ActionRow charge_status_row {
++                title: _("Charging Status");
++                subtitle: _("Loading...");
++              }
++
++              Adw.SwitchRow charge_enabled_row {
++                title: _("Enable Charging Control");
++                notify::active => $charge_control_dirty_cb(template);
++              }
++
++              Adw.SwitchRow charge_paused_row {
++                title: _("Pause Charging");
++                notify::active => $charge_control_dirty_cb(template);
++              }
++
++              Adw.ComboRow charge_limit_row {
++                title: _("Charge Limit");
++                selected: 1;
++                notify::selected => $charge_control_dirty_cb(template);
++
++                model: StringList {
++                  strings [
++                    "50%",
++                    "80%",
++                    "90%",
++                  ]
++                };
++              }
++
++              Adw.ActionRow {
++                title: _("Apply Charging Settings");
++                subtitle: _("Apply draft switches and charge limit to the system daemon");
++
++                [suffix]
++                Button charge_apply_button {
++                  label: _("Apply");
++                  valign: center;
++                  clicked => $charge_apply_clicked_cb(template);
++
++                  styles [
++                    "suggested-action",
++                  ]
++                }
++              }
++            }
++
+             Adw.PreferencesGroup device_section {
+               title: _("Connected Devices");
+ 
+--- a/panels/power/cc-power-panel.c
++++ b/panels/power/cc-power-panel.c
+@@ -25,6 +25,7 @@
+ #include <glib/gi18n.h>
+ #include <gnome-settings-daemon/gsd-enums.h>
+ #include <libupower-glib/upower.h>
++#include <math.h>
+ 
+ #include "cc-battery-row.h"
+ #include "cc-hostname.h"
+@@ -106,6 +107,17 @@
+     CcPowerProfileRow *power_profiles_row[NUM_CC_POWER_PROFILES];
+     gboolean power_profiles_in_update;
+     gboolean has_performance_degraded;
++
++    GDBusProxy *charge_proxy;
++    AdwPreferencesGroup *charge_control_group;
++    AdwActionRow *charge_status_row;
++    AdwSwitchRow *charge_enabled_row;
++    AdwSwitchRow *charge_paused_row;
++    AdwComboRow *charge_limit_row;
++    GtkButton *charge_apply_button;
++    guint charge_status_timeout_id;
++    gboolean charge_controls_dirty;
++    gboolean charge_applying;
+ };
+ 
+ CC_PANEL_REGISTER (CcPowerPanel, cc_power_panel)
+@@ -1127,6 +1139,214 @@
+     return a_kind - b_kind;
+ }
+ 
++
++/* elish: charging control integration backed by org.elish.ChargeControl1 on
++ * the system bus.  Switch/combo edits only change the local draft; the Apply
++ * button commits them in a single Apply(enabled, paused, limit) call. */
++
++static gboolean charge_status_tick_cb (CcPowerPanel *self);
++static void charge_control_dirty_cb (CcPowerPanel *self);
++
++static double
++read_battery_power_watts (void)
++{
++    g_autofree gchar *cur_s = NULL;
++    g_autofree gchar *volt_s = NULL;
++    gdouble current_ua = 0.0, voltage_uv = 0.0;
++
++    if (g_file_get_contents ("/sys/class/power_supply/battery/current_now", &cur_s, NULL, NULL) &&
++        g_file_get_contents ("/sys/class/power_supply/battery/voltage_now", &volt_s, NULL, NULL)) {
++        current_ua = g_ascii_strtod (cur_s, NULL);
++        voltage_uv = g_ascii_strtod (volt_s, NULL);
++        return fabs (current_ua * voltage_uv) / 1.0e12;
++    }
++    return 0.0;
++}
++
++static void
++charge_status_refresh (CcPowerPanel *self)
++{
++    g_autoptr(GVariant) result = NULL;
++    g_autoptr(GVariant) dict = NULL;
++    gboolean enabled = FALSE, paused = FALSE;
++    guint32 limit = 80;
++    gint32 capacity = 0, health = 0, cycles = 0;
++    g_autofree gchar *batt_status = NULL;
++    const gchar *status_label = NULL;
++    guint selected;
++
++    if (!self->charge_proxy)
++        return;
++
++    result = g_dbus_proxy_call_sync (self->charge_proxy,
++                                     "GetStatus",
++                                     NULL,
++                                     G_DBUS_CALL_FLAGS_NONE,
++                                     2000,
++                                     NULL,
++                                     NULL);
++    if (!result)
++        return;
++
++    g_variant_get (result, "(@a{sv})", &dict);
++    if (!dict)
++        return;
++
++    {
++        g_autoptr(GVariant) v = NULL;
++
++        v = g_variant_lookup_value (dict, "Enabled", G_VARIANT_TYPE_BOOLEAN);
++        if (v) enabled = g_variant_get_boolean (v);
++        g_clear_pointer (&v, g_variant_unref);
++
++        v = g_variant_lookup_value (dict, "Paused", G_VARIANT_TYPE_BOOLEAN);
++        if (v) paused = g_variant_get_boolean (v);
++        g_clear_pointer (&v, g_variant_unref);
++
++        v = g_variant_lookup_value (dict, "Limit", G_VARIANT_TYPE_UINT32);
++        if (v) limit = g_variant_get_uint32 (v);
++        g_clear_pointer (&v, g_variant_unref);
++
++        v = g_variant_lookup_value (dict, "Capacity", G_VARIANT_TYPE_INT32);
++        if (v) capacity = g_variant_get_int32 (v);
++        g_clear_pointer (&v, g_variant_unref);
++
++        v = g_variant_lookup_value (dict, "BatteryHealth", G_VARIANT_TYPE_INT32);
++        if (v) health = g_variant_get_int32 (v);
++        g_clear_pointer (&v, g_variant_unref);
++
++        v = g_variant_lookup_value (dict, "CycleCount", G_VARIANT_TYPE_INT32);
++        if (v) cycles = g_variant_get_int32 (v);
++        g_clear_pointer (&v, g_variant_unref);
++
++        v = g_variant_lookup_value (dict, "BatteryStatus", G_VARIANT_TYPE_STRING);
++        if (v) batt_status = g_strdup (g_variant_get_string (v, NULL));
++    }
++
++    if (g_strcmp0 (batt_status, "Charging") == 0)
++        status_label = _("Charging");
++    else if (g_strcmp0 (batt_status, "Discharging") == 0)
++        status_label = _("Discharging");
++    else if (g_strcmp0 (batt_status, "Full") == 0)
++        status_label = _("Fully Charged");
++    else
++        status_label = batt_status ? batt_status : _("Unknown");
++
++    double watts = read_battery_power_watts ();
++    g_autofree gchar *subtitle = NULL;
++    if (g_strcmp0 (batt_status, "Charging") == 0) {
++        const gchar *speed = watts >= 15.0 ? _("Fast charging") : _("Slow charging");
++        subtitle = g_strdup_printf (_("%d%% · %s (%s) · %.1f W · Health %d%% · %d cycles"),
++                                    capacity, status_label, speed, watts, health, cycles);
++    } else {
++        subtitle = g_strdup_printf (_("%d%% · %s · %.1f W · Health %d%% · %d cycles"),
++                                    capacity, status_label, watts, health, cycles);
++    }
++    adw_action_row_set_subtitle (self->charge_status_row, subtitle);
++
++    if (self->charge_controls_dirty || self->charge_applying)
++        return;
++
++    g_signal_handlers_block_by_func (self->charge_enabled_row, charge_control_dirty_cb, self);
++    g_signal_handlers_block_by_func (self->charge_paused_row, charge_control_dirty_cb, self);
++    g_signal_handlers_block_by_func (self->charge_limit_row, charge_control_dirty_cb, self);
++
++    adw_switch_row_set_active (self->charge_enabled_row, enabled);
++    adw_switch_row_set_active (self->charge_paused_row, paused);
++    selected = (limit == 50) ? 0 : (limit == 90) ? 2 : 1;
++    adw_combo_row_set_selected (self->charge_limit_row, selected);
++
++    g_signal_handlers_unblock_by_func (self->charge_enabled_row, charge_control_dirty_cb, self);
++    g_signal_handlers_unblock_by_func (self->charge_paused_row, charge_control_dirty_cb, self);
++    g_signal_handlers_unblock_by_func (self->charge_limit_row, charge_control_dirty_cb, self);
++}
++
++static void
++charge_control_dirty_cb (CcPowerPanel *self)
++{
++    if (self->charge_controls_dirty)
++        return;
++    self->charge_controls_dirty = TRUE;
++    gtk_widget_set_sensitive (GTK_WIDGET (self->charge_apply_button), TRUE);
++}
++
++static void
++charge_apply_done_cb (GObject *source_object, GAsyncResult *res, gpointer user_data)
++{
++    CcPowerPanel *self = CC_POWER_PANEL (user_data);
++    g_autoptr(GError) error = NULL;
++    g_autoptr(GVariant) ret = g_dbus_proxy_call_finish (self->charge_proxy, res, &error);
++
++    self->charge_applying = FALSE;
++    gtk_widget_set_sensitive (GTK_WIDGET (self->charge_apply_button), TRUE);
++
++    if (!ret) {
++        g_warning ("elish ChargeControl Apply failed: %s", error->message);
++        adw_action_row_set_subtitle (self->charge_status_row, _("Failed to apply charging settings"));
++        return;
++    }
++
++    self->charge_controls_dirty = FALSE;
++    charge_status_refresh (self);
++}
++
++static void
++charge_apply_clicked_cb (CcPowerPanel *self)
++{
++    gboolean enabled, paused;
++    guint32 limits[] = { 50, 80, 90 };
++    guint sel = adw_combo_row_get_selected (self->charge_limit_row);
++    guint32 limit = limits[sel <= 2 ? sel : 1];
++
++    if (self->charge_applying || !self->charge_proxy)
++        return;
++
++    enabled = adw_switch_row_get_active (self->charge_enabled_row);
++    paused = adw_switch_row_get_active (self->charge_paused_row);
++
++    self->charge_applying = TRUE;
++    gtk_widget_set_sensitive (GTK_WIDGET (self->charge_apply_button), FALSE);
++    adw_action_row_set_subtitle (self->charge_status_row, _("Applying charging settings..."));
++
++    g_dbus_proxy_call (self->charge_proxy,
++                       "Apply",
++                       g_variant_new ("(bbu)", enabled, paused, limit),
++                       G_DBUS_CALL_FLAGS_NONE,
++                       5000,
++                       NULL,
++                       charge_apply_done_cb,
++                       self);
++}
++
++static gboolean
++charge_status_tick_cb (CcPowerPanel *self)
++{
++    charge_status_refresh (self);
++    return G_SOURCE_CONTINUE;
++}
++
++static void
++charge_control_setup (CcPowerPanel *self)
++{
++    g_autoptr(GError) error = NULL;
++
++    self->charge_proxy = g_dbus_proxy_new_for_bus_sync (G_BUS_TYPE_SYSTEM,
++                                                        G_DBUS_PROXY_FLAGS_NONE,
++                                                        NULL,
++                                                        "org.elish.ChargeControl",
++                                                        "/org/elish/ChargeControl",
++                                                        "org.elish.ChargeControl1",
++                                                        NULL,
++                                                        &error);
++    if (!self->charge_proxy) {
++        g_warning ("elish ChargeControl D-Bus proxy unavailable: %s", error ? error->message : "unknown");
++        return;
++    }
++
++    charge_status_refresh (self);
++    self->charge_status_timeout_id = g_timeout_add_seconds (5, (GSourceFunc) charge_status_tick_cb, self);
++}
++
+ static void
+ cc_power_panel_dispose (GObject *object)
+ {
+@@ -1145,6 +1365,12 @@
+     self->iio_proxy_watch_id = 0;
+     g_clear_object (&self->shell_brightness_proxy);
+ 
++    if (self->charge_status_timeout_id != 0) {
++        g_source_remove (self->charge_status_timeout_id);
++        self->charge_status_timeout_id = 0;
++    }
++    g_clear_object (&self->charge_proxy);
++
+     G_OBJECT_CLASS (cc_power_panel_parent_class)->dispose (object);
+ }
+ 
+@@ -1166,6 +1392,12 @@
+ 
+     gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, als_row);
+     gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, battery_charging_section);
++    gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, charge_control_group);
++    gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, charge_status_row);
++    gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, charge_enabled_row);
++    gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, charge_paused_row);
++    gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, charge_limit_row);
++    gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, charge_apply_button);
+     gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, battery_listbox);
+     gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, battery_percentage_row);
+     gtk_widget_class_bind_template_child (widget_class, CcPowerPanel, battery_section);
+@@ -1199,6 +1431,8 @@
+     gtk_widget_class_bind_template_callback (widget_class, als_row_changed_cb);
+     gtk_widget_class_bind_template_callback (widget_class, blank_screen_switch_cb);
+     gtk_widget_class_bind_template_callback (widget_class, battery_health_radio_changed_cb);
++    gtk_widget_class_bind_template_callback (widget_class, charge_control_dirty_cb);
++    gtk_widget_class_bind_template_callback (widget_class, charge_apply_clicked_cb);
+     gtk_widget_class_bind_template_callback (widget_class, cc_util_keynav_propagate_vertical);
+     gtk_widget_class_bind_template_callback (widget_class, power_saving_group_visibility_cb);
+     gtk_widget_class_bind_template_callback (widget_class, update_suspend_notice_visibility);
+@@ -1251,4 +1485,6 @@
+         g_signal_connect_object (G_OBJECT (device), "notify", G_CALLBACK (up_client_changed), self, G_CONNECT_SWAPPED);
+     }
+     up_client_changed (self);
+-}
++
++    charge_control_setup (self);
++}
+--- /dev/null
++++ b/panels/system/cc-elish-security-panel.c
+@@ -0,0 +1,682 @@
++#include <config.h>
++
++#include <act/act.h>
++#include <glib/gi18n.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "cc-elish-security-panel.h"
++#include "cc-system-resources.h"
++#include "cc-list-row.h"
++#include "cc-entry-feedback.h"
++#include "cc-fingerprint-manager.h"
++#include "cc-fingerprint-dialog.h"
++
++struct _CcElishSecurityPanel {
++    CcPanel parent_instance;
++
++    ActUser *user;
++    CcFingerprintManager *fp_manager;
++
++    AdwActionRow *sensor_row;
++    AdwComboRow *finger_combo;
++    GPtrArray *finger_ids;         /* owned strings */
++    GtkButton *delete_finger_button;
++    GtkButton *enroll_finger_button;
++    AdwActionRow *fp_feedback_row;
++
++    AdwPasswordEntryRow *old_pw_row;
++    AdwPasswordEntryRow *new_pw_row;
++    AdwPasswordEntryRow *verify_pw_row;
++    GtkButton *password_apply_button;
++    AdwActionRow *password_status_row;
++    gboolean pw_busy;
++
++    AdwSwitchRow *lock_enabled_row;
++    AdwComboRow *lock_delay_row;
++    AdwActionRow *idle_info_row;
++    GSettings *screensaver_settings;
++    guint extra_delay_sec;
++    gboolean has_extra_delay;
++    gboolean updating;
++
++    guint refresh_timer_id;
++    gboolean list_running;
++};
++
++static const guint delay_values[] = { 0, 30, 60, 120, 300, 600, 1800 };
++static const char *const delay_labels[] = { "立即", "30 秒", "1 分钟", "2 分钟", "5 分钟", "10 分钟", "30 分钟" };
++
++CC_PANEL_REGISTER (CcElishSecurityPanel, cc_elish_security_panel)
++
++static void refresh_fingerprints_async (CcElishSecurityPanel *self);
++static void ensure_fp_objects (CcElishSecurityPanel *self);
++
++static const char *
++finger_name_zh (const char *id)
++{
++    static const struct { const char *id; const char *zh; } map[] = {
++        { "left-thumb", "左手拇指" },
++        { "left-index-finger", "左手食指" },
++        { "left-middle-finger", "左手中指" },
++        { "left-ring-finger", "左手无名指" },
++        { "left-little-finger", "左手小指" },
++        { "right-thumb", "右手拇指" },
++        { "right-index-finger", "右手食指" },
++        { "right-middle-finger", "右手中指" },
++        { "right-ring-finger", "右手无名指" },
++        { "right-little-finger", "右手小指" },
++    };
++    for (guint i = 0; i < G_N_ELEMENTS (map); i++) {
++        if (g_strcmp0 (id, map[i].id) == 0)
++            return map[i].zh;
++    }
++    return id;
++}
++
++static void
++rebuild_finger_combo (CcElishSecurityPanel *self, const char *subtitle, char **finger_names, guint n_fingers)
++{
++    GtkStringList *model;
++
++    model = gtk_string_list_new (NULL);
++    if (n_fingers == 0) {
++        gtk_string_list_append (model, "暂无已录入指纹（点击下方录入）");
++    } else {
++        for (guint i = 0; i < n_fingers; i++)
++            gtk_string_list_append (model, finger_names[i]);
++    }
++
++    self->updating = TRUE;
++    adw_combo_row_set_model (self->finger_combo, G_LIST_MODEL (model));
++    adw_combo_row_set_selected (self->finger_combo, 0);
++    self->updating = FALSE;
++    g_object_unref (model);
++
++    gtk_widget_set_sensitive (GTK_WIDGET (self->delete_finger_button), n_fingers > 0);
++    gtk_widget_set_sensitive (GTK_WIDGET (self->finger_combo), n_fingers > 0);
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->sensor_row), subtitle);
++}
++
++static void
++parse_and_apply_fprintd_list (CcElishSecurityPanel *self, const char *output)
++{
++    g_auto(GStrv) lines = g_strsplit (output ? output : "", "\n", -1);
++    char *sensor_desc = NULL;
++    GPtrArray *ids = g_ptr_array_new_with_free_func (g_free);
++    GPtrArray *names = g_ptr_array_new_with_free_func (g_free);
++    g_autoptr(GString) summary = g_string_new ("");
++
++    for (guint i = 0; lines[i] != NULL; i++) {
++        const char *line = lines[i];
++        while (*line == ' ' || *line == '\t')
++            line++;
++        if (g_str_has_prefix (line, "Fingerprints for user") && strstr (line, " on ") != NULL) {
++            const char *on = strstr (line, " on ") + 4;
++            const char *last_paren = NULL;
++            for (const char *p = on; (p = strstr (p, " (")) != NULL; p += 2)
++                last_paren = p;
++            if (last_paren != NULL) {
++                sensor_desc = g_strndup (on, last_paren - on);
++            } else {
++                sensor_desc = g_strdup (on);
++                g_strstrip (sensor_desc);
++                size_t len = strlen (sensor_desc);
++                if (len > 0 && sensor_desc[len - 1] == ':')
++                    sensor_desc[len - 1] = '\0';
++            }
++        } else if (g_str_has_prefix (line, "- #")) {
++            const char *colon = strrchr (line, ':');
++            if (colon != NULL) {
++                char *id = g_strdup (colon + 1);
++                g_strstrip (id);
++                gboolean dup = FALSE;
++                for (guint j = 0; j < ids->len; j++) {
++                    if (g_strcmp0 (g_ptr_array_index (ids, j), id) == 0)
++                        dup = TRUE;
++                }
++                if (!dup && *id != '\0') {
++                    g_ptr_array_add (ids, id);
++                    g_ptr_array_add (names, g_strdup (finger_name_zh (id)));
++                } else {
++                    g_free (id);
++                }
++            }
++        }
++    }
++
++    for (guint j = 0; j < names->len; j++) {
++        if (j > 0)
++            g_string_append (summary, "、");
++        g_string_append (summary, g_ptr_array_index (names, j));
++    }
++
++    char *sub = g_strdup_printf ("传感器：%s · 已录入 %u 枚%s%s%s",
++                                 sensor_desc ? sensor_desc : "未检测到指纹传感器",
++                                 names->len,
++                                 names->len > 0 ? "（" : "",
++                                 summary->str,
++                                 names->len > 0 ? "）" : "");
++    rebuild_finger_combo (self, sub, (char **) names->pdata, names->len);
++    g_free (sub);
++    g_free (sensor_desc);
++
++    g_ptr_array_set_size (self->finger_ids, 0);
++    for (guint j = 0; j < ids->len; j++)
++        g_ptr_array_add (self->finger_ids, g_strdup (g_ptr_array_index (ids, j)));
++
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->fp_feedback_row),
++                                     names->len > 0
++                                         ? "已同步 fprintd 指纹库；点击「录入指纹」可打开原生录入窗口添加更多手指"
++                                         : "当前尚无指纹，点击「录入指纹」开始录入");
++
++    g_ptr_array_unref (ids);
++    g_ptr_array_unref (names);
++}
++
++static void
++on_fprintd_list_done (GObject *source, GAsyncResult *res, gpointer user_data)
++{
++    CcElishSecurityPanel *self = CC_ELISH_SECURITY_PANEL (source);
++    char *out = g_task_propagate_pointer (G_TASK (res), NULL);
++    self->list_running = FALSE;
++    parse_and_apply_fprintd_list (self, out);
++    g_free (out);
++}
++
++static void
++fprintd_list_worker (GTask *task, gpointer source_object, gpointer task_data, GCancellable *cancellable)
++{
++    char *argv[] = { "fprintd-list", (char *) g_get_user_name (), NULL };
++    char *out = NULL;
++    g_autoptr(GError) error = NULL;
++    gint status = 0;
++
++    if (g_spawn_sync (NULL, argv, NULL,
++                      G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL,
++                      NULL, NULL, &out, NULL, &status, &error) && g_spawn_check_wait_status (status, NULL)) {
++        g_task_return_pointer (task, out, g_free);
++    } else {
++        g_free (out);
++        g_task_return_pointer (task, g_strdup (""), g_free);
++    }
++}
++
++static void
++refresh_fingerprints_async (CcElishSecurityPanel *self)
++{
++    GTask *task;
++
++    if (self->list_running)
++        return;
++    self->list_running = TRUE;
++    task = g_task_new (self, NULL, on_fprintd_list_done, NULL);
++    g_task_run_in_thread (task, fprintd_list_worker);
++    g_object_unref (task);
++}
++
++static void
++ensure_fp_objects (CcElishSecurityPanel *self)
++{
++    if (self->user == NULL)
++        self->user = act_user_manager_get_user_by_id (act_user_manager_get_default (), getuid ());
++    if (self->fp_manager == NULL && self->user != NULL)
++        self->fp_manager = cc_fingerprint_manager_new (self->user);
++
++    gtk_widget_set_sensitive (GTK_WIDGET (self->enroll_finger_button), self->fp_manager != NULL);
++}
++
++static gboolean
++periodic_refresh_cb (gpointer user_data)
++{
++    CcElishSecurityPanel *self = CC_ELISH_SECURITY_PANEL (user_data);
++    ensure_fp_objects (self);
++    refresh_fingerprints_async (self);
++    return G_SOURCE_CONTINUE;
++}
++
++static gboolean
++delayed_fp_refresh_cb (gpointer user_data)
++{
++    CcElishSecurityPanel *self = CC_ELISH_SECURITY_PANEL (user_data);
++    refresh_fingerprints_async (self);
++    g_object_unref (self);
++    return G_SOURCE_REMOVE;
++}
++
++static void
++on_fp_dialog_closed (AdwDialog *dialog, CcElishSecurityPanel *self)
++{
++    g_timeout_add (1500, delayed_fp_refresh_cb, g_object_ref (self));
++}
++
++static void
++on_enroll_clicked (GtkButton *button, CcElishSecurityPanel *self)
++{
++    ensure_fp_objects (self);
++    if (self->fp_manager == NULL) {
++        adw_action_row_set_subtitle (ADW_ACTION_ROW (self->fp_feedback_row),
++                                         "指纹管理服务尚未就绪，请稍后重试");
++        return;
++    }
++    CcFingerprintDialog *dlg = cc_fingerprint_dialog_new (self->fp_manager);
++    g_signal_connect (dlg, "closed", G_CALLBACK (on_fp_dialog_closed), self);
++    adw_dialog_present (ADW_DIALOG (dlg), GTK_WIDGET (self));
++}
++
++typedef struct {
++    CcElishSecurityPanel *self;
++    char *finger_id;
++    char *label;
++} DeleteCtx;
++
++static void
++on_delete_helper_done (GObject *source, GAsyncResult *res, gpointer user_data)
++{
++    DeleteCtx *ctx = user_data;
++    g_autofree char *out = NULL, *err = NULL;
++    g_autoptr(GError) error = NULL;
++    gboolean ok = g_subprocess_communicate_utf8_finish (G_SUBPROCESS (source), res, &out, &err, &error);
++    guint status = ok ? g_subprocess_get_exit_status (G_SUBPROCESS (source)) : 1;
++
++    if (ok && status == 0) {
++        char *msg = g_strdup_printf ("已删除指纹：%s", ctx->label);
++        adw_action_row_set_subtitle (ADW_ACTION_ROW (ctx->self->fp_feedback_row), msg);
++        g_free (msg);
++    } else {
++        char *msg = g_strdup_printf ("删除指纹失败：%s", (err && *err) ? err : "fprintd 返回错误");
++        g_strstrip (msg);
++        adw_action_row_set_subtitle (ADW_ACTION_ROW (ctx->self->fp_feedback_row), msg);
++        g_free (msg);
++    }
++
++    refresh_fingerprints_async (ctx->self);
++    g_object_unref (ctx->self);
++    g_free (ctx->finger_id);
++    g_free (ctx->label);
++    g_free (ctx);
++}
++
++static void
++on_delete_confirm_finish (GObject *source, GAsyncResult *res, gpointer user_data)
++{
++    DeleteCtx *ctx = user_data;
++    const char *response = adw_alert_dialog_choose_finish (ADW_ALERT_DIALOG (source), res);
++
++    if (g_strcmp0 (response, "delete") == 0) {
++        GSubprocess *proc = g_subprocess_new (G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE,
++                                              NULL,
++                                              "fprintd-delete", "-f", ctx->finger_id, g_get_user_name (), NULL);
++        if (proc != NULL) {
++            g_subprocess_communicate_utf8_async (proc, NULL, NULL, on_delete_helper_done, ctx);
++            g_object_unref (proc);
++            return;
++        }
++    }
++
++    g_object_unref (ctx->self);
++    g_free (ctx->finger_id);
++    g_free (ctx->label);
++    g_free (ctx);
++}
++
++static void
++on_delete_finger_clicked (GtkButton *button, CcElishSecurityPanel *self)
++{
++    guint selected = adw_combo_row_get_selected (self->finger_combo);
++    if (selected >= self->finger_ids->len)
++        return;
++
++    DeleteCtx *ctx = g_new0 (DeleteCtx, 1);
++    ctx->self = g_object_ref (self);
++    ctx->finger_id = g_strdup (g_ptr_array_index (self->finger_ids, selected));
++    ctx->label = g_strdup (finger_name_zh (ctx->finger_id));
++
++    char *body = g_strdup_printf ("确定删除 elish 的「%s」指纹吗？删除后该手指将无法用于解锁或验证。", ctx->label);
++    AdwAlertDialog *dlg = (AdwAlertDialog *) adw_alert_dialog_new ("删除指纹", body);
++    g_free (body);
++
++    adw_alert_dialog_add_response (dlg, "cancel", "取消");
++    adw_alert_dialog_add_response (dlg, "delete", "删除");
++    adw_alert_dialog_set_response_appearance (dlg, "delete", ADW_RESPONSE_DESTRUCTIVE);
++    adw_alert_dialog_set_default_response (dlg, "cancel");
++    adw_alert_dialog_set_close_response (dlg, "cancel");
++    adw_alert_dialog_choose (dlg, GTK_WIDGET (self), NULL, on_delete_confirm_finish, ctx);
++}
++
++/* --- Password change via restricted root helper --- */
++
++static void
++update_pw_sensitivity (CcElishSecurityPanel *self)
++{
++    const char *old_pw = gtk_editable_get_text (GTK_EDITABLE (self->old_pw_row));
++    const char *new_pw = gtk_editable_get_text (GTK_EDITABLE (self->new_pw_row));
++    const char *verify = gtk_editable_get_text (GTK_EDITABLE (self->verify_pw_row));
++    gboolean match = g_strcmp0 (new_pw, verify) == 0;
++    gboolean ready = !self->pw_busy && *old_pw != '\0' && *new_pw != '\0' && match;
++
++    gtk_widget_set_sensitive (GTK_WIDGET (self->password_apply_button), ready);
++    if (!self->pw_busy) {
++        if (*verify != '\0' && !match)
++            adw_action_row_set_subtitle (ADW_ACTION_ROW (self->password_status_row), "两次输入的新密码不一致");
++        else if (ready)
++            adw_action_row_set_subtitle (ADW_ACTION_ROW (self->password_status_row), "密码确认无误，点击右侧按钮提交");
++        else
++            adw_action_row_set_subtitle (ADW_ACTION_ROW (self->password_status_row), "修改需验证当前密码，提交后立即生效");
++    }
++}
++
++static void
++on_pw_entry_changed (GtkEditable *editable, CcElishSecurityPanel *self)
++{
++    update_pw_sensitivity (self);
++}
++
++static void
++on_pw_helper_done (GObject *source, GAsyncResult *res, gpointer user_data)
++{
++    CcElishSecurityPanel *self = CC_ELISH_SECURITY_PANEL (user_data);
++    g_autofree char *out = NULL, *err = NULL;
++    g_autoptr(GError) error = NULL;
++    gboolean ok = g_subprocess_communicate_utf8_finish (G_SUBPROCESS (source), res, &out, &err, &error);
++    guint status = ok ? g_subprocess_get_exit_status (G_SUBPROCESS (source)) : 1;
++    char *status_text = NULL;
++
++    self->pw_busy = FALSE;
++    if (ok && status == 0) {
++        gtk_editable_set_text (GTK_EDITABLE (self->old_pw_row), "");
++        gtk_editable_set_text (GTK_EDITABLE (self->new_pw_row), "");
++        gtk_editable_set_text (GTK_EDITABLE (self->verify_pw_row), "");
++        status_text = g_strdup ("登录密码修改成功，新密码已生效");
++    } else {
++        char *clean = err ? g_strdup (err) : g_strdup ("未知错误");
++        g_strstrip (clean);
++        status_text = g_strdup_printf ("修改失败：%s", clean);
++        g_free (clean);
++    }
++
++    update_pw_sensitivity (self);
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->password_status_row), status_text);
++    g_free (status_text);
++    g_object_unref (self);
++}
++
++static void
++on_password_apply_clicked (GtkButton *button, CcElishSecurityPanel *self)
++{
++    const char *old_pw = gtk_editable_get_text (GTK_EDITABLE (self->old_pw_row));
++    const char *new_pw = gtk_editable_get_text (GTK_EDITABLE (self->new_pw_row));
++    const char *verify = gtk_editable_get_text (GTK_EDITABLE (self->verify_pw_row));
++
++    if (*old_pw == '\0' || *new_pw == '\0' || g_strcmp0 (new_pw, verify) != 0)
++        return;
++
++    self->pw_busy = TRUE;
++    update_pw_sensitivity (self);
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->password_status_row), "正在验证当前密码并修改登录密码…");
++
++    GSubprocess *proc = g_subprocess_new (G_SUBPROCESS_FLAGS_STDIN_PIPE |
++                                         G_SUBPROCESS_FLAGS_STDOUT_PIPE |
++                                         G_SUBPROCESS_FLAGS_STDERR_PIPE,
++                                         NULL,
++                                         "sudo", "-n", "/usr/local/bin/elish-set-password", NULL);
++    if (proc == NULL) {
++        self->pw_busy = FALSE;
++        update_pw_sensitivity (self);
++        adw_action_row_set_subtitle (ADW_ACTION_ROW (self->password_status_row), "修改失败：无法启动密码助手");
++        return;
++    }
++
++    char *input = g_strdup_printf ("%s\n%s\n", old_pw, new_pw);
++    g_subprocess_communicate_utf8_async (proc, input, NULL, on_pw_helper_done, g_object_ref (self));
++    g_free (input);
++    g_object_unref (proc);
++}
++
++/* --- Screensaver / lock settings --- */
++
++static void
++rebuild_delay_model (CcElishSecurityPanel *self, guint current_delay)
++{
++    GtkStringList *model = gtk_string_list_new (NULL);
++    int select_idx = 0;
++    gboolean in_preset = FALSE;
++
++    for (guint i = 0; i < G_N_ELEMENTS (delay_values); i++) {
++        gtk_string_list_append (model, delay_labels[i]);
++        if (delay_values[i] == current_delay) {
++            select_idx = (int) i;
++            in_preset = TRUE;
++        }
++    }
++
++    self->has_extra_delay = FALSE;
++    if (!in_preset) {
++        char *extra = g_strdup_printf ("当前：%u 秒", current_delay);
++        gtk_string_list_append (model, extra);
++        g_free (extra);
++        self->extra_delay_sec = current_delay;
++        self->has_extra_delay = TRUE;
++        select_idx = (int) G_N_ELEMENTS (delay_values);
++    }
++
++    self->updating = TRUE;
++    adw_combo_row_set_model (self->lock_delay_row, G_LIST_MODEL (model));
++    adw_combo_row_set_selected (self->lock_delay_row, (guint) select_idx);
++    self->updating = FALSE;
++    g_object_unref (model);
++}
++
++static void
++sync_security_from_settings (CcElishSecurityPanel *self)
++{
++    gboolean lock_enabled = g_settings_get_boolean (self->screensaver_settings, "lock-enabled");
++    guint delay = g_settings_get_uint (self->screensaver_settings, "lock-delay");
++    gboolean idle_activation = g_settings_get_boolean (self->screensaver_settings, "idle-activation-enabled");
++
++    self->updating = TRUE;
++    adw_switch_row_set_active (self->lock_enabled_row, lock_enabled);
++    self->updating = FALSE;
++    rebuild_delay_model (self, delay);
++
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->idle_info_row),
++                                     idle_activation
++                                         ? "当前为开启（由外部设置控制，本页不修改此键以免误动投屏配置）"
++                                         : "当前为关闭（本页不启用此键，避免幕帘激活干扰 RDP 投屏）");
++}
++
++static void
++on_lock_enabled_notify (AdwSwitchRow *row, GParamSpec *pspec, CcElishSecurityPanel *self)
++{
++    if (self->updating)
++        return;
++    g_settings_set_boolean (self->screensaver_settings, "lock-enabled",
++                            adw_switch_row_get_active (row));
++}
++
++static void
++on_lock_delay_notify (AdwComboRow *row, GParamSpec *pspec, CcElishSecurityPanel *self)
++{
++    if (self->updating)
++        return;
++    guint selected = adw_combo_row_get_selected (row);
++    guint val = (selected < G_N_ELEMENTS (delay_values))
++                    ? delay_values[selected]
++                    : (self->has_extra_delay ? self->extra_delay_sec : 0);
++    g_settings_set_uint (self->screensaver_settings, "lock-delay", val);
++}
++
++static void
++on_screensaver_settings_changed (GSettings *settings, const char *key, CcElishSecurityPanel *self)
++{
++    sync_security_from_settings (self);
++}
++
++/* --- Scaffolding & lifecycle --- */
++
++static void
++cc_elish_security_panel_dispose (GObject *object)
++{
++    CcElishSecurityPanel *self = CC_ELISH_SECURITY_PANEL (object);
++    g_clear_handle_id (&self->refresh_timer_id, g_source_remove);
++    G_OBJECT_CLASS (cc_elish_security_panel_parent_class)->dispose (object);
++}
++
++static void
++cc_elish_security_panel_finalize (GObject *object)
++{
++    CcElishSecurityPanel *self = CC_ELISH_SECURITY_PANEL (object);
++    g_clear_object (&self->fp_manager);
++    g_clear_object (&self->user);
++    g_clear_object (&self->screensaver_settings);
++    g_clear_pointer (&self->finger_ids, g_ptr_array_unref);
++    G_OBJECT_CLASS (cc_elish_security_panel_parent_class)->finalize (object);
++}
++
++static void
++cc_elish_security_panel_class_init (CcElishSecurityPanelClass *klass)
++{
++    GObjectClass *object_class = G_OBJECT_CLASS (klass);
++    object_class->dispose = cc_elish_security_panel_dispose;
++    object_class->finalize = cc_elish_security_panel_finalize;
++}
++
++static void
++cc_elish_security_panel_init (CcElishSecurityPanel *self)
++{
++    GtkWidget *toolbar = adw_toolbar_view_new ();
++    GtkWidget *header = adw_header_bar_new ();
++    GtkWidget *page = adw_preferences_page_new ();
++    GtkWidget *win_title = adw_window_title_new ("指纹与密码", NULL);
++    AdwPreferencesGroup *fp_group, *pw_group, *sec_group;
++    AdwActionRow *enroll_row, *pw_row;
++
++    /* Native fingerprint dialogs use system blueprint resources. */
++    g_autoptr(GBytes) probe = g_resources_lookup_data ("/org/gnome/control-center/system/users/cc-fingerprint-dialog.ui",
++                                                        G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
++    if (probe == NULL)
++        g_resources_register (cc_system_get_resource ());
++
++    g_type_ensure (CC_TYPE_LIST_ROW);
++    g_type_ensure (CC_TYPE_ENTRY_FEEDBACK);
++
++    adw_header_bar_set_title_widget (ADW_HEADER_BAR (header), win_title);
++    adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), header);
++    adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (toolbar), page);
++    adw_navigation_page_set_child (ADW_NAVIGATION_PAGE (self), toolbar);
++    adw_navigation_page_set_title (ADW_NAVIGATION_PAGE (self), "指纹与密码");
++
++    self->finger_ids = g_ptr_array_new_with_free_func (g_free);
++    self->screensaver_settings = g_settings_new ("org.gnome.desktop.screensaver");
++
++    /* 1. 指纹管理 */
++    fp_group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    adw_preferences_group_set_title (fp_group, "指纹管理");
++    adw_preferences_group_set_description (fp_group, "查看已录入手指，使用原生 fprintd 指纹对话框录入、管理指纹");
++
++    self->sensor_row = ADW_ACTION_ROW (adw_action_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->sensor_row), "指纹传感器与已录入手指");
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->sensor_row), "正在读取 fprintd 设备信息…");
++    adw_action_row_set_icon_name (ADW_ACTION_ROW (self->sensor_row), "auth-fingerprint-symbolic");
++    adw_preferences_group_add (fp_group, GTK_WIDGET (self->sensor_row));
++
++    self->finger_combo = ADW_COMBO_ROW (adw_combo_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->finger_combo), "选择要管理的指纹");
++    adw_preferences_group_add (fp_group, GTK_WIDGET (self->finger_combo));
++
++    enroll_row = ADW_ACTION_ROW (adw_action_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (enroll_row), "指纹录入与原生管理");
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (enroll_row), "打开原生录入窗口，可选择手指按压录入或删除指纹");
++
++    GtkWidget *enroll_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
++    gtk_widget_set_valign (enroll_box, GTK_ALIGN_CENTER);
++
++    self->delete_finger_button = GTK_BUTTON (gtk_button_new_with_label ("删除所选"));
++    gtk_widget_add_css_class (GTK_WIDGET (self->delete_finger_button), "destructive-action");
++    gtk_widget_set_sensitive (GTK_WIDGET (self->delete_finger_button), FALSE);
++    g_signal_connect (self->delete_finger_button, "clicked", G_CALLBACK (on_delete_finger_clicked), self);
++    gtk_box_append (GTK_BOX (enroll_box), GTK_WIDGET (self->delete_finger_button));
++
++    self->enroll_finger_button = GTK_BUTTON (gtk_button_new_with_label ("录入指纹"));
++    gtk_widget_add_css_class (GTK_WIDGET (self->enroll_finger_button), "suggested-action");
++    g_signal_connect (self->enroll_finger_button, "clicked", G_CALLBACK (on_enroll_clicked), self);
++    gtk_box_append (GTK_BOX (enroll_box), GTK_WIDGET (self->enroll_finger_button));
++
++    adw_action_row_add_suffix (enroll_row, enroll_box);
++    adw_preferences_group_add (fp_group, GTK_WIDGET (enroll_row));
++
++    self->fp_feedback_row = ADW_ACTION_ROW (adw_action_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->fp_feedback_row), "指纹操作状态");
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->fp_feedback_row), "正在初始化…");
++    adw_preferences_group_add (fp_group, GTK_WIDGET (self->fp_feedback_row));
++    adw_preferences_page_add (ADW_PREFERENCES_PAGE (page), fp_group);
++
++    ensure_fp_objects (self);
++    refresh_fingerprints_async (self);
++    self->refresh_timer_id = g_timeout_add_seconds (8, periodic_refresh_cb, self);
++
++    /* 2. 修改登录密码 */
++    pw_group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    adw_preferences_group_set_title (pw_group, "修改登录密码");
++    adw_preferences_group_set_description (pw_group, "修改用户 elish 的登录密码；需输入正确的当前密码，两次新密码一致才可提交");
++
++    self->old_pw_row = ADW_PASSWORD_ENTRY_ROW (adw_password_entry_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->old_pw_row), "当前密码");
++    adw_preferences_group_add (pw_group, GTK_WIDGET (self->old_pw_row));
++
++    self->new_pw_row = ADW_PASSWORD_ENTRY_ROW (adw_password_entry_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->new_pw_row), "新密码");
++    adw_preferences_group_add (pw_group, GTK_WIDGET (self->new_pw_row));
++
++    self->verify_pw_row = ADW_PASSWORD_ENTRY_ROW (adw_password_entry_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->verify_pw_row), "确认新密码");
++    adw_preferences_group_add (pw_group, GTK_WIDGET (self->verify_pw_row));
++
++    pw_row = ADW_ACTION_ROW (adw_action_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (pw_row), "提交密码修改");
++    self->password_status_row = ADW_ACTION_ROW (adw_action_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->password_status_row), "密码状态");
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->password_status_row), "修改需验证当前密码，提交后立即生效");
++
++    self->password_apply_button = GTK_BUTTON (gtk_button_new_with_label ("确认修改"));
++    gtk_widget_set_valign (GTK_WIDGET (self->password_apply_button), GTK_ALIGN_CENTER);
++    gtk_widget_add_css_class (GTK_WIDGET (self->password_apply_button), "suggested-action");
++    gtk_widget_set_sensitive (GTK_WIDGET (self->password_apply_button), FALSE);
++    g_signal_connect (self->password_apply_button, "clicked", G_CALLBACK (on_password_apply_clicked), self);
++    adw_action_row_add_suffix (pw_row, GTK_WIDGET (self->password_apply_button));
++
++    g_signal_connect (self->old_pw_row, "changed", G_CALLBACK (on_pw_entry_changed), self);
++    g_signal_connect (self->new_pw_row, "changed", G_CALLBACK (on_pw_entry_changed), self);
++    g_signal_connect (self->verify_pw_row, "changed", G_CALLBACK (on_pw_entry_changed), self);
++
++    adw_preferences_group_add (pw_group, GTK_WIDGET (pw_row));
++    adw_preferences_group_add (pw_group, GTK_WIDGET (self->password_status_row));
++    adw_preferences_page_add (ADW_PREFERENCES_PAGE (page), pw_group);
++
++    /* 3. 相关安全设置 */
++    sec_group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    adw_preferences_group_set_title (sec_group, "相关安全设置");
++    adw_preferences_group_set_description (sec_group, "读写系统锁屏密码/指纹验证与自动锁屏延迟设置，不影响 RDP 投屏幕帘配置");
++
++    self->lock_enabled_row = ADW_SWITCH_ROW (adw_switch_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->lock_enabled_row), "锁屏时需要密码/指纹验证");
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->lock_enabled_row), "对应系统 screensaver lock-enabled 开关，初始值与系统当前设置保持一致");
++    adw_preferences_group_add (sec_group, GTK_WIDGET (self->lock_enabled_row));
++
++    self->lock_delay_row = ADW_COMBO_ROW (adw_combo_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->lock_delay_row), "自动锁屏延迟");
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->lock_delay_row), "锁屏幕帘出现后经过该延迟自动锁定（lock-delay）");
++    adw_preferences_group_add (sec_group, GTK_WIDGET (self->lock_delay_row));
++
++    self->idle_info_row = ADW_ACTION_ROW (adw_action_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->idle_info_row), "自动息屏激活（idle-activation-enabled）");
++    adw_preferences_group_add (sec_group, GTK_WIDGET (self->idle_info_row));
++    adw_preferences_page_add (ADW_PREFERENCES_PAGE (page), sec_group);
++
++    g_signal_connect (self->lock_enabled_row, "notify::active", G_CALLBACK (on_lock_enabled_notify), self);
++    g_signal_connect (self->lock_delay_row, "notify::selected", G_CALLBACK (on_lock_delay_notify), self);
++    g_signal_connect (self->screensaver_settings, "changed",
++                      G_CALLBACK (on_screensaver_settings_changed), self);
++
++    sync_security_from_settings (self);
++}
+--- /dev/null
++++ b/panels/system/cc-elish-security-panel.h
+@@ -0,0 +1,10 @@
++#pragma once
++
++#include <shell/cc-panel.h>
++
++G_BEGIN_DECLS
++
++#define CC_TYPE_ELISH_SECURITY_PANEL (cc_elish_security_panel_get_type ())
++G_DECLARE_FINAL_TYPE (CcElishSecurityPanel, cc_elish_security_panel, CC, ELISH_SECURITY_PANEL, CcPanel);
++
++G_END_DECLS
+--- /dev/null
++++ b/panels/system/cc-elish-tiles-panel.c
+@@ -0,0 +1,458 @@
++#include <config.h>
++
++#include <json-glib/json-glib.h>
++#include <glib/gi18n.h>
++
++#include "cc-elish-tiles-panel.h"
++
++struct _CcElishTilesPanel {
++    CcPanel parent_instance;
++
++    GPtrArray *tile_rows;          /* borrowed AdwSwitchRow pointers */
++    AdwSwitchRow *usb_enabled_row;
++    AdwSwitchRow *usb_insert_row;
++    AdwSwitchRow *usb_remove_row;
++    GSettings *shell_settings;
++    GDBusConnection *bus;
++    gboolean updating;
++    guint usb_poll_id;
++};
++
++typedef struct {
++    char *uuid;
++    char *name;
++    char *description;
++} TileItem;
++
++static const struct {
++    const char *uuid;
++    const char *name;
++    const char *description;
++} default_tiles[] = {
++    { "elish-torch@elish", "手电筒", "快捷开关手电筒磁贴与亮度调节" },
++    { "elish-refresh-toggle@elish", "60/120Hz 切换磁贴", "在快捷面板切换屏幕刷新率" },
++    { "elish-airplane-safe@elish", "安全飞行磁贴", "带保护的安全飞行模式快捷开关" },
++    { "elish-smb-tile@elish", "SMB 共享磁贴", "一键开关 SMB 文件共享" },
++    { "elish-fastcharge@elish", "快充状态显示", "顶栏快充图标与充电功率状态指示" },
++};
++
++CC_PANEL_REGISTER (CcElishTilesPanel, cc_elish_tiles_panel)
++
++static gboolean
++is_extension_enabled (CcElishTilesPanel *self, const char *uuid)
++{
++    g_auto(GStrv) enabled = g_settings_get_strv (self->shell_settings, "enabled-extensions");
++    return enabled != NULL && g_strv_contains ((const char *const *) enabled, uuid);
++}
++
++static void
++refresh_tile_switches (CcElishTilesPanel *self)
++{
++    self->updating = TRUE;
++    for (guint i = 0; i < self->tile_rows->len; i++) {
++        AdwSwitchRow *row = g_ptr_array_index (self->tile_rows, i);
++        const char *uuid = g_object_get_data (G_OBJECT (row), "uuid");
++        adw_switch_row_set_active (row, is_extension_enabled (self, uuid));
++    }
++    self->updating = FALSE;
++}
++
++typedef struct {
++    CcElishTilesPanel *panel;
++} DelayedRefresh;
++
++static gboolean
++delayed_tile_refresh_cb (gpointer user_data)
++{
++    DelayedRefresh *d = user_data;
++    refresh_tile_switches (d->panel);
++    return G_SOURCE_REMOVE;
++}
++
++static void
++delayed_refresh_free (gpointer user_data)
++{
++    DelayedRefresh *d = user_data;
++    g_object_unref (d->panel);
++    g_free (d);
++}
++
++static void
++schedule_tile_refresh (CcElishTilesPanel *self)
++{
++    DelayedRefresh *d = g_new0 (DelayedRefresh, 1);
++    d->panel = g_object_ref (self);
++    g_timeout_add_full (G_PRIORITY_DEFAULT, 500, delayed_tile_refresh_cb, d, delayed_refresh_free);
++}
++
++typedef struct {
++    CcElishTilesPanel *panel;
++    char *uuid;
++    gboolean enable;
++} ExtToggleCtx;
++
++static void
++on_extension_call_done (GObject *source, GAsyncResult *res, gpointer user_data)
++{
++    ExtToggleCtx *ctx = user_data;
++    gboolean success = FALSE;
++
++    if (source != NULL && res != NULL) {
++        g_autoptr(GError) error = NULL;
++        g_autoptr(GVariant) ret = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), res, &error);
++        if (ret != NULL)
++            g_variant_get (ret, "(b)", &success);
++        if (error != NULL)
++            g_warning ("Shell extension toggle failed for %s: %s", ctx->uuid, error->message);
++    }
++
++    if (!success) {
++        char *argv[4];
++        argv[0] = (char *) "gnome-extensions";
++        argv[1] = (char *) (ctx->enable ? "enable" : "disable");
++        argv[2] = ctx->uuid;
++        argv[3] = NULL;
++        g_spawn_async (NULL, argv, NULL,
++                       G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
++                       NULL, NULL, NULL, NULL);
++    }
++
++    schedule_tile_refresh (ctx->panel);
++    g_object_unref (ctx->panel);
++    g_free (ctx->uuid);
++    g_free (ctx);
++}
++
++static void
++request_extension_state (CcElishTilesPanel *self, const char *uuid, gboolean enable)
++{
++    ExtToggleCtx *ctx = g_new0 (ExtToggleCtx, 1);
++    ctx->panel = g_object_ref (self);
++    ctx->uuid = g_strdup (uuid);
++    ctx->enable = enable;
++
++    if (self->bus != NULL) {
++        g_dbus_connection_call (self->bus,
++                                "org.gnome.Shell",
++                                "/org/gnome/Shell",
++                                "org.gnome.Shell.Extensions",
++                                enable ? "EnableExtension" : "DisableExtension",
++                                g_variant_new ("(s)", uuid),
++                                NULL,
++                                G_DBUS_CALL_FLAGS_NONE,
++                                5000,
++                                NULL,
++                                on_extension_call_done,
++                                ctx);
++    } else {
++        on_extension_call_done (NULL, NULL, ctx);
++    }
++}
++
++static void
++on_tile_switch_notify (AdwSwitchRow *row, GParamSpec *pspec, CcElishTilesPanel *self)
++{
++    const char *uuid;
++    gboolean active;
++
++    if (self->updating)
++        return;
++
++    uuid = g_object_get_data (G_OBJECT (row), "uuid");
++    active = adw_switch_row_get_active (row);
++    request_extension_state (self, uuid, active);
++}
++
++static void
++on_reset_all_clicked (GtkButton *button, CcElishTilesPanel *self)
++{
++    for (guint i = 0; i < self->tile_rows->len; i++) {
++        AdwSwitchRow *row = g_ptr_array_index (self->tile_rows, i);
++        const char *uuid = g_object_get_data (G_OBJECT (row), "uuid");
++        request_extension_state (self, uuid, TRUE);
++    }
++    schedule_tile_refresh (self);
++}
++
++static void
++on_enabled_extensions_changed (GSettings *settings, const char *key, CcElishTilesPanel *self)
++{
++    refresh_tile_switches (self);
++}
++
++/* --- USB notify runtime settings (no compile-time schema dependency) --- */
++
++static GSettingsSchema *
++get_usb_schema (void)
++{
++    return g_settings_schema_source_lookup (g_settings_schema_source_get_default (),
++                                            "org.elish.usb-notify", TRUE);
++}
++
++static gboolean
++run_sync_capture (char **argv, char **stdout_str)
++{
++    g_autoptr(GError) error = NULL;
++    gint status = 0;
++    gboolean ok;
++
++    *stdout_str = NULL;
++    ok = g_spawn_sync (NULL, argv, NULL,
++                       G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL,
++                       NULL, NULL, stdout_str, NULL, &status, &error);
++    return ok && g_spawn_check_wait_status (status, NULL);
++}
++
++static gboolean
++usb_notify_get (const char *key, gboolean default_value)
++{
++    g_autoptr(GSettingsSchema) schema = get_usb_schema ();
++    if (schema != NULL) {
++        g_autoptr(GSettings) settings = g_settings_new_full (schema, NULL, NULL);
++        return g_settings_get_boolean (settings, key);
++    } else {
++        char *path = g_strdup_printf ("/org/elish/usb-notify/%s", key);
++        char *argv[] = { "dconf", "read", path, NULL };
++        char *out = NULL;
++        gboolean result = default_value;
++        if (run_sync_capture (argv, &out)) {
++            g_strstrip (out);
++            if (g_strcmp0 (out, "true") == 0)
++                result = TRUE;
++            else if (g_strcmp0 (out, "false") == 0)
++                result = FALSE;
++        }
++        g_free (out);
++        g_free (path);
++        return result;
++    }
++}
++
++static void
++usb_notify_set (const char *key, gboolean value)
++{
++    g_autoptr(GSettingsSchema) schema = get_usb_schema ();
++    if (schema != NULL) {
++        g_autoptr(GSettings) settings = g_settings_new_full (schema, NULL, NULL);
++        g_settings_set_boolean (settings, key, value);
++    } else {
++        char *path = g_strdup_printf ("/org/elish/usb-notify/%s", key);
++        char *argv[] = { "dconf", "write", path, (char *) (value ? "true" : "false"), NULL };
++        char *out = NULL;
++        run_sync_capture (argv, &out);
++        g_free (out);
++        g_free (path);
++    }
++}
++
++static gboolean
++usb_poll_cb (gpointer user_data)
++{
++    CcElishTilesPanel *self = CC_ELISH_TILES_PANEL (user_data);
++    self->updating = TRUE;
++    adw_switch_row_set_active (self->usb_enabled_row, usb_notify_get ("enabled", TRUE));
++    adw_switch_row_set_active (self->usb_insert_row, usb_notify_get ("notify-insert", TRUE));
++    adw_switch_row_set_active (self->usb_remove_row, usb_notify_get ("notify-remove", TRUE));
++    self->updating = FALSE;
++    return G_SOURCE_CONTINUE;
++}
++
++static void
++on_usb_switch_notify (AdwSwitchRow *row, GParamSpec *pspec, CcElishTilesPanel *self)
++{
++    const char *key;
++    gboolean active;
++
++    if (self->updating)
++        return;
++
++    if (row == self->usb_enabled_row)
++        key = "enabled";
++    else if (row == self->usb_insert_row)
++        key = "notify-insert";
++    else
++        key = "notify-remove";
++
++    active = adw_switch_row_get_active (row);
++    usb_notify_set (key, active);
++}
++
++/* --- Construction helpers --- */
++
++static GList *
++load_tile_items (void)
++{
++    GList *items = NULL;
++    JsonParser *parser = json_parser_new ();
++    GError *error = NULL;
++
++    if (json_parser_load_from_file (parser, "/usr/share/elish/quick-tiles.json", &error)) {
++        JsonNode *root = json_parser_get_root (parser);
++        if (root != NULL && JSON_NODE_HOLDS_ARRAY (root)) {
++            JsonArray *array = json_node_get_array (root);
++            GList *elements = json_array_get_elements (array);
++            for (GList *l = elements; l != NULL; l = l->next) {
++                JsonNode *node = l->data;
++                if (JSON_NODE_HOLDS_OBJECT (node)) {
++                    JsonObject *obj = json_node_get_object (node);
++                    const char *uuid = json_object_get_string_member_with_default (obj, "uuid", NULL);
++                    if (uuid != NULL && *uuid != '\0') {
++                        TileItem *it = g_new0 (TileItem, 1);
++                        it->uuid = g_strdup (uuid);
++                        it->name = g_strdup (json_object_get_string_member_with_default (obj, "name", uuid));
++                        it->description = g_strdup (json_object_get_string_member_with_default (obj, "description", uuid));
++                        items = g_list_append (items, it);
++                    }
++                }
++            }
++            g_list_free (elements);
++        }
++    }
++    g_clear_error (&error);
++    g_object_unref (parser);
++
++    if (items == NULL) {
++        for (guint i = 0; i < G_N_ELEMENTS (default_tiles); i++) {
++            TileItem *it = g_new0 (TileItem, 1);
++            it->uuid = g_strdup (default_tiles[i].uuid);
++            it->name = g_strdup (default_tiles[i].name);
++            it->description = g_strdup (default_tiles[i].description);
++            items = g_list_append (items, it);
++        }
++    }
++    return items;
++}
++
++static void
++free_tile_item (gpointer data)
++{
++    TileItem *it = data;
++    g_free (it->uuid);
++    g_free (it->name);
++    g_free (it->description);
++    g_free (it);
++}
++
++static GtkWidget *
++create_scaffold (CcElishTilesPanel *self, const char *title, GtkWidget **page_out)
++{
++    GtkWidget *toolbar = adw_toolbar_view_new ();
++    GtkWidget *header = adw_header_bar_new ();
++    GtkWidget *page = adw_preferences_page_new ();
++    GtkWidget *win_title = adw_window_title_new (title, NULL);
++
++    adw_header_bar_set_title_widget (ADW_HEADER_BAR (header), win_title);
++    adw_toolbar_view_add_top_bar (ADW_TOOLBAR_VIEW (toolbar), header);
++    adw_toolbar_view_set_content (ADW_TOOLBAR_VIEW (toolbar), page);
++    adw_navigation_page_set_child (ADW_NAVIGATION_PAGE (self), toolbar);
++    adw_navigation_page_set_title (ADW_NAVIGATION_PAGE (self), title);
++    *page_out = page;
++    return toolbar;
++}
++
++static void
++cc_elish_tiles_panel_dispose (GObject *object)
++{
++    CcElishTilesPanel *self = CC_ELISH_TILES_PANEL (object);
++    g_clear_handle_id (&self->usb_poll_id, g_source_remove);
++    G_OBJECT_CLASS (cc_elish_tiles_panel_parent_class)->dispose (object);
++}
++
++static void
++cc_elish_tiles_panel_finalize (GObject *object)
++{
++    CcElishTilesPanel *self = CC_ELISH_TILES_PANEL (object);
++    g_clear_pointer (&self->tile_rows, g_ptr_array_unref);
++    g_clear_object (&self->shell_settings);
++    g_clear_object (&self->bus);
++    G_OBJECT_CLASS (cc_elish_tiles_panel_parent_class)->finalize (object);
++}
++
++static void
++cc_elish_tiles_panel_class_init (CcElishTilesPanelClass *klass)
++{
++    GObjectClass *object_class = G_OBJECT_CLASS (klass);
++    object_class->dispose = cc_elish_tiles_panel_dispose;
++    object_class->finalize = cc_elish_tiles_panel_finalize;
++}
++
++static void
++cc_elish_tiles_panel_init (CcElishTilesPanel *self)
++{
++    GtkWidget *page = NULL;
++    AdwPreferencesGroup *tiles_group, *usb_group;
++    AdwActionRow *reset_row;
++    GtkButton *reset_btn;
++    GList *items;
++
++    create_scaffold (self, "快捷与磁贴", &page);
++
++    self->tile_rows = g_ptr_array_new ();
++    self->shell_settings = g_settings_new ("org.gnome.shell");
++    self->bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++
++    /* 1. 快捷磁贴自定义 */
++    tiles_group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    adw_preferences_group_set_title (tiles_group, "快捷磁贴自定义");
++    adw_preferences_group_set_description (tiles_group, "开关自定义 GNOME 快捷面板磁贴与顶栏组件，拨动后立即生效");
++
++    items = load_tile_items ();
++    for (GList *l = items; l != NULL; l = l->next) {
++        TileItem *it = l->data;
++        AdwSwitchRow *row = ADW_SWITCH_ROW (adw_switch_row_new ());
++        adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), it->name);
++        adw_action_row_set_subtitle (ADW_ACTION_ROW (row),
++                                         (it->description && *it->description) ? it->description : it->uuid);
++        g_object_set_data_full (G_OBJECT (row), "uuid", g_strdup (it->uuid), g_free);
++        self->updating = TRUE;
++        adw_switch_row_set_active (row, is_extension_enabled (self, it->uuid));
++        self->updating = FALSE;
++        g_signal_connect (row, "notify::active", G_CALLBACK (on_tile_switch_notify), self);
++        adw_preferences_group_add (tiles_group, GTK_WIDGET (row));
++        g_ptr_array_add (self->tile_rows, row);
++    }
++    g_list_free_full (items, free_tile_item);
++
++    reset_row = ADW_ACTION_ROW (adw_action_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (reset_row), "重置默认磁贴状态");
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (reset_row), "重新开启上述全部自定义磁贴与顶栏指示器");
++    reset_btn = GTK_BUTTON (gtk_button_new_with_label ("全部开启"));
++    gtk_widget_set_valign (GTK_WIDGET (reset_btn), GTK_ALIGN_CENTER);
++    gtk_widget_add_css_class (GTK_WIDGET (reset_btn), "suggested-action");
++    g_signal_connect (reset_btn, "clicked", G_CALLBACK (on_reset_all_clicked), self);
++    adw_action_row_add_suffix (reset_row, GTK_WIDGET (reset_btn));
++    adw_preferences_group_add (tiles_group, GTK_WIDGET (reset_row));
++    adw_preferences_page_add (ADW_PREFERENCES_PAGE (page), tiles_group);
++
++    /* 2. USB 设备通知 */
++    usb_group = ADW_PREFERENCES_GROUP (adw_preferences_group_new ());
++    adw_preferences_group_set_title (usb_group, "USB 设备通知");
++    adw_preferences_group_set_description (usb_group, "关闭后，接入或拔出鼠标、键盘、U盘时将不再弹出提示");
++
++    self->usb_enabled_row = ADW_SWITCH_ROW (adw_switch_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->usb_enabled_row), "启用 USB 设备通知");
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->usb_enabled_row), "控制设备插拔通知总开关");
++
++    self->usb_insert_row = ADW_SWITCH_ROW (adw_switch_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->usb_insert_row), "插入设备时弹出提示");
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->usb_insert_row), "接入鼠标、键盘或 U 盘时发送桌面通知");
++
++    self->usb_remove_row = ADW_SWITCH_ROW (adw_switch_row_new ());
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (self->usb_remove_row), "拔出设备时弹出提示");
++    adw_action_row_set_subtitle (ADW_ACTION_ROW (self->usb_remove_row), "拔出鼠标、键盘或 U 盘时发送桌面通知");
++
++    adw_preferences_group_add (usb_group, GTK_WIDGET (self->usb_enabled_row));
++    adw_preferences_group_add (usb_group, GTK_WIDGET (self->usb_insert_row));
++    adw_preferences_group_add (usb_group, GTK_WIDGET (self->usb_remove_row));
++
++    g_signal_connect (self->usb_enabled_row, "notify::active", G_CALLBACK (on_usb_switch_notify), self);
++    g_signal_connect (self->usb_insert_row, "notify::active", G_CALLBACK (on_usb_switch_notify), self);
++    g_signal_connect (self->usb_remove_row, "notify::active", G_CALLBACK (on_usb_switch_notify), self);
++    usb_poll_cb (self);
++    self->usb_poll_id = g_timeout_add_seconds (3, usb_poll_cb, self);
++
++    adw_preferences_page_add (ADW_PREFERENCES_PAGE (page), usb_group);
++
++    g_signal_connect (self->shell_settings, "changed::enabled-extensions",
++                      G_CALLBACK (on_enabled_extensions_changed), self);
++}
+--- /dev/null
++++ b/panels/system/cc-elish-tiles-panel.h
+@@ -0,0 +1,10 @@
++#pragma once
++
++#include <shell/cc-panel.h>
++
++G_BEGIN_DECLS
++
++#define CC_TYPE_ELISH_TILES_PANEL (cc_elish_tiles_panel_get_type ())
++G_DECLARE_FINAL_TYPE (CcElishTilesPanel, cc_elish_tiles_panel, CC, ELISH_TILES_PANEL, CcPanel);
++
++G_END_DECLS
+--- /dev/null
++++ b/panels/system/gnome-elish-security-panel.desktop.in
+@@ -0,0 +1,12 @@
++[Desktop Entry]
++Name=指纹与密码
++Comment=指纹录入与管理、修改登录密码与安全锁屏设置
++Exec=gnome-control-center elish-security
++Icon=security-high-symbolic
++Terminal=false
++Type=Application
++NoDisplay=true
++StartupNotify=true
++Categories=GNOME;GTK;Settings;X-GNOME-Settings-Panel;X-GNOME-AccountSettings;
++OnlyShowIn=GNOME;Unity;
++Keywords=fingerprint;password;security;lock;passcode;指纹;密码;安全;锁屏;
+--- /dev/null
++++ b/panels/system/gnome-elish-tiles-panel.desktop.in
+@@ -0,0 +1,12 @@
++[Desktop Entry]
++Name=快捷与磁贴
++Comment=自定义快捷磁贴、顶栏组件与 USB 插拔通知开关
++Exec=gnome-control-center elish-tiles
++Icon=preferences-other-symbolic
++Terminal=false
++Type=Application
++NoDisplay=true
++StartupNotify=true
++Categories=GNOME;GTK;Settings;X-GNOME-Settings-Panel;X-GNOME-PersonalizationSettings;
++OnlyShowIn=GNOME;Unity;
++Keywords=tiles;quick settings;usb;notification;torch;shortcut;磁贴;快捷;手电筒;通知;usb;插拔;
+--- a/panels/system/meson.build
++++ b/panels/system/meson.build
+@@ -39,6 +39,8 @@
+ sources = files(
+   'cc-password-utils.c',
+   'cc-system-panel.c',
++  'cc-elish-tiles-panel.c',
++  'cc-elish-security-panel.c',
+   'cc-systemd-service.c',
+   'about/cc-about-page.c',
+   'about/info-cleanup.c',
+@@ -96,6 +98,7 @@
+ 
+ deps = common_deps + [
+   accounts_dep,
++  json_glib_dep,
+   gcr_dep,
+   gdk_pixbuf_dep,
+   gnome_desktop_dep,
+@@ -162,3 +165,15 @@
+   dependencies: deps,
+   c_args: cflags
+ )
++
++foreach custom_desktop : ['elish-tiles', 'elish-security']
++  custom_desktop_file = 'gnome-@0@-panel.desktop'.format(custom_desktop)
++  i18n.merge_file(
++    type: 'desktop',
++    input: custom_desktop_file + '.in',
++    output: custom_desktop_file,
++    po_dir: po_dir,
++    install: true,
++    install_dir: control_center_desktopdir
++  )
++endforeach
+--- a/po/zh_CN.po
++++ b/po/zh_CN.po
+@@ -14153,3 +14153,99 @@
+ #~ msgstr ""
+ #~ "%s\n"
+ #~ "运行 %s --help 查看所有可用的命令行选项。\n"
++
++msgid "Hotspot and USB Network"
++msgstr "热点与 USB 网络"
++
++msgid "Wi-Fi Hotspot"
++msgstr "个人热点"
++
++msgid "Share connection over SSID elish while keeping Wi-Fi connected"
++msgstr "同时共享当前网络（SSID 为 elish），保持 Wi-Fi 连接不断开"
++
++msgid "USB Network"
++msgstr "USB 网络"
++
++msgid "USB Internet sharing and MTP file access"
++msgstr "USB 共享上网与 MTP 文件读取"
++
++msgid "Share SSID %s while keeping Wi-Fi connected"
++msgstr "在保持 Wi-Fi 连接的同时共享热点（当前名称：%s）"
++
++msgid "Hotspot Name (SSID)"
++msgstr "热点名称（SSID）"
++
++msgid "Hotspot Password"
++msgstr "热点密码"
++
++msgid "Hotspot Name and Password"
++msgstr "热点名称与密码"
++
++msgid "WPA2 password must be 8-63 characters; applied immediately if hotspot is on"
++msgstr "WPA2 密码需为 8–63 个字符；热点开启时会立即重启生效"
++
++msgid "Save and Apply"
++msgstr "保存并应用"
++
++msgid "Password must be 8-63 characters and SSID 1-32 bytes"
++msgstr "请检查输入：名称 1–32 字节，密码须为 8–63 个字符"
++
++msgid "Saving and applying..."
++msgstr "正在保存并应用…"
++
++msgid "Saved and applied"
++msgstr "已保存并应用到个人热点"
++
++msgid "Charging Control"
++msgstr "充电控制"
++
++msgid "Charging Status"
++msgstr "充电状态"
++
++msgid "Loading..."
++msgstr "正在加载…"
++
++msgid "Enable Charging Control"
++msgstr "启用充电控制"
++
++msgid "Pause Charging"
++msgstr "暂停充电"
++
++msgid "Charge Limit"
++msgstr "充电上限"
++
++msgid "Apply Charging Settings"
++msgstr "应用充电设置"
++
++msgid "Apply draft switches and charge limit to the system daemon"
++msgstr "将草稿开关与充电上限应用到系统守护进程"
++
++msgid "Fully Charged"
++msgstr "已充满"
++
++msgid "Fast charging"
++msgstr "快充"
++
++msgid "Slow charging"
++msgstr "慢充"
++
++msgid "%d%% · %s (%s) · %.1f W · Health %d%% · %d cycles"
++msgstr "%d%% · %s（%s） · %.1f W · 健康度 %d%% · 循环 %d 次"
++
++msgid "%d%% · %s · %.1f W · Health %d%% · %d cycles"
++msgstr "%d%% · %s · %.1f W · 健康度 %d%% · 循环 %d 次"
++
++msgid "Failed to apply charging settings"
++msgstr "应用充电设置失败"
++
++msgid "Applying charging settings..."
++msgstr "正在应用充电设置…"
++
++msgid "SMB File Sharing"
++msgstr "SMB 文件共享"
++
++msgid "SMB file sharing is active (connect with user elish)"
++msgstr "SMB 文件共享已开启（使用 elish 账号连接）"
++
++msgid "Turn on to share folders with Windows (user elish)"
++msgstr "开启后向 Windows 共享文件夹（账号 elish）"
+--- a/shell/cc-panel-list.c
++++ b/shell/cc-panel-list.c
+@@ -353,6 +353,7 @@
+ 
+     "applications",
+     "notifications",
++    "elish-tiles",
+     "search",
+     "online-accounts",
+     "sharing",
+@@ -370,6 +371,7 @@
+ 
+     "universal-access",
+     "privacy",
++    "elish-security",
+     "system",
+     "reset-settings",
+ };
+--- a/shell/cc-panel-loader.c
++++ b/shell/cc-panel-loader.c
+@@ -55,6 +55,8 @@
+ extern GType cc_sharing_panel_get_type (void);
+ extern GType cc_sound_panel_get_type (void);
+ extern GType cc_system_panel_get_type (void);
++extern GType cc_elish_tiles_panel_get_type (void);
++extern GType cc_elish_security_panel_get_type (void);
+ extern GType cc_ua_panel_get_type (void);
+ #ifdef BUILD_WACOM
+ extern GType cc_wacom_panel_get_type (void);
+@@ -100,10 +102,12 @@
+     PANEL_TYPE ("wifi", cc_wifi_panel_get_type, cc_wifi_panel_static_init_func),
+ #endif
+     PANEL_TYPE ("notifications", cc_notifications_panel_get_type, NULL),
++    PANEL_TYPE ("elish-tiles", cc_elish_tiles_panel_get_type, NULL),
+     PANEL_TYPE ("online-accounts", cc_online_accounts_panel_get_type, NULL),
+     PANEL_TYPE ("power", cc_power_panel_get_type, NULL),
+     PANEL_TYPE ("printers", cc_printers_panel_get_type, NULL),
+     PANEL_TYPE ("privacy", cc_privacy_panel_get_type, NULL),
++    PANEL_TYPE ("elish-security", cc_elish_security_panel_get_type, NULL),
+     PANEL_TYPE ("search", cc_search_panel_get_type, NULL),
+     PANEL_TYPE ("sharing", cc_sharing_panel_get_type, cc_sharing_panel_static_init_func),
+     PANEL_TYPE ("sound", cc_sound_panel_get_type, NULL),
+@@ -279,6 +283,11 @@
+             panels_vtable[i].static_init_func ();
+     }
+ #endif
++
++    /* elish: printers are not wanted on this tablet (no print service); hide
++     * the built-in panel from both the sidebar and search without touching
++     * the runtime panel loader table. */
++    cc_shell_model_set_panel_visibility (model, "printers", CC_PANEL_HIDDEN);
+ }
+ 
+ /**

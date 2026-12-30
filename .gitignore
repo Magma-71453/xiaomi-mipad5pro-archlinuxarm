@@ -1,6 +1,7 @@
 # ---- 只跟踪源码 / 脚本 / 配置 / 补丁 / 文档，绝不跟踪二进制产物 ----
-# 唯一例外：仓库根目录 parted-arm64（静态 aarch64 GNU Parted），
-# 由 scripts/audit-hygiene.sh 的 ELF 白名单强制守护。
+# 例外：仓库根目录 parted-arm64（静态 aarch64 GNU Parted）以及按 SHA-256 锁定的
+# 双系统切换预编译包 packages/android/os-switch/ElisSwitch.apk（不含任何 ELF 可执行文件），
+# 由 scripts/audit-hygiene.sh 的白名单强制守护。
 
 # 构建产物出口（build-*.sh 会重新创建）
 output/
@@ -14,6 +15,7 @@ plan.md
 *.img.xz
 *.img.zst
 *.apk
+!packages/android/os-switch/ElisSwitch.apk
 *.tar
 *.tar.*
 *.zip
@@ -32,6 +34,8 @@ abuild/
 .src/
 pkg/
 src/
+!packages/android/os-switch/src/
+!packages/android/os-switch/src/**
 .output/
 .build/
 chroot/
