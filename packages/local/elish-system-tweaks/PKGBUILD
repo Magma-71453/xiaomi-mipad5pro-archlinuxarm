@@ -2,7 +2,7 @@
 # OS switcher, touch drag bridge and daily UX tweaks for Xiaomi Mi Pad 5 Pro (xiaomi-elish).
 pkgname=elish-system-tweaks
 pkgver=1.0.0
-pkgrel=4
+pkgrel=5
 pkgdesc="Daily UX, Wi-Fi safety, SMB sharing, Shell extensions and dual-boot OS switcher tweaks for xiaomi-elish"
 arch=('aarch64')
 url="https://github.com/Magma-71453/xiaomi-mipad5pro-archlinuxarm"
@@ -78,6 +78,10 @@ source=(
     'elish-merge-extensions'
     'elish-merge-extensions.service'
     'org.elish.OsSwitcher.desktop'
+    'elish-os-switch'
+    'elish-os-switch-app'
+    'elish-wdt-reset'
+    'elish-os-switch.svg'
     'sudoers-elish-torch'
     'sudoers-elish-smb'
     'sudoers-elish-safe-airplane'
@@ -147,7 +151,11 @@ sha256sums=(
     '646e889d67719a7b1397ae94e9f526a0b50ff720c0509925c7da8f4f16ada0bc'
     '0d0e5a27208fa2e027335fc8b404fa4c1114ee7444342960a4cf87d9cbaf2d15'
     '2fcac5f89c58564a53bcef61a10154b75769cdc075f27a339d512b04179be656'
-    '2a1aa3a35ca08fef9a23b26eff949003761651d3822d4d6e18400dcb4f182bb7'
+    '23ce6149500db395d1494ee00bafae9170716a560db3b0994799bdebdda531a5'
+    'f7ffa095d57abda1e79794c36baf755d19da70b445fe1bf33a976a366f2f1145'
+    'b1f524c29ba4f79009b1dc6abdfd554b39cb2e9926509e53161fa3c956a51d29'
+    'e0f3e4c0e44c3dbbe7fac4265d00e7361306f436261aa039bc47d6c54aa96102'
+    'd7335bdf08bb70348524630be669df7f219608b17eb3a6b3b1c7e4ba9f0876ce'
     '827b299420ba53b482a18cc48b1e0cdac8c84a73daab45e3008292a6d795c987'
     '2e19710bdd96ee5c5a290f3f514351ed3fb21c1316f0d25018826a7e3f218d03'
     '31b97a97c195661776abbaf2da1c3ca31c0bc2b027eb09f1b5e1d63f3177be72'
@@ -175,6 +183,7 @@ sha256sums=(
     '2cde5cb94a41f360687437c1e549634439fc23e9faa3a8c51408476b3ef7bc30'
     'b22dab1cd7572f21ffa2048f92d4f42958a9f018f3cca03de1ec991ec7064f36'
 )
+
 
 package() {
     install -Dm755 "$srcdir/elish-autorotate" "$pkgdir/usr/local/bin/elish-autorotate"
@@ -219,6 +228,10 @@ package() {
     install -Dm755 "$srcdir/elish-merge-extensions" "$pkgdir/usr/lib/elish/elish-merge-extensions"
     install -Dm644 "$srcdir/elish-merge-extensions.service" "$pkgdir/usr/lib/systemd/user/elish-merge-extensions.service"
     install -Dm644 "$srcdir/org.elish.OsSwitcher.desktop" "$pkgdir/usr/share/applications/org.elish.OsSwitcher.desktop"
+    install -Dm755 "$srcdir/elish-os-switch" "$pkgdir/usr/local/bin/elish-os-switch"
+    install -Dm755 "$srcdir/elish-os-switch-app" "$pkgdir/usr/local/bin/elish-os-switch-app"
+    install -Dm755 "$srcdir/elish-wdt-reset" "$pkgdir/usr/local/bin/elish-wdt-reset"
+    install -Dm644 "$srcdir/elish-os-switch.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/elish-os-switch.svg"
     install -Dm440 "$srcdir/sudoers-elish-torch" "$pkgdir/etc/sudoers.d/50-elish-torch"
     install -Dm440 "$srcdir/sudoers-elish-smb" "$pkgdir/etc/sudoers.d/50-elish-smb"
     install -Dm440 "$srcdir/sudoers-elish-safe-airplane" "$pkgdir/etc/sudoers.d/50-elish-safe-airplane"

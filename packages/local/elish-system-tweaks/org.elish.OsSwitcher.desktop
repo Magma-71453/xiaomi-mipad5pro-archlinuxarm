@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
-Name=OS Switcher (Android / Linux)
-Name[zh_CN]=双系统切换（Android / Linux）
-Comment=Switch boot slot between Android (slot _a) and Arch Linux (slot _b)
-Comment[zh_CN]=一键切换启动槽并重启进入 Android 或 Arch Linux
+Name=Dual-Boot Switcher (Android / Linux)
+Name[zh_CN]=双系统切换
+Comment=Switch boot slot to Android (MIUI) or Arch Linux
+Comment[zh_CN]=一键从 Linux 切换回 Android (MIUI) 或切到 Linux
 Exec=/usr/local/bin/elish-os-switch-app
-Icon=system-reboot-symbolic
+Icon=elish-os-switch
 Terminal=false
 Categories=System;Utility;
-Keywords=dualboot;android;linux;slot;a;b;双系统;切换;
+Keywords=dualboot;android;miui;linux;slot;switch;双系统;切换;安卓;
 StartupNotify=true
 StartupWMClass=org.elish.OsSwitcher

@@ -63,6 +63,34 @@ assert_contains "elish-hotspot generates random PSK instead of hardcoded passwor
 assert_not_contains "elish-powerprofiles uses portable GLib.unix_signal_add (no GLibUnix)" "GLibUnix" "$TWEAKS/elish-powerprofiles"
 assert_contains "elish-powerprofiles calls GLib.unix_signal_add" "GLib.unix_signal_add" "$TWEAKS/elish-powerprofiles"
 
+
+emit "test-os-switch: PKGBUILD install completeness for desktop switcher"
+if python3 -B - "$TWEAKS" <<'PY'
+import pathlib, re, sys
+d = pathlib.Path(sys.argv[1])
+pb = (d / "PKGBUILD").read_text(encoding="utf-8")
+desktop = (d / "org.elish.OsSwitcher.desktop").read_text(encoding="utf-8")
+exec_line = next(l for l in desktop.splitlines() if l.startswith("Exec="))
+exec_bin = exec_line.split("=", 1)[1].strip().split()[0]
+assert exec_bin == "/usr/local/bin/elish-os-switch-app", exec_bin
+for rel, dest in [
+    ("elish-os-switch", "/usr/local/bin/elish-os-switch"),
+    ("elish-os-switch-app", exec_bin),
+    ("elish-wdt-reset", "/usr/local/bin/elish-wdt-reset"),
+    ("elish-os-switch.svg", "/usr/share/icons/hicolor/scalable/apps/elish-os-switch.svg"),
+    ("org.elish.OsSwitcher.desktop", "/usr/share/applications/org.elish.OsSwitcher.desktop"),
+]:
+    src_m = re.search(r"'%s'" % re.escape(rel), re.search(r"source=\(\n(.*?)\n\)", pb, re.S).group(1))
+    assert src_m, f"{rel} missing from PKGBUILD source array"
+    assert f'"$srcdir/{rel}" "$pkgdir{dest}"' in pb, f"{rel} missing package() install line"
+assert not re.search(r"^Icon=.*-symbolic$", desktop, re.M), "launcher must use a visible non-symbolic icon"
+PY
+then
+    pass "PKGBUILD source and package() install all OS switcher scripts, icon and desktop Exec target"
+else
+    bad "PKGBUILD missing OS switcher install lines (desktop Exec would be broken)"
+fi
+
 # --- fake qbootctl state machine (files under $FAKE) ---------------------------
 reset_state() {
     rm -rf "$FAKE"

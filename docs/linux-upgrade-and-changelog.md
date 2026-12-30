@@ -46,7 +46,7 @@ sudo bash /var/tmp/update.sh --overwrite -y
    （自动排除 opt-in 的 `mesa-turnip-git` 和 `elish-speaker-dsp`）。
    - 新加入默认软件源的 `gnome-control-center 51.2.1-7`（及拆分出的 `gnome-keybindings 51.2.1-7`）
      会被自动安装，替换官方未定制的 Settings，并升级 `gnome-keybindings`。
-   - `elish-system-tweaks 1.0.0-4` 作为 `[elish]` 默认本地包自动升级，直接携带全部新脚本、systemd
+   - `elish-system-tweaks 1.0.0-5` 作为 `[elish]` 默认本地包自动升级，直接携带全部新脚本、systemd
      服务与 `.wants` 启用软链、GNOME Shell 扩展、GSettings schema、sudoers、SMB 配置和双系统切换工具。
    - `elish-system-tweaks` 和 `gnome-control-center` 的 `depends` 已声明 `samba`、`wsdd`、`dnsmasq`、
      `nftables`、`malcontent`、`fprintd`、`gst-libav`、`gst-plugins-ugly`、`gst-plugins-bad`、`mold`、
@@ -116,7 +116,7 @@ sudo bash /var/tmp/update.sh --overwrite -y
 
 | 包 / 组件 | 新版本 | 变化说明 |
 |---|---|---|
-| `elish-system-tweaks` | `1.0.0-4`（原 `1.0.0-3`） | 扩展为日常体验主包：Wi-Fi 自愈、热点、SMB、rfkill 防呆、9 个 Shell 扩展默认配置与配套助手、触屏标题栏拖动桥、电源键息屏锁屏、电源模式持久化、MIUI 参数快充、USB 网络助手、OS 切换器三件套与桌面图标、GStreamer 解码排序配置等（68 个 `source` 文件，SHA-256 全固定） |
+| `elish-system-tweaks` | `1.0.0-5`（原 `1.0.0-3`） | 扩展为日常体验主包：Wi-Fi 自愈、热点、SMB、rfkill 防呆、8 个新增 Shell 扩展默认配置与配套助手、触屏标题栏拖动桥、电源键息屏锁屏、电源模式持久化、MIUI 参数快充、USB 网络助手、OS 切换器三件套与全彩专属桌面图标（脚本全部实际打包安装，附回归测试防漏装）、GStreamer 解码排序配置等（72 个 `source` 文件，SHA-256 全固定） |
 | `gnome-control-center` | `51.2.1-7`（新增默认本地包，取代官方 `51.2.1-1`） | 移除 `.opt-in` 进入默认构建与发布；Wi-Fi 面板集成热点/凭证编辑、USB 网络、SMB 共享开关并过滤 `ap0`；电源面板集成充电控制组；隐藏打印机面板与独立充电控制桌面图标；新增侧边栏「快捷与磁贴」与「指纹与密码」面板；`depends` 增加 `malcontent`（修复应用列表「无法列出应用」）、`fprintd`、`pam`、`elish-system-tweaks` |
 | `gnome-keybindings` | `51.2.1-7` | `gnome-control-center` 同源码拆分包，同步进入 `[elish]` 默认发布列表与 staging 校验 |
 | `libfprint` | `1.94.100-19`（原 `1.94.100-18`） | 保留原 `0001`–`0006`、重试 loader 包装器与去除 LTO 的处理，新增 `0007-fpcqsee-factory-set-gid.patch`（修复 FPC QSEE `route 11 cmd 10` 工厂指令组 ID 路由问题） |
@@ -258,7 +258,7 @@ sudo bash /var/tmp/update.sh --overwrite -y
 This branch adds a single one-line `update.sh` upgrade path (no rootfs reflash) by shipping all daily UX
 scripts, systemd/user units with `.wants` links, GNOME Shell 51 extensions, GSettings schemas, sudoers rules,
 SMB configuration and the `elish-os-switch` dual-boot toolset inside default local package
-`elish-system-tweaks 1.0.0-4`, and by promoting `gnome-control-center 51.2.1-7` (plus its `gnome-keybindings`
+`elish-system-tweaks 1.0.0-5`, and by promoting `gnome-control-center 51.2.1-7` (plus its `gnome-keybindings`
 sub-package) into the default 23-package `[elish]` pacman repository (CI chroot build deps are derived
 directly from its PKGBUILD). `libfprint 1.94.100-19` adds patch `0007` (FPC factory group-id route), and
 `libcamera`/`libcamera-ipa 0.7.2-11` adds AF patches `0006`/`0007` (Top-K contrast AF over DAC 120–430, ~2 s
