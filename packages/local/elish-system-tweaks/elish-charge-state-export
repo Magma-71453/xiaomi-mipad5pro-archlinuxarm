@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Root exporter for Elish charger/battery state -> /run/elish-charge-state.json.
+
+Reads debugfs sc8551_cp_manager (root-only) and power_supply sysfs, then writes
+an atomic 0644 JSON snapshot for the elish-fastcharge GNOME Shell extension.
+"""
+import datetime
+import json
+import os
+import tempfile
+
+OUT = "/run/elish-charge-state.json"
+DBG = "/sys/kernel/debug/sc8551_cp_manager"
+PS = "/sys/class/power_supply"
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except Exception:
+        return None
+
+
+def read_int(path):
+    txt = read_text(path)
+    if txt is None or txt == "":
+        return None
+    try:
+        return int(txt.split()[0], 0)
+    except Exception:
+        return None
+
+
+def ps_dir(name):
+    return os.path.join(PS, name)
+
+
+def find_tcpm():
+    try:
+        for name in os.listdir(PS):
+            if name.startswith("tcpm-source-psy-"):
+                return name
+    except Exception:
+        pass
+    return None
+
+
+def main():
+    bat = ps_dir("battery")
+    pm = ps_dir("pm8150b-charger")
+    cp_master = ps_dir("sc8551-master")
+    cp_slave = ps_dir("sc8551-slave")
+    tcpm_name = find_tcpm()
+    tcpm = ps_dir(tcpm_name) if tcpm_name else None
+
+    status = read_text(os.path.join(bat, "status")) or "Unknown"
+    capacity = read_int(os.path.join(bat, "capacity"))
+    vbat_uv = read_int(os.path.join(bat, "voltage_now")) or 0
+    ibat_ua = abs(read_int(os.path.join(bat, "current_now")) or 0)
+    power_now_uw = read_int(os.path.join(bat, "power_now"))
+
+    pm_online = (read_int(os.path.join(pm, "online")) or 0) == 1
+    cp_master_online = (read_int(os.path.join(cp_master, "online")) or 0) == 1
+    cp_slave_online = (read_int(os.path.join(cp_slave, "online")) or 0) == 1
+    tcpm_online = (read_int(os.path.join(tcpm, "online")) or 0) == 1 if tcpm else False
+    pm_status = read_text(os.path.join(pm, "status")) or ""
+    plugged = pm_online or cp_master_online or cp_slave_online or tcpm_online
+
+    cp_val = read_int(os.path.join(DBG, "cp")) or 0
+    cp_m_val = read_int(os.path.join(DBG, "cp_master")) or 0
+    cp_s_val = read_int(os.path.join(DBG, "cp_slave")) or 0
+    pps_txt = read_text(os.path.join(DBG, "pps")) or "0"
+    pps_first = pps_txt.split()[0] if pps_txt.split() else "0"
+    try:
+        pps_val = int(pps_first, 0)
+    except Exception:
+        pps_val = 0
+    smb5_val = read_int(os.path.join(DBG, "smb5"))
+    target_fcc_ua = read_int(os.path.join(DBG, "target_fcc"))
+    req_volt = read_int(os.path.join(DBG, "req_volt"))
+    req_curr = read_int(os.path.join(DBG, "req_curr"))
+
+    charge_type = (read_text(os.path.join(bat, "charge_type")) or
+                   read_text(os.path.join(pm, "charge_type")) or
+                   read_text(os.path.join(cp_master, "charge_type")) or "")
+    usb_type = read_text(os.path.join(pm, "usb_type")) or ""
+
+    # Battery-side V*I when actively charging; charger input V*I when full/top-off.
+    vbat_v = vbat_uv / 1e6
+    ibat_a = ibat_ua / 1e6
+    bat_watts = (power_now_uw / 1e6) if (power_now_uw and power_now_uw > 0) else vbat_v * ibat_a
+    pm_v = (read_int(os.path.join(pm, "voltage_now")) or 0) / 1e6
+    pm_i = abs(read_int(os.path.join(pm, "current_now")) or 0) / 1e6
+    input_watts = pm_v * pm_i
+    if status == "Charging" and bat_watts > 0.5:
+        watts = bat_watts
+    elif input_watts > 0.1:
+        watts = input_watts
+    else:
+        watts = bat_watts
+    watts = round(max(0.0, watts), 2)
+
+    charging = (status == "Charging") or (plugged and status == "Full")
+    charge_type_l = charge_type.lower()
+    fast_charging = bool(
+        charging
+        and (
+            cp_val != 0
+            or cp_m_val != 0
+            or cp_s_val != 0
+            or pps_val != 0
+            or charge_type_l in ("fast", "turbo", "super fast", "super_fast")
+            or watts >= 25.0
+        )
+    )
+
+    # Keep mode_text short (used by tooltip/consumers); never emit long
+    # "电源已连接（已充满） · 普通充电 X W" strings.
+    if fast_charging:
+        mode_text = "快充中"
+    elif status == "Charging":
+        mode_text = "充电中"
+    elif plugged and status == "Full":
+        mode_text = "已充满"
+    else:
+        mode_text = "未充电"
+
+    payload = {
+        "charging": bool(charging),
+        "fast_charging": bool(fast_charging),
+        "watts": round(watts, 1),
+        "mode_text": mode_text,
+        "plugged": bool(plugged),
+        "battery_status": status,
+        "capacity": capacity,
+        "voltage_v": round(vbat_v, 3),
+        "current_a": round(ibat_a, 3),
+        "input_watts": round(input_watts, 2),
+        "pm8150b_status": pm_status,
+        "pm8150b_online": int(pm_online),
+        "cp": cp_val,
+        "cp_master": cp_m_val,
+        "cp_slave": cp_s_val,
+        "pps": pps_val,
+        "smb5": smb5_val,
+        "target_fcc_ua": target_fcc_ua,
+        "req_volt": req_volt,
+        "req_curr": req_curr,
+        "charge_type": charge_type,
+        "usb_type": usb_type,
+        "updated_at": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+
+    fd, tmp = tempfile.mkstemp(prefix=".elish-charge-state-", dir="/run")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, OUT)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    print(json.dumps(payload, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

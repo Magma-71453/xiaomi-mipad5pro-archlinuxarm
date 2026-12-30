@@ -9,7 +9,7 @@ publication, and consumed by the image through a local key at
 
 ## Published packages
 
-The repository publishes twenty-one packages:
+The repository publishes twenty-three packages:
 
 | Package | Source | Notes |
 |---|---|---|
@@ -20,7 +20,7 @@ The repository publishes twenty-one packages:
 | `libgtop` | `packages/local/libgtop` | arm64 CPU model name fix for the GNOME About page |
 | `elish-charge-control` | `packages/local/elish-charge-control` | `1.0.0-2` charging pause/limit service and GTK4 app, config, systemd unit, D-Bus policy and desktop entry; keeps the original runtime paths and depends explicitly on `glib2` |
 | `qsee-supplicant` | `packages/local/qsee-supplicant` | `0.1.1-1` QSEE trusted-application loader and listener supplicant with RPMB/Gatekeeper support for the FPC TA |
-| `libfprint` | `packages/local/libfprint` | `1.94.100-18` local rebuild replacing the drzee `libfprint`; Goodix GF3626 and elish FPC QSEE backends, local `0005` wait/capture and `0006` always-on thermal fixes plus retrying fprintd wrapper (B-212–B-214), provides `libfprint-2.so=2-64`, fprintd wrapper and device-policy drop-ins |
+| `libfprint` | `packages/local/libfprint` | `1.94.100-19` local rebuild replacing the drzee `libfprint`; Goodix GF3626 and elish FPC QSEE backends, local `0005` wait/capture, `0006` always-on thermal and `0007` factory-set-gid fixes plus retrying fprintd wrapper (B-212–B-214), provides `libfprint-2.so=2-64`, fprintd wrapper and device-policy drop-ins |
 | `elish-speaker-compressor` | `packages/local/elish-speaker-compressor` | `0.1.0-1` LADSPA compressor/limiter and WirePlumber speaker-sink filter rule |
 | `elish-speaker-dsp` | `packages/local/elish-speaker-dsp` | `0.1.0-1` opt-in Audio X speaker DSP LADSPA plugin, live CLI and GTK4/Libadwaita app (`Speaker DSP` / `扬声器音效`); conflicts with and provides `elish-speaker-compressor` (no `replaces`), carries `.opt-in` so default images stay on the compressor |
 | `pipewire-pulse` | `packages/local/pipewire-pulse` | `1:1.6.12-4` pulse protocol/tunnel modules with the piecewise quadratic volume mapping |
@@ -28,11 +28,13 @@ The repository publishes twenty-one packages:
 | `libpulse` | `packages/local/libpulse` | `17.0+r134+g77d25a1e6-5` client library with the piecewise quadratic volume mapping |
 | `elish-airoha-gnss` | `packages/local/elish-airoha-gnss` | `1.0.0-3` Airoha AG3335 GNSS power/firmware helper, firmware images, GeoClue drop-in and NMEA service; installs `/usr/bin/elish-airoha-gnss`, `/usr/lib/firmware/airoha/`, `/etc/geoclue/conf.d/50-airoha-gps.conf`, systemd unit plus auto-provision pre-start, sleep hook, on-demand idle power-off and install enable hook |
 | `elish-display-color` | `packages/local/elish-display-color` | `1.0.0-5` stock HyperOS 1 display color calibration, ICC/LUT profiles, `elish-hdr` wrapper, CLI and GTK4 GUI |
-| `libcamera` | `packages/local/libcamera` | `0.7.2-9` local split rebuild with OV13B10/OV8856 helpers, GPU SoftISP + 17×13 EEPROM LSC, silent anti-shake Contrast-AF, `configuration.yaml`, tuning YAMLs and `82-elish-camera-hw.rules` |
-| `libcamera-ipa` | `packages/local/libcamera` | `0.7.2-9` signed IPA companion package for `libcamera` |
+| `libcamera` | `packages/local/libcamera` | `0.7.2-11` local split rebuild with OV13B10/OV8856 helpers, GPU SoftISP + 17×13 EEPROM LSC, silent anti-shake Contrast-AF and `0006`/`0007` Top-K fast contrast-AF patches, `configuration.yaml`, tuning YAMLs and `82-elish-camera-hw.rules` |
+| `libcamera-ipa` | `packages/local/libcamera` | `0.7.2-11` signed IPA companion package for `libcamera` |
 | `elish-camera-bridge` | `packages/local/elish-camera-bridge` | `1.0.0-4` on-demand auto-rotating PipeWire/libcamera → `v4l2loopback` bridge with serialized camera switching and `EBUSY` retry recovery (B-226; device-verified CSOT 2026-12-29), plus `v4l2loopback` load/modprobe/WirePlumber hide configs |
-| `elish-camera` | `packages/local/elish-camera` | `1.0.0-2` GTK4/Libadwaita + native `libcamera` 13 MP/8 MP touch camera app with EXIF and flash |
+| `elish-camera` | `packages/local/elish-camera` | `1.0.0-3` GTK4/Libadwaita + native `libcamera` 13 MP/8 MP touch camera app with EXIF and flash, plus `elish-cam-vid` destructor fix and `elish-camera-af.json` |
 | `elish-system-tweaks` | `packages/local/elish-system-tweaks` | `1.0.0-3` `elish-autorotate` service/script (DPMS + SLPI batching + lock-stop), `elish-pcie-aspm.conf` (`powersupersave`), BLE low-latency defaults, and zero-conflict `/usr/local/share/glycin-loaders/2+/conf.d/glycin-jxl.conf` `glycin-jxl` CPU 0 / `nice -n 10` guard (B-228; device-verified CSOT 2026-12-29) |
+| `gnome-control-center` | `packages/local/gnome-control-center` | `51.2.1-7` default local Settings rebuild (Wi-Fi hotspot/USB-net/SMB toggles + credential edit, `ap0` filter, Power charge-control group, hidden Printers & standalone charge icon, quick-tiles/USB-notify and fingerprint/password panels, `malcontent` backend dependency) plus `elish-set-password` and sudoers |
+| `gnome-keybindings` | `packages/local/gnome-control-center` | `51.2.1-7` keybindings sub-package built from the same local `gnome-control-center` source |
 | `mesa-turnip-git` | `packages/local/mesa-turnip-git` | opt-in Turnip snapshot; `provides=('vulkan-freedreno')`, `conflicts=('vulkan-freedreno')` ([gpu-turnip.md](gpu-turnip.md)) |
 
 `mesa-turnip-git` carries `.opt-in`: the default image still ships the
@@ -55,14 +57,14 @@ installs the normalized filename (B-216).
   or desktop entry invalidates the cached package.
 - A package in `[elish]` must use `arch=('aarch64')` so its asset name
   (`-aarch64.pkg.tar.zst`) matches workflow globs and publication checks. Keep
-  the default local list (16 packages: `libssc`, `iio-sensor-proxy`, `libgtop`,
+  the default local list (17 package directories: `libssc`, `iio-sensor-proxy`, `libgtop`,
   `elish-charge-control`, `qsee-supplicant`, `libfprint`,
   `elish-speaker-compressor`, `pipewire-pulse`, `wireplumber`, `libpulse`,
   `elish-airoha-gnss`, `elish-display-color`, `libcamera`,
-  `elish-camera-bridge`, `elish-camera`, `elish-system-tweaks`),
+  `elish-camera-bridge`, `elish-camera`, `elish-system-tweaks`, `gnome-control-center`),
   the rootfs inventory in `scripts/build-rootfs.sh`,
   `.github/workflows/publish-pacman.yml` (`LOCAL_PKGS`/`ALL_PKGS`, path maps,
-  reuse lists and the twenty-one-package database check),
+  reuse lists and the twenty-three-package database check),
   `.github/workflows/build-full-image.yml`, tests and docs in sync when adding
   or removing a package.
 - `elish-charge-control` deliberately keeps its former overlay paths
@@ -85,7 +87,7 @@ installs the normalized filename (B-216).
 | `elish.db.tar.gz` | package database (real file) |
 | `elish.files.tar.gz` | file-list database (real file) |
 | `elish.db`, `elish.files` | symlinks to the real databases, created by `repo-add` |
-| `*.pkg.tar.zst` | the twenty-one published packages |
+| `*.pkg.tar.zst` | the twenty-three published packages |
 | `*.pkg.tar.zst.sig` | detached package signatures (signed or verified during publish) |
 | `elish.db.tar.gz.sig`, `elish.files.tar.gz.sig` | database signatures from `repo-add -s` |
 | `elish.db.sig`, `elish.files.sig` | symlinks to the real database signatures when signed |
@@ -383,7 +385,7 @@ plus `scripts/make-aarch64-chroot.sh`, `scripts/build-kernel-pkg.sh`,
 `scripts/build-local-pkgs.sh` and `scripts/check-package-quality.sh`
 (`--require-namcap`). The workflow then runs `publish-pacman-repo.sh` with
 `--sign-key`, `--require-signed` and (when the passphrase secret is set)
-`--gpg-passphrase-file`, verifies all package entries in `elish.db.tar.gz` (seven in the original publication; twenty-one in the current set)
+`--gpg-passphrase-file`, verifies all package entries in `elish.db.tar.gz` (seven in the original publication; twenty-three in the current set)
 and verifies every package and database/files signature with `gpg --batch
 --status-fd 1 --verify`, requiring a `VALIDSIG` fingerprint matching
 `ELISH_GPG_KEY_FPR`. It uploads a 90-day rollback artifact
@@ -476,7 +478,9 @@ and the rerun is pending.
 
 The repository set subsequently expanded to twenty-one packages (adding
 `elish-display-color`, `libcamera`, `libcamera-ipa`, `elish-camera-bridge`,
-`elish-camera` and `elish-system-tweaks`). Commit `a561b29` (2026-12-29) passed
+`elish-camera` and `elish-system-tweaks`). On 2026-12-30 the set grew to
+twenty-three packages with default `gnome-control-center` and its
+`gnome-keybindings` split package. Commit `a561b29` (2026-12-29) passed
 all three workflows: `ci` (`52511049912`), `publish-pacman` (`52511049869`,
 `pacman-latest` `generated_utc=20261229`, `signed=yes`, 21 signed packages /
 51 assets, incl. `linux-elish`/`linux-elish-headers 7.3.8-29`,

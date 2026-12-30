@@ -1,0 +1,757 @@
+#!/usr/bin/env python3
+"""elish-powerkey-screen: reliable power-key screen off/lock + guaranteed wake (no suspend).
+
+Xiaomi Pad 5 Pro (elish), Arch Linux ARM, GNOME Wayland.
+
+Design invariants:
+- NEVER EVIOCGRAB the physical power key. pm8941_pwrkey is opened read-only and only
+  observed, so Mutter/libinput still receives every KEY_POWER and performs its native
+  DPMS wake + compositor idle reset. logind (HandlePowerKey=ignore) and gsd-media-keys
+  (power-button-action='nothing') never suspend or power off from KEY_POWER.
+- Every decision uses LIVE sysfs + uncached Mutter PowerSaveMode reads (no DPMS cache).
+- Waking is IDEMPOTENT and unconditional: bl_power=0, non-zero brightness, Mutter
+  PowerSaveMode=0 (always asserted, never skipped because of a cached value), and
+  ScreenSaver.SetActive(false) only when the session is NOT locked. When locked, the
+  GNOME lock shield is deliberately kept visible for fingerprint/password unlock.
+- Short-press OFF requires a positively confirmed lit state that has been stable for
+  at least --off-cooldown seconds since any wake (including native Mutter key wake).
+  Any ambiguous / uncertain / dark state always takes the idempotent turn_on branch,
+  so extra presses can never turn a waking screen back off.
+- Post-wake verification is one short-lived bounded worker per wake transition only:
+  <=3 fixed-interval (0.15s) PowerSaveMode checks, set_dpms(0) only when DPMS > 0, NEVER
+  writes brightness or bl_power in the worker, and exits as soon as DPMS==0. Steady
+  state performs ZERO sysfs writes and ZERO D-Bus calls. Use ELISH_BACKLIGHT_DIR and
+  ELISH_DRM_DPMS_PATH (or --backlight-dir/--drm-dpms-path) for mock sysfs testing.
+- Short press duration is computed from kernel input_event timestamps (not userspace
+  read scheduling time), and switch bounce is debounced.
+- Pure Python 3 standard library; socket commands: ping/status/toggle/on/off/wake.
+"""
+import argparse
+import glob
+import json
+import os
+import select
+import signal
+import socket
+import struct
+import subprocess
+import threading
+import time
+
+EV_KEY = 0x01
+KEY_POWER = 116
+INPUT_EVENT_FMT = "qqHHi"  # aarch64 struct input_event: timeval(qq) + type(H) + code(H) + value(i)
+INPUT_EVENT_SIZE = struct.calcsize(INPUT_EVENT_FMT)
+
+SESSION_UID = os.environ.get("ELISH_SESSION_USER", "elish")
+import pwd as _pwd
+SESSION_UID_NUM = _pwd.getpwnam(SESSION_UID).pw_uid
+XDG_ENV = [
+    f"XDG_RUNTIME_DIR=/run/user/{SESSION_UID_NUM}",
+    f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{SESSION_UID_NUM}/bus",
+    "WAYLAND_DISPLAY=wayland-0",
+    "DISPLAY=:0",
+]
+
+
+def log(msg):
+    print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+
+
+def read_int(path, default=-1):
+    try:
+        with open(path, "r") as f:
+            return int(f.read().strip())
+    except Exception:
+        return default
+
+
+def write_int(path, val):
+    with open(path, "w") as f:
+        f.write(str(int(val)))
+
+
+def read_text(path, default=""):
+    try:
+        with open(path, "r") as f:
+            return f.read().strip()
+    except Exception:
+        return default
+
+
+def session_cmd(cmd, timeout=1.5):
+    full = [
+        "/usr/bin/setpriv",
+        f"--reuid={SESSION_UID_NUM}",
+        f"--regid={SESSION_UID_NUM}",
+        "--clear-groups",
+        "env",
+    ] + XDG_ENV + cmd
+    try:
+        r = subprocess.run(full, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+    except Exception as e:
+        return -1, str(e)
+
+
+class PowerKeyDaemon:
+    def __init__(self, args):
+        self.phys_name = args.device_name
+        self.test_name = args.test_device_name
+        self.long_press_sec = args.long_press_sec
+        self.lock_on_off = args.lock_on_off
+        self.off_cooldown_sec = args.off_cooldown
+        self.state_dir = args.state_dir
+        os.makedirs(self.state_dir, mode=0o755, exist_ok=True)
+        self.state_path = os.path.join(self.state_dir, "state.json")
+        self.sock_path = os.path.join(self.state_dir, "ctl.sock")
+        self.sysfs_writes = 0
+        self.dbus_calls = 0
+
+        # Prefer elish's ktz8866 backlight controller, fallback to any bl_power node.
+        # ELISH_BACKLIGHT_DIR / --backlight-dir overrides for mock-sysfs testing.
+        override_bl = getattr(args, "backlight_dir", None) or os.environ.get("ELISH_BACKLIGHT_DIR")
+        if override_bl:
+            chosen = override_bl
+            if not os.path.exists(chosen + "/bl_power"):
+                raise RuntimeError(f"backlight dir has no bl_power: {chosen}")
+        else:
+            candidates = sorted(glob.glob("/sys/class/backlight/*"))
+            chosen = None
+            for c in candidates:
+                if os.path.basename(c) == "ktz8866-backlight" and os.path.exists(c + "/bl_power"):
+                    chosen = c
+                    break
+            if chosen is None:
+                for c in candidates:
+                    if os.path.exists(c + "/bl_power"):
+                        chosen = c
+                        break
+            if chosen is None:
+                raise RuntimeError("no sysfs backlight with bl_power found")
+        self.bl_dir = chosen
+        self.bl_power_path = chosen + "/bl_power"
+        self.bright_path = chosen + "/brightness"
+        self.actual_bright_path = chosen + "/actual_brightness"
+        self.max_bright = read_int(chosen + "/max_brightness", 2047)
+
+        override_drm = getattr(args, "drm_dpms_path", None) or os.environ.get("ELISH_DRM_DPMS_PATH")
+        self.drm_dpms_path = override_drm if override_drm else self._find_drm_dpms()
+        self._drm_fixed = bool(override_drm)
+
+        cur_br = read_int(self.bright_path, 0)
+        st = self.load_state()
+        saved = st.get("saved_brightness", 628)
+        if not isinstance(saved, int) or saved <= 0:
+            saved = 628
+        self.saved_brightness = cur_br if cur_br > 0 else min(saved, self.max_bright)
+
+        now = time.monotonic()
+        self.fds = {}  # fd -> {name, path, press_tv}
+        self.running = True
+        self.server = None
+        self.last_off_ts = 0.0
+        self.last_any_wake_ts = now
+        self.last_dark_ts = now
+        self.last_key_action_ts = 0.0
+        self._last_bg_ts = 0.0
+        self._prev_dark = self._sysfs_dark()
+        self._wake_gen = 0
+        self._wake_checks = []  # kept empty; timed checks run in non-blocking worker thread
+        self.gen_lock = threading.Lock()
+        self.state_lock = threading.Lock()
+        self._cached_sid = None
+        self._sid_ts = 0.0
+
+    def _find_drm_dpms(self):
+        # Prefer connected DSI panel connector, exclude writeback connectors.
+        paths = sorted(glob.glob("/sys/class/drm/card*-DSI-*/dpms"))
+        for p in paths:
+            d = os.path.dirname(p)
+            if read_text(d + "/status") == "connected":
+                return p
+        for p in sorted(glob.glob("/sys/class/drm/card*-*/dpms")):
+            d = os.path.dirname(p)
+            name = os.path.basename(d)
+            if "Writeback" not in name and read_text(d + "/status") == "connected":
+                return p
+        return paths[0] if paths else None
+
+    def dsi_dpms(self):
+        if self._drm_fixed:
+            return read_text(self.drm_dpms_path, "Unknown") if self.drm_dpms_path else "Unknown"
+        if self.drm_dpms_path is None:
+            self.drm_dpms_path = self._find_drm_dpms()
+        val = read_text(self.drm_dpms_path, "Unknown") if self.drm_dpms_path else "Unknown"
+        if val in ("", "Unknown") and self.drm_dpms_path is not None:
+            p = self._find_drm_dpms()
+            if p:
+                self.drm_dpms_path = p
+                val = read_text(p, "Unknown")
+        return val
+
+    def _sysfs_dark(self):
+        return (
+            read_int(self.bl_power_path, 1) != 0
+            or read_int(self.bright_path, 0) <= 0
+            or self.dsi_dpms() != "On"
+        )
+
+    def load_state(self):
+        try:
+            with open(self.state_path, "r") as f:
+                obj = json.load(f)
+                return obj if isinstance(obj, dict) else {}
+        except Exception:
+            return {}
+
+    def save_state(self, **kw):
+        with self.state_lock:
+            st = self.load_state()
+            st.update(kw)
+            st["updated"] = time.time()
+            tmp = self.state_path + ".tmp"
+            try:
+                with open(tmp, "w") as f:
+                    json.dump(st, f)
+                os.replace(tmp, self.state_path)
+            except Exception as e:
+                log(f"state save warning: {e}")
+            return st
+
+    def get_dpms(self):
+        self.dbus_calls += 1
+        # Uncached by design: stale DPMS caused turn_on to skip waking an Off panel.
+        rc, out = session_cmd([
+            "busctl", "--user", "--timeout=1", "call", "org.gnome.Mutter.DisplayConfig",
+            "/org/gnome/Mutter/DisplayConfig", "org.freedesktop.DBus.Properties",
+            "Get", "ss", "org.gnome.Mutter.DisplayConfig", "PowerSaveMode",
+        ], timeout=1.3)
+        if rc == 0 and out:
+            try:
+                return int(out.split()[-1])
+            except (ValueError, IndexError):
+                pass
+        return -1
+
+    def set_dpms(self, val):
+        self.dbus_calls += 1
+        rc, out = session_cmd([
+            "busctl", "--user", "--timeout=1", "call", "org.gnome.Mutter.DisplayConfig",
+            "/org/gnome/Mutter/DisplayConfig", "org.freedesktop.DBus.Properties",
+            "Set", "ssv", "org.gnome.Mutter.DisplayConfig", "PowerSaveMode", "i", str(int(val)),
+        ], timeout=1.3)
+        if rc != 0:
+            log(f"set_dpms({val}) failed rc={rc}: {out[:160]}")
+        return rc == 0
+
+    def screensaver_active(self):
+        rc, out = session_cmd([
+            "gdbus", "call", "--session", "--dest", "org.gnome.ScreenSaver",
+            "--object-path", "/org/gnome/ScreenSaver",
+            "--method", "org.gnome.ScreenSaver.GetActive",
+        ], timeout=1.3)
+        return rc == 0 and "true" in out
+
+    def screensaver_deactivate(self):
+        session_cmd([
+            "gdbus", "call", "--session", "--dest", "org.gnome.ScreenSaver",
+            "--object-path", "/org/gnome/ScreenSaver",
+            "--method", "org.gnome.ScreenSaver.SetActive", "false",
+        ], timeout=1.3)
+
+    def session_id(self):
+        now = time.monotonic()
+        if self._cached_sid and now - self._sid_ts < 30.0:
+            return self._cached_sid
+        try:
+            r = subprocess.run(
+                ["loginctl", "show-user", SESSION_UID, "-p", "Display", "--value"],
+                capture_output=True, text=True, timeout=1.0,
+            )
+            sid = r.stdout.strip()
+            if r.returncode == 0 and sid.isdigit():
+                self._cached_sid = sid
+                self._sid_ts = now
+                return sid
+        except Exception:
+            pass
+        return self._cached_sid or "1"
+
+    def is_locked(self):
+        try:
+            sid = self.session_id()
+            r = subprocess.run(
+                ["loginctl", "show-session", sid, "-p", "LockedHint", "--value"],
+                capture_output=True, text=True, timeout=1.0,
+            )
+            return r.returncode == 0 and r.stdout.strip() == "yes"
+        except Exception:
+            return False
+
+    def lock_session(self):
+        sid = self.session_id()
+        t0 = time.monotonic()
+        try:
+            r = subprocess.run(
+                ["loginctl", "lock-session", sid],
+                capture_output=True, text=True, timeout=2.0,
+            )
+            dt_ms = (time.monotonic() - t0) * 1000.0
+            log(f"lock_session: loginctl lock-session {sid} rc={r.returncode} in {dt_ms:.1f}ms")
+            return r.returncode == 0
+        except Exception as e:
+            log(f"lock_session: failed: {e}")
+            return False
+
+    def brief_state(self, include_dpms=True):
+        s = {
+            "bl_power": read_int(self.bl_power_path, -1),
+            "brightness": read_int(self.bright_path, -1),
+            "actual_brightness": read_int(self.actual_bright_path, -1),
+            "drm_dpms": self.dsi_dpms(),
+        }
+        if include_dpms:
+            s["dpms"] = self.get_dpms()
+        return s
+
+    def is_lit(self):
+        if read_int(self.bl_power_path, 1) != 0:
+            return False
+        if read_int(self.bright_path, 0) <= 0 or read_int(self.actual_bright_path, 0) <= 0:
+            return False
+        if self.dsi_dpms() != "On":
+            return False
+        return self.get_dpms() == 0
+
+    def can_turn_off(self, press_was_dark=False):
+        now = time.monotonic()
+        if press_was_dark:
+            return False, "screen was dark at key-down (latched)"
+        since_wake = now - max(self.last_any_wake_ts, self.last_dark_ts)
+        if since_wake < self.off_cooldown_sec:
+            return False, f"post-wake/dark cooldown ({since_wake:.2f}s < {self.off_cooldown_sec:.2f}s)"
+        if now - self.last_off_ts < 0.5:
+            return False, "off guard (<0.5s since turn_off)"
+        if read_int(self.bl_power_path, 1) != 0:
+            return False, f"bl_power={read_int(self.bl_power_path, -1)} not 0"
+        if read_int(self.bright_path, 0) <= 0 or read_int(self.actual_bright_path, 0) <= 0:
+            return False, "brightness/actual_brightness is zero"
+        if self.dsi_dpms() != "On":
+            return False, f"drm dpms={self.dsi_dpms()} not On"
+        dpms = self.get_dpms()
+        if dpms != 0:
+            return False, f"live Mutter PowerSaveMode={dpms} not 0"
+        return True, "confirmed lit and stable"
+
+    def _bl_write(self, path, val):
+        self.sysfs_writes += 1
+        write_int(path, val)
+
+    def _ensure_backlight_on_once(self):
+        # Only write brightness when it is <= 0, restoring saved target (never clobber user brightness).
+        br = read_int(self.bright_path, 0)
+        if br <= 0:
+            target = min(max(1, self.saved_brightness), self.max_bright)
+            self._bl_write(self.bright_path, target)
+        if read_int(self.bl_power_path, 1) != 0:
+            self._bl_write(self.bl_power_path, 0)
+
+    def turn_on(self, reason="key", force_dpms_check=False):
+        # Critical path: pure sysfs only on transition; NEVER rewrites bl_power when already 0
+        # and brightness already > 0. A single bounded DPMS worker is spawned per wake event.
+        with self.gen_lock:
+            t0 = time.monotonic()
+            self._wake_gen += 1
+            gen = self._wake_gen
+            bl_before = read_int(self.bl_power_path, 0)
+            cur_br = read_int(self.bright_path, 0)
+            if cur_br > 0:
+                self.saved_brightness = cur_br
+            was_dark = (bl_before != 0) or (cur_br <= 0)
+            if was_dark:
+                self._ensure_backlight_on_once()
+                rb = read_int(self.bl_power_path, -1)
+                if rb != 0:
+                    time.sleep(0.008)
+                    self._ensure_backlight_on_once()
+                    rb = read_int(self.bl_power_path, -1)
+            else:
+                rb = bl_before
+            now = time.monotonic()
+            self.last_any_wake_ts = now
+            self._prev_dark = self._sysfs_dark()
+            ms = (time.monotonic() - t0) * 1000.0
+        need_worker = (was_dark or force_dpms_check) and self.running
+        if need_worker:
+            threading.Thread(target=self._wake_worker, args=(gen, reason), daemon=True).start()
+        log(f"turn_on({reason}): bl_before={bl_before} bl_power readback={rb} in {ms:.2f}ms, bounded DPMS worker={need_worker} gen={gen}")
+        return rb == 0
+
+    def _gen_current(self, gen):
+        with self.gen_lock:
+            return self._wake_gen == gen
+
+    def _wake_worker(self, gen, reason):
+        # Strictly bounded: <=3 fixed-interval (0.15s) checks, set_dpms(0) ONLY when DPMS != 0
+        # (and read succeeded). Zero backlight sysfs writes; exits immediately once DPMS==0.
+        t_start = time.monotonic()
+        set_calls = 0
+        try:
+            dpms = -1
+            for attempt in range(3):
+                if not self.running or not self._gen_current(gen):
+                    return
+                dpms = self.get_dpms()
+                if dpms == 0:
+                    break
+                if dpms > 0 and self._gen_current(gen):
+                    if self.set_dpms(0):
+                        set_calls += 1
+                    time.sleep(0.15)
+                elif attempt < 2:
+                    time.sleep(0.15)
+            if not self._gen_current(gen):
+                return
+            bl_f = read_int(self.bl_power_path, -1)
+            br_f = read_int(self.bright_path, -1)
+            abr_f = read_int(self.actual_bright_path, -1)
+            dpms_f = self.get_dpms() if dpms != 0 else dpms
+            dsi_f = self.dsi_dpms()
+            ok = (bl_f == 0 and br_f > 0 and abr_f > 0 and dpms_f == 0 and dsi_f == "On")
+            total_ms = (time.monotonic() - t_start) * 1000.0
+            self.save_state(
+                screen_on=ok, manual_off=False, saved_brightness=self.saved_brightness,
+                last_wake_worker_ms=round(total_ms, 1),
+            )
+            log(
+                f"turn_on worker verify({reason}) gen={gen}: ok={ok} bl={bl_f} br={br_f} abr={abr_f} "
+                f"dpms={dpms_f} drm_dpms={dsi_f} set_dpms_calls={set_calls} worker_total_ms={total_ms:.1f}"
+            )
+        except Exception as e:
+            log(f"turn_on worker gen={gen} exception: {e}")
+
+    def turn_off(self, reason="key"):
+        t0 = time.monotonic()
+        with self.gen_lock:
+            self._wake_gen += 1
+            self._wake_checks = []
+
+        cur_br = read_int(self.bright_path, 0)
+        if cur_br > 0:
+            self.saved_brightness = cur_br
+
+        # Instant backlight off first, then lock. Deliberately do NOT call blocking
+        # set_dpms(3) here: synchronous PowerSaveMode=3 takes ~350ms in Mutter and blocks
+        # input processing. bl_power=4 blanks immediately while Mutter's lock shield
+        # handles its own DPMS schedule; turn_on always asserts PowerSaveMode=0 anyway.
+        self._bl_write(self.bl_power_path, 4)
+        rb = read_int(self.bl_power_path, -1)
+        locked = None
+        if self.lock_on_off:
+            locked = self.lock_session()
+
+        now = time.monotonic()
+        self.last_off_ts = now
+        self.last_dark_ts = now
+        self._prev_dark = True
+        bl_rb = read_int(self.bl_power_path, -1)
+        self.save_state(
+            screen_on=False,
+            manual_off=True,
+            saved_brightness=self.saved_brightness,
+            locked=locked,
+        )
+        ms = (time.monotonic() - t0) * 1000.0
+        log(
+            f"turn_off({reason}): bl_power={bl_rb} ms={ms:.1f} "
+            f"lock_ok={locked} br={read_int(self.bright_path, -1)}"
+        )
+        return bl_rb == 4
+
+    def handle_short_press(self, source, dur=None, press_was_dark=False):
+        t0 = time.monotonic()
+        before = self.brief_state(include_dpms=True)
+        locked = self.is_locked()
+        allow_off, why = self.can_turn_off(press_was_dark=press_was_dark)
+        action = "off" if allow_off else "on"
+        if allow_off:
+            self.turn_off(reason=source)
+        else:
+            self.turn_on(reason=source)
+        after = self.brief_state(include_dpms=True)
+        total_ms = (time.monotonic() - t0) * 1000.0
+        dur_s = f"{dur:.3f}s" if dur is not None else "n/a"
+        log(
+            f"short_press source={source} dur={dur_s} before={json.dumps(before, sort_keys=True)} "
+            f"locked={locked} dark_at_down={press_was_dark} decision={action} ({why}) after={json.dumps(after, sort_keys=True)} "
+            f"action_total_ms={total_ms:.1f}"
+        )
+        return action
+
+    def background_tick(self, now):
+        if now - self._last_bg_ts >= 0.08:
+            self._last_bg_ts = now
+            dark = self._sysfs_dark()
+            if dark:
+                self.last_dark_ts = now
+            if self._prev_dark and not dark:
+                # External/native wake (e.g. Mutter handled ungrabbed KEY_POWER itself).
+                self.last_any_wake_ts = now
+                log("observed dark->lit transition from outside daemon; refreshing wake cooldown")
+            elif not self._prev_dark and dark:
+                log("observed lit->dark transition from outside daemon; syncing live state")
+                self.save_state(screen_on=False)
+            self._prev_dark = dark
+
+    def status(self):
+        st = self.brief_state(include_dpms=True)
+        on = (
+            st["bl_power"] == 0
+            and st["brightness"] > 0
+            and st["actual_brightness"] > 0
+            and st["dpms"] == 0
+            and st["drm_dpms"] == "On"
+        )
+        return {
+            "ok": True,
+            "screen_on": on,
+            "bl_power": st["bl_power"],
+            "brightness": st["brightness"],
+            "actual_brightness": st["actual_brightness"],
+            "dpms": st["dpms"],
+            "drm_dpms": st["drm_dpms"],
+            "lock_on_off": self.lock_on_off,
+            "locked": self.is_locked(),
+            "devices": sorted({v["name"] for v in self.fds.values()}),
+            "phys_grabbed": False,
+            "sysfs_writes": self.sysfs_writes,
+            "dbus_calls": self.dbus_calls,
+        }
+
+    def find_event_node(self, target_name):
+        for name_path in sorted(glob.glob("/sys/class/input/event*/device/name")):
+            try:
+                with open(name_path) as f:
+                    if f.read().strip() == target_name:
+                        ev_dir = os.path.basename(os.path.dirname(os.path.dirname(name_path)))
+                        return "/dev/input/" + ev_dir
+            except OSError:
+                continue
+        return None
+
+    def open_devices(self):
+        wanted = [self.phys_name]
+        if self.test_name:
+            wanted.append(self.test_name)
+        open_paths = {v["path"] for v in self.fds.values()}
+        for name in wanted:
+            path = self.find_event_node(name)
+            if not path or path in open_paths:
+                continue
+            try:
+                # Read-only, non-blocking, NEVER EVIOCGRAB: kernel keeps broadcasting
+                # physical KEY_POWER to Mutter/libinput and logind as usual.
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                self.fds[fd] = {"name": name, "path": path, "press_tv": None, "press_was_dark": False, "woken_on_down": False}
+                open_paths.add(path)
+                log(f"opened {name} at {path} (listen-only, exclusive_grab=False)")
+            except OSError as e:
+                log(f"failed to open {path}: {e}")
+
+    def handle_input_fd(self, fd):
+        rec = self.fds.get(fd)
+        if not rec:
+            return
+        while True:
+            try:
+                data = os.read(fd, INPUT_EVENT_SIZE * 64)
+            except BlockingIOError:
+                break
+            except OSError as e:
+                log(f"device {rec['name']} read stopped ({e}), closing fd for rescan")
+                self.close_fd(fd)
+                return
+            if not data:
+                break
+            n = len(data) // INPUT_EVENT_SIZE
+            for i in range(n):
+                sec, usec, typ, code, val = struct.unpack_from(
+                    INPUT_EVENT_FMT, data, i * INPUT_EVENT_SIZE
+                )
+                if typ != EV_KEY or code != KEY_POWER:
+                    continue
+                if val == 1:
+                    if rec["press_tv"] is None:
+                        rec["press_tv"] = (sec, usec)
+                        # Latch dark/light at key-down using pure sysfs (<0.1ms, no subprocess)
+                        # BEFORE Mutter's native KEY_POWER wake can flip DPMS/bl_power.
+                        rec["press_was_dark"] = self._sysfs_dark()
+                        if rec["press_was_dark"]:
+                            # Wake immediately on KEY_PRESS when dark: user sees light
+                            # without waiting for release; idempotent even if long-pressed.
+                            log(f"KEY_POWER down on dark screen on {rec['name']} -> immediate wake")
+                            self.turn_on(reason=f"keydown-wake:{rec['name']}")
+                            rec["woken_on_down"] = True
+                elif val == 2:
+                    continue  # autorepeat never extends or resets short-press duration
+                elif val == 0:
+                    pts = rec["press_tv"]
+                    rec["press_tv"] = None
+                    if pts is None:
+                        log(f"KEY_POWER release without matching down on {rec['name']} -> ignored")
+                        continue
+                    dur = max(0.0, (sec - pts[0]) + (usec - pts[1]) / 1e6)
+                    now = time.monotonic()
+                    if now - self.last_key_action_ts < 0.15:
+                        log(f"KEY_POWER on {rec['name']} debounced (<150ms since last action)")
+                        continue
+                    self.last_key_action_ts = now
+                    woken_on_down = rec.get("woken_on_down", False)
+                    rec["woken_on_down"] = False
+                    if woken_on_down:
+                        # Already woke at key-down. Pure sysfs check only on main thread
+                        # (Mutter PowerSaveMode is verified asynchronously by worker thread).
+                        if self._sysfs_dark():
+                            log(f"KEY_POWER release on {rec['name']} still dark (dur={dur:.3f}s) -> re-assert wake")
+                            self.turn_on(reason="release-confirm-on")
+                        else:
+                            log(f"KEY_POWER release on {rec['name']} after keydown-wake (dur={dur:.3f}s) -> lit confirmed")
+                    elif dur <= self.long_press_sec:
+                        log(f"KEY_POWER short press on {rec['name']} (kernel_dur={dur:.3f}s, dark_at_down={rec['press_was_dark']})")
+                        self.handle_short_press(rec["name"], dur=dur, press_was_dark=rec["press_was_dark"])
+                    else:
+                        if self._sysfs_dark():
+                            log(f"KEY_POWER long press ({dur:.3f}s) while dark -> rescue wake")
+                            self.turn_on(reason="long-press-rescue")
+                        else:
+                            log(f"KEY_POWER long press on lit screen ({dur:.3f}s > {self.long_press_sec}s) -> ignored")
+
+    def close_fd(self, fd):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        self.fds.pop(fd, None)
+
+    def handle_client(self, conn):
+        conn.settimeout(1.0)
+        try:
+            data = b""
+            while len(data) < 256 and b"\n" not in data:
+                chunk = conn.recv(256)
+                if not chunk:
+                    break
+                data += chunk
+            cmd = data.decode("utf-8", "replace").strip().split()[0] if data.strip() else "status"
+            if cmd == "ping":
+                resp = {"ok": True, "service": "elish-powerkey-screen"}
+            elif cmd == "status":
+                resp = self.status()
+            elif cmd == "toggle":
+                self.handle_short_press("socket-toggle")
+                resp = self.status()
+            elif cmd == "off":
+                self.turn_off(reason="socket-off")
+                resp = self.status()
+            elif cmd in ("on", "wake"):
+                self.turn_on(reason=f"socket-{cmd}", force_dpms_check=True)
+                resp = self.status()
+            else:
+                resp = {"ok": False, "error": f"unknown command {cmd}"}
+            conn.sendall((json.dumps(resp) + "\n").encode())
+        except Exception as e:
+            try:
+                conn.sendall((json.dumps({"ok": False, "error": str(e)}) + "\n").encode())
+            except Exception:
+                pass
+        finally:
+            conn.close()
+
+    def serve(self):
+        if os.path.exists(self.sock_path):
+            os.unlink(self.sock_path)
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.bind(self.sock_path)
+        os.chmod(self.sock_path, 0o666)
+        self.server.listen(8)
+        self.server.setblocking(False)
+
+        if read_int(self.bl_power_path, 0) != 0:
+            log("startup: bl_power was non-zero, restoring lit panel")
+            self.turn_on(reason="startup")
+
+        def on_sig(signum, _frame):
+            log(f"received signal {signum}, stopping")
+            self.running = False
+
+        signal.signal(signal.SIGTERM, on_sig)
+        signal.signal(signal.SIGINT, on_sig)
+        self.open_devices()
+        last_scan = time.monotonic()
+        log(
+            f"serving on {self.sock_path}, backlight={self.bl_dir}, "
+            f"listen-only(no EVIOCGRAB), lock_on_off={self.lock_on_off}, off_cooldown={self.off_cooldown_sec}s"
+        )
+
+        try:
+            while self.running:
+                now = time.monotonic()
+                timeout = min(0.2, max(0.02, 1.0 - (now - last_scan)))
+                if self._wake_checks:
+                    next_due = min(d for d, _ in self._wake_checks)
+                    timeout = max(0.005, min(timeout, next_due - now))
+                read_list = list(self.fds.keys()) + [self.server.fileno()]
+                try:
+                    rlist, _, _ = select.select(read_list, [], [], timeout)
+                except InterruptedError:
+                    continue
+                srv_fd = self.server.fileno() if self.server else -1
+                for fd in rlist:
+                    if fd == srv_fd:
+                        try:
+                            conn, _ = self.server.accept()
+                            self.handle_client(conn)
+                        except OSError:
+                            pass
+                    else:
+                        self.handle_input_fd(fd)
+                now = time.monotonic()
+                self.background_tick(now)
+                if now - last_scan >= 1.0:
+                    last_scan = now
+                    self.open_devices()
+        finally:
+            for fd in list(self.fds.keys()):
+                self.close_fd(fd)
+            if self.server:
+                self.server.close()
+            if os.path.exists(self.sock_path):
+                os.unlink(self.sock_path)
+            if read_int(self.bl_power_path, 0) != 0:
+                log("exit: restoring bl_power=0 so panel is not left dark")
+                self.turn_on(reason="exit-safety")
+            log("stopped cleanly (no exclusive grabs held)")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Non-grabbing power-key screen lock+wake daemon (no suspend)")
+    ap.add_argument("--device-name", default="pm8941_pwrkey")
+    ap.add_argument("--test-device-name", default="elish-powerkey-test",
+                    help="Also listen (never grabbed) to uinput test devices with this exact name")
+    ap.add_argument("--long-press-sec", type=float, default=1.5)
+    ap.add_argument("--lock-on-off", action=argparse.BooleanOptionalAction, default=True,
+                    help="Lock session via loginctl lock-session on manual screen-off (default: true)")
+    ap.add_argument("--off-cooldown", type=float, default=1.2,
+                    help="Minimum seconds after any wake before a short press is allowed to turn screen off")
+    ap.add_argument("--state-dir", default="/run/elish-powerkey")
+    ap.add_argument("--backlight-dir", default=os.environ.get("ELISH_BACKLIGHT_DIR"),
+                    help="Override /sys/class/backlight/<dev> directory (for mock sysfs tests)")
+    ap.add_argument("--drm-dpms-path", default=os.environ.get("ELISH_DRM_DPMS_PATH"),
+                    help="Override DRM connector dpms status file (for mock sysfs tests)")
+    args = ap.parse_args()
+    PowerKeyDaemon(args).serve()
+
+
+if __name__ == "__main__":
+    main()

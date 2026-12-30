@@ -1,0 +1,8 @@
+{
+  "uuid": "elish-refresh-toggle@elish",
+  "name": "刷新率切换 (Refresh Rate Toggle)",
+  "description": "Quick Settings toggle for DSI-1 60/120 Hz via elish-refresh-rate; shows current refresh rate.",
+  "shell-version": [
+    "51"
+  ]
+}

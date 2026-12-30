@@ -249,7 +249,9 @@ boot, with FPC as the default. The publication set is now thirteen packages
 (adds qsee-supplicant, libfprint, elish-speaker-compressor, pipewire-pulse,
 wireplumber, libpulse); lists, path maps and docs carry that set. The
 2026-12-21 opt-in audio addition extends the set to fifteen packages with
-`elish-speaker-dsp`.
+`elish-speaker-dsp`. The 2026-12-30 daily UX addition promotes default
+`gnome-control-center` (plus its `gnome-keybindings` split package) into the
+published set, bringing the current repository package count to twenty-three.
 
 ## D-022: kernel basis 7.3.8 and HDR helper state
 

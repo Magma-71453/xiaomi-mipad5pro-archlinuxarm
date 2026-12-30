@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""elish-os-switch-app - touch-friendly GTK4/Libadwaita UI for elish-os-switch.
+
+Runs unprivileged and calls the root backend through `sudo -n` (the elish rootfs
+already grants wheel passwordless sudo via /etc/sudoers.d/10-wheel). Never opens
+a blocking terminal and never runs any partition flash operation.
+"""
+
+import json
+import subprocess
+import sys
+import threading
+
+if "--help" in sys.argv or "-h" in sys.argv:
+    print("Usage: elish-os-switch-app\n  Open the touch-friendly dual-boot OS switcher window (Android slot _a / Linux slot _b).")
+    sys.exit(0)
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, GLib, Gtk
+
+BACKEND = "/usr/local/bin/elish-os-switch"
+
+
+class OsSwitchWindow(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="双系统切换 · OS Switcher")
+        self.set_default_size(560, 640)
+        self.busy = False
+        self._build_ui()
+        GLib.timeout_add(400, self.refresh_status)
+
+    def _build_ui(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        header = Adw.HeaderBar()
+        refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic")
+        refresh_btn.set_tooltip_text("刷新槽位状态")
+        refresh_btn.connect("clicked", lambda *_: self.refresh_status())
+        header.pack_end(refresh_btn)
+        box.append(header)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20)
+        body.set_margin_top(24)
+        body.set_margin_bottom(28)
+        body.set_margin_start(28)
+        body.set_margin_end(28)
+        body.set_vexpand(True)
+
+        self.status_label = Gtk.Label(label="正在读取槽位状态…", wrap=True)
+        self.status_label.set_css_classes(["title-3"])
+        body.append(self.status_label)
+
+        self.sub_label = Gtk.Label(label="", wrap=True)
+        self.sub_label.set_css_classes(["dim-label"])
+        body.append(self.sub_label)
+
+        self.btn_android = Gtk.Button(label="切到 Android (MIUI)  ·  a 槽")
+        self.btn_android.set_size_request(-1, 76)
+        self.btn_android.add_css_class("suggested-action")
+        self.btn_android.connect("clicked", lambda *_: self.confirm_switch("android"))
+        body.append(self.btn_android)
+
+        self.btn_linux = Gtk.Button(label="切到 Linux (Arch GNOME)  ·  b 槽")
+        self.btn_linux.set_size_request(-1, 76)
+        self.btn_linux.connect("clicked", lambda *_: self.confirm_switch("linux"))
+        body.append(self.btn_linux)
+
+        self.progress = Gtk.Label(label="", wrap=True)
+        self.progress.set_css_classes(["caption"])
+        body.append(self.progress)
+
+        note = Gtk.Label(
+            label="提示：切换只修改启动槽标记并执行硬件复位（绕开主板 PSCI 关机问题），\n"
+                  "不会写入或清空 Android / Linux 任何分区数据。请先保存并关闭正在编辑的文件。",
+            wrap=True,
+        )
+        note.set_css_classes(["caption", "dim-label"])
+        body.append(note)
+
+        box.append(body)
+        self.set_content(box)
+
+    def refresh_status(self):
+        if self.busy:
+            return False
+        self._run_bg(["status", "--json"], self._on_status_result)
+        return False
+
+    def _run_bg(self, args, callback):
+        def worker():
+            try:
+                p = subprocess.run(["sudo", "-n", BACKEND] + args, capture_output=True, text=True, timeout=40)
+                GLib.idle_add(callback, p.returncode, p.stdout, p.stderr)
+            except Exception as exc:
+                GLib.idle_add(callback, 1, "", str(exc))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_status_result(self, rc, out, err):
+        try:
+            data = json.loads(out.strip().splitlines()[-1]) if out.strip() else {}
+            active = data.get("active", "?")
+            if active == "_b":
+                os_name = "当前运行：Arch Linux (GNOME)"
+            elif active == "_a":
+                os_name = "当前运行：Android (MIUI)"
+            else:
+                os_name = "当前活动槽：%s" % active
+            self.status_label.set_label(os_name)
+            s = data.get("slots", {})
+            a_ok = "可启动" if s.get("android", {}).get("bootable") else "不可启动!"
+            l_ok = "可启动" if s.get("linux", {}).get("bootable") else "不可启动!"
+            self.sub_label.set_label("a 槽（Android）：%s      b 槽（Linux）：%s" % (a_ok, l_ok))
+            if active == "_b":
+                self.btn_android.add_css_class("suggested-action")
+                self.btn_linux.remove_css_class("suggested-action")
+            else:
+                self.btn_linux.add_css_class("suggested-action")
+                self.btn_android.remove_css_class("suggested-action")
+        except Exception:
+            self.status_label.set_label("读取状态失败")
+            self.sub_label.set_label((err or out).strip()[:200])
+        return False
+
+    def confirm_switch(self, target):
+        if self.busy:
+            return
+        name = "Android (MIUI, a 槽)" if target == "android" else "Linux (Arch GNOME, b 槽)"
+        dlg = Gtk.AlertDialog()
+        dlg.set_message("切换到 %s？" % name)
+        dlg.set_detail("平板将设置启动槽并在约 3 秒后自动硬件复位重启（无需按电源键）。请确认已保存当前工作。")
+        dlg.set_buttons(["取消", "立即切换"])
+        dlg.set_default_button(0)
+        dlg.set_cancel_button(0)
+
+        def on_choose(d, res):
+            try:
+                idx = d.choose_finish(res)
+            except Exception:
+                return
+            if idx == 1:
+                self._start_switch(target)
+
+        dlg.choose(self, None, on_choose)
+
+    def _start_switch(self, target):
+        self.busy = True
+        self.btn_android.set_sensitive(False)
+        self.btn_linux.set_sensitive(False)
+        self.progress.set_label("正在切换启动槽并调度硬件复位…")
+        self._run_bg([target], self._on_switch_started)
+
+    def _on_switch_started(self, rc, out, err):
+        if rc == 0:
+            self.progress.set_label("启动槽已验证并设置成功，平板即将复位重启。再见！\n\nSlot verified. Hardware reset in a few seconds…")
+            self.status_label.set_label("切换指令已执行")
+        else:
+            self.busy = False
+            self.btn_android.set_sensitive(True)
+            self.btn_linux.set_sensitive(True)
+            self.progress.set_label("切换失败：%s" % (err or out).strip())
+            self.refresh_status()
+        return False
+
+
+class OsSwitchApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="org.elish.OsSwitcher")
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 2, self.quit)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, self.quit)
+
+    def do_activate(self):
+        win = OsSwitchWindow(self)
+        win.present()
+
+
+if __name__ == "__main__":
+    sys.exit(OsSwitchApp().run(sys.argv))

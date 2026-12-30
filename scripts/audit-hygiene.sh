@@ -4,7 +4,8 @@
 # Fails (exit 1) when:
 #   1. build artifacts (*.img *.ko *.o *.dtb *.dtbo Image *.apk *.deb *.pkg.tar.*
 #      *.pyc) or artifact dirs (abuild/ chroot/ .src/ .output/ pkg/ .build/
-#      pmbootstrap-work/ __pycache__/) exist anywhere in the repo outside output/;
+#      pmbootstrap-work/ __pycache__/) exist anywhere in the repo outside output/
+#      (single SHA-pinned exception: packages/android/os-switch/ElisSwitch.apk);
 #   2. a file listed in output/<date>/MANIFEST.* has a wrong size/SHA256, or the
 #      MANIFEST points at a file that does not exist;
 #   3. output/<date>/FLASH-LOG exists but is malformed, empty, or records an
@@ -42,6 +43,18 @@ ARTIFACT_DIRS='abuild chroot pmbootstrap-work .src .output pkg __pycache__'
 ALLOWED_STATUS_PREFIXES=${HYGIENE_ALLOWED_STATUS:-scripts/ tests/ configs/ patches/ perf/ docs/ output/ packages/ bug.md README.md English-README.md SChinese-README.md AGENTS.md LICENSE .gitignore .github/ parted-arm64 update.sh}
 # The only repository-relative path allowed to contain ELF magic.
 ALLOWED_BINARIES=${HYGIENE_ALLOWED_BINARIES:-parted-arm64}
+# The sole prebuilt APK allowed by the artifact gate: pinned path AND pinned SHA-256.
+# Any byte change to it, or any other .apk anywhere in the repo, still fails.
+OS_SWITCH_APK_PATH="packages/android/os-switch/ElisSwitch.apk"
+OS_SWITCH_APK_SHA256="187aaedaa7c7e95b6b7ba9826a61e9c8241d3c41b0cf54483e42f878c0261745"
+# The sole prebuilt APK allowed by the artifact gate: pinned path AND pinned SHA-256.
+# Any byte change to it, or any other .apk anywhere in the repo, still fails.
+OS_SWITCH_APK_PATH="packages/android/os-switch/ElisSwitch.apk"
+OS_SWITCH_APK_SHA256="187aaedaa7c7e95b6b7ba9826a61e9c8241d3c41b0cf54483e42f878c0261745"
+# The sole prebuilt APK allowed by the artifact gate: pinned path AND pinned SHA-256.
+# Any byte change to it, or any other .apk anywhere in the repo, still fails.
+OS_SWITCH_APK_PATH="packages/android/os-switch/ElisSwitch.apk"
+OS_SWITCH_APK_SHA256="187aaedaa7c7e95b6b7ba9826a61e9c8241d3c41b0cf54483e42f878c0261745"
 # Every entry of a MANIFEST must name the partition the operator flashes it to.
 # "embedded" and "-" mean packaged inside another artifact / never flashed.
 ALLOWED_TARGETS=${HYGIENE_ALLOWED_TARGETS:-boot_b esp linux embedded -}
@@ -102,7 +115,18 @@ done
 scan_hits=$(find "$REPO_ROOT" "${FIND_EXCLUDES[@]}" -type f \( "${artifact_args[@]}" \) -print 2>/dev/null)
 if [ -n "$scan_hits" ]; then
     while IFS= read -r hit; do
-        [ -n "$hit" ] && fail "artifact file in repo: ${hit#$REPO_ROOT/}"
+        [ -n "$hit" ] || continue
+        rel_hit="${hit#$REPO_ROOT/}"
+        if [ "$rel_hit" = "$OS_SWITCH_APK_PATH" ]; then
+            got_sha=$(sha256sum "$hit" | cut -d' ' -f1)
+            if [ "$got_sha" = "$OS_SWITCH_APK_SHA256" ]; then
+                ok "whitelisted OS switcher APK sha256 verified ($OS_SWITCH_APK_PATH)"
+                continue
+            fi
+            fail "pinned OS switcher APK sha256 mismatch: $rel_hit (got $got_sha)"
+            continue
+        fi
+        fail "artifact file in repo: $rel_hit"
     done <<< "$scan_hits"
 else
     ok "no artifact files (*.img/*.ko/*.o/*.dtb/*.dtbo/Image/*.apk/*.deb/pkg.tar.*/*.pyc) outside output/"

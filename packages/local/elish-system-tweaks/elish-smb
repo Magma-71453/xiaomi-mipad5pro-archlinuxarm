@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# elish-smb — toggle native Windows SMB/Samba sharing on the Elish Pad.
+# Usage: elish-smb {start|stop|status|enable-autostart|disable-autostart}
+# Also used by gnome-control-center Wi-Fi panel "SMB 文件共享" switch (via sudo -n).
+set -u
+
+UNITS=(winbind.service nmb.service smb.service wsdd.service)
+SCRIPT_NAME="$(basename "$0")"
+
+is_active() {
+    systemctl is-active --quiet smb.service || return 1
+    systemctl is-active --quiet nmb.service || return 1
+    # Confirm TCP 445 is actually listening, not just a starting unit.
+    ss -H -ltn '( sport = :445 )' 2>/dev/null | grep -q ':445'
+}
+
+usage() {
+    echo "Usage: $SCRIPT_NAME {start|stop|status|enable-autostart|disable-autostart}" >&2
+    exit 2
+}
+
+[ $# -eq 1 ] || usage
+
+case "$1" in
+    start)
+        if [ "$(id -u)" -ne 0 ]; then
+            exec sudo -n "$0" "$@"
+        fi
+        # Start NetBIOS naming and SMB daemon, then WS-Discovery (Explorer browsing).
+        systemctl start winbind.service
+        systemctl start nmb.service smb.service
+        systemctl start wsdd.service
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if is_active; then
+                echo "active"
+                exit 0
+            fi
+            sleep 0.5
+        done
+        echo "failed"
+        exit 1
+        ;;
+    stop)
+        if [ "$(id -u)" -ne 0 ]; then
+            exec sudo -n "$0" "$@"
+        fi
+        systemctl stop wsdd.service smb.service nmb.service winbind.service
+        echo "inactive"
+        ;;
+    status)
+        if is_active; then
+            echo "active"
+            exit 0
+        else
+            echo "inactive"
+            exit 1
+        fi
+        ;;
+    enable-autostart)
+        if [ "$(id -u)" -ne 0 ]; then
+            exec sudo -n "$0" "$@"
+        fi
+        systemctl enable "${UNITS[@]}"
+        ;;
+    disable-autostart)
+        if [ "$(id -u)" -ne 0 ]; then
+            exec sudo -n "$0" "$@"
+        fi
+        systemctl disable "${UNITS[@]}"
+        ;;
+    *)
+        usage
+        ;;
+esac

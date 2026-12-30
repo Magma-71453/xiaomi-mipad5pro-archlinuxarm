@@ -1,0 +1,87 @@
+# Local build of gnome-control-center with elish daily UX adaptations (default package):
+#   - Wi-Fi panel: hotspot switch + SSID/PSK edit (elish-hotspot), USB network switch
+#     (elish-usb-net.service) and SMB file sharing switch (elish-smb); ap0 filtered out
+#   - Power panel: integrated Charging Control group (org.elish.ChargeControl1);
+#     standalone Charging Control desktop icon hidden; Printers panel hidden
+#   - System sidebar: "快捷与磁贴" (quick-tiles.json toggles + org.elish.usb-notify switches)
+#     and "指纹与密码" (native fprintd dialog, fprintd-list/delete, elish-set-password)
+#   - malcontent runtime dependency ensures the Apps panel can list applications
+pkgbase=gnome-control-center
+pkgname=(gnome-control-center gnome-keybindings)
+pkgver=51.2.1
+pkgrel=7
+pkgdesc="GNOMEs main interface (elish: hotspot, USB net, SMB sharing switches, charge control, tiles/USB notify & fingerprint/password panels)"
+url="https://apps.gnome.org/Settings/"
+license=(GPL-2.0-or-later)
+arch=(aarch64)
+depends=(
+  accountsservice bolt cairo colord-gtk4 dconf fontconfig gcr-4 gdk-pixbuf2
+  glib2 glibc gnome-bluetooth-3.0 gnome-color-manager gnome-desktop-4
+  gnome-online-accounts gnome-settings-daemon gnome-shell gnutls graphene
+  gsettings-desktop-schemas gsound gst-plugins-good gtk4 hicolor-icon-theme
+  json-glib krb5 libadwaita libcolord libcups libepoxy libgcc libgoa libgtop
+  libgudev libibus libmalcontent libmm-glib libnm libnma-gtk4 libpulse
+  libpwquality libsecret libsoup3 libwacom libx11 libxi libxml2 pango polkit
+  smbclient sound-theme-freedesktop tecla udisks2 upower wayland
+  malcontent fprintd pam elish-system-tweaks
+)
+makedepends=(
+  blueprint-compiler meson ninja glib2-devel gobject-introspection modemmanager
+)
+source=(
+  "gnome-control-center-$pkgver.tar.xz::https://download.gnome.org/sources/gnome-control-center/${pkgver%%.*}/gnome-control-center-$pkgver.tar.xz"
+  "elish-settings.patch"
+  "elish-set-password"
+  "sudoers-elish-passwd"
+)
+sha256sums=(
+    '6dab67eab50ec842ae55c797b180b853b8a8d3f0292cf4325a081fbb5b75ffc1'
+    '104d16cdcd91f93941d65f5a2a22e67d2094c7ab696cbb2f0b65314fa9c6f080'
+    'a79aaaee0cbc51fefa0d578a4d8f49bb2089c89329fb82296b370d93f54c3157'
+    '7efb5468ddb25f2b642b04749ee6dbdb333772085ab121b5f8af335faf1d2722'
+)
+options=('!strip')
+
+prepare() {
+  cd "$srcdir/$pkgbase-$pkgver"
+  patch -Np1 -i "$srcdir/elish-settings.patch"
+}
+
+build() {
+  meson setup "$srcdir/$pkgbase-$pkgver" "$srcdir/build" \
+    --prefix=/usr --libexecdir=lib --buildtype=release \
+    -Ddocumentation=false -Dlocation-services=enabled -Dmalcontent=true -Dtests=false
+  meson compile -C "$srcdir/build"
+}
+
+_pick() {
+  local p="$1" f d; shift
+  for f; do
+    d="$srcdir/$p/${f#$pkgdir/}"
+    mkdir -p "$(dirname "$d")"
+    mv "$f" "$d"
+    rmdir -p --ignore-fail-on-non-empty "$(dirname "$f")"
+  done
+}
+
+package_gnome-control-center() {
+  depends+=(gnome-keybindings)
+  groups=(gnome)
+
+  meson install -C "$srcdir/build" --no-rebuild --destdir "$pkgdir"
+
+  cd "$pkgdir"
+  _pick gkb usr/share/gettext/its/gnome-keybindings.*
+  _pick gkb usr/share/gnome-control-center/keybindings
+  _pick gkb usr/share/pkgconfig/gnome-keybindings.pc
+
+  install -Dm755 "$srcdir/elish-set-password" "$pkgdir/usr/local/bin/elish-set-password"
+  install -Dm440 "$srcdir/sudoers-elish-passwd" "$pkgdir/etc/sudoers.d/50-elish-passwd"
+}
+
+package_gnome-keybindings() {
+  pkgdesc="Keybindings configuration for GNOME applications"
+  depends=()
+
+  cp -a "$srcdir/gkb/." "$pkgdir/"
+}

@@ -1,0 +1,27 @@
+[
+  {
+    "uuid": "elish-torch@elish",
+    "name": "手电筒",
+    "description": "快捷开关手电筒并调节亮度"
+  },
+  {
+    "uuid": "elish-refresh-toggle@elish",
+    "name": "刷新率 60/120Hz",
+    "description": "一键切换屏幕 60/120Hz 刷新率"
+  },
+  {
+    "uuid": "elish-airplane-safe@elish",
+    "name": "飞行模式",
+    "description": "安全飞行模式开关（只断 Wi-Fi 与热点连接，不写 rfkill）"
+  },
+  {
+    "uuid": "elish-smb-tile@elish",
+    "name": "SMB 文件共享",
+    "description": "快捷开启或关闭局域网 SMB 文件共享"
+  },
+  {
+    "uuid": "elish-fastcharge@elish",
+    "name": "快充状态图标",
+    "description": "在顶部状态栏显示充电与快充状态图标"
+  }
+]

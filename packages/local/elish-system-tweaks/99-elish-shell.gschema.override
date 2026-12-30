@@ -1,0 +1,7 @@
+# GNOME Shell on elish: default enabled-extensions list as a schema default.
+# Kept as a schema override (never system dconf) so a user's own dconf list still wins
+# and list keys are never shadowed from the Extensions app. The companion
+# elish-merge-extensions session helper merges missing defaults once per user
+# without removing any extension the user already enabled.
+[org.gnome.shell]
+enabled-extensions=['elish-autorotate@elish', 'elish-torch@elish', 'elish-refresh-toggle@elish', 'elish-airplane-safe@elish', 'elish-smb-tile@elish', 'elish-fastcharge@elish', 'elish-usb-notify@elish', 'elish-auto-brightness@elish', 'elish-wifi-dedup@elish']

@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""elish-wdt-reset - immediate hardware reset via Qualcomm qcom,kpss-wdt MMIO.
+
+On xiaomi-elish running mainline Linux the normal reboot path falls back to PSCI
+SYSTEM_RESET: the qcom-wdt kernel driver only handles non-panic restarts when
+`bite_on_panic` is set (it is false for qcom,kpss-wdt), and PSCI SYSTEM_RESET on
+the stock TrustZone either powers the tablet off or leaves it hung at a black
+screen (B-226). Triggering the SoC watchdog directly through its MMIO registers
+forces a 128 ms hardware bite that never passes through PSCI and never leaves
+the tablet powered off.
+
+Only use this after the bootloader A/B metadata has already been switched and
+verified (elish-os-switch does that), and only from root.
+"""
+
+import argparse
+import mmap
+import os
+import struct
+import sys
+
+DEFAULT_DT_NODE = "/proc/device-tree/soc@0/watchdog@17c10000"
+# kpss layout from drivers/watchdog/qcom-wdt.c
+WDT_RST = 0x04
+WDT_EN = 0x08
+WDT_BARK_TIME = 0x10
+WDT_BITE_TIME = 0x14
+QCOM_WDT_ENABLE = 1
+
+
+def find_dt_node(root="/proc/device-tree"):
+    """Return the device-tree directory for the Qualcomm SoC watchdog."""
+    if os.path.isdir(DEFAULT_DT_NODE) and os.path.exists(os.path.join(DEFAULT_DT_NODE, "compatible")):
+        return DEFAULT_DT_NODE
+    for dirpath, dirnames, _ in os.walk(root):
+        compat_path = os.path.join(dirpath, "compatible")
+        if not os.path.isfile(compat_path):
+            continue
+        try:
+            with open(compat_path, "rb") as fh:
+                compat = fh.read()
+        except OSError:
+            continue
+        if b"qcom,kpss-wdt" in compat or b"qcom,apss-wdt" in compat:
+            return dirpath
+    raise RuntimeError("Qualcomm SoC watchdog node not found in device tree")
+
+
+def parse_u32_property(path, default=0):
+    if not os.path.exists(path):
+        return default
+    with open(path, "rb") as fh:
+        raw = fh.read(4)
+    if len(raw) < 4:
+        return default
+    return struct.unpack(">I", raw)[0]
+
+
+def resolve_phys_base(dt_node, parent_node=None, override=None):
+    """Compute physical MMIO base from reg + cpu-offset (honouring #address-cells)."""
+    if override is not None:
+        return override
+    reg_path = os.path.join(dt_node, "reg")
+    with open(reg_path, "rb") as fh:
+        raw = fh.read()
+    cells = list(struct.unpack(">%dI" % (len(raw) // 4), raw[: len(raw) // 4 * 4]))
+    if len(cells) < 2:
+        raise RuntimeError("unexpected reg property format in %s" % reg_path)
+    address_cells = 2
+    if parent_node:
+        address_cells = parse_u32_property(os.path.join(parent_node, "#address-cells"), 2)
+    if address_cells >= 2 and len(cells) >= 2:
+        addr = (cells[0] << 32) | cells[1]
+    else:
+        addr = cells[0]
+    cpu_offset = parse_u32_property(os.path.join(dt_node, "cpu-offset"), 0)
+    return addr + cpu_offset
+
+
+def plan_reset(phys_base):
+    return {
+        "phys_base": phys_base,
+        "layout": "kpss",
+        "sequence": [
+            ("WDT_EN", WDT_EN, 0),
+            ("WDT_RST", WDT_RST, 1),
+            ("WDT_BARK_TIME", WDT_BARK_TIME, "scaled"),
+            ("WDT_BITE_TIME", WDT_BITE_TIME, "scaled"),
+            ("WDT_EN", WDT_EN, QCOM_WDT_ENABLE),
+        ],
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="elish-wdt-reset",
+        description="Trigger an immediate hardware watchdog reset via Qualcomm qcom,kpss-wdt MMIO (128 ms bite).",
+    )
+    parser.add_argument("--dt-node", default=None, help="Override device-tree watchdog node path")
+    parser.add_argument("--phys", type=lambda x: int(x, 0), default=None,
+                        help="Explicit physical MMIO base address (hex accepted, e.g. 0x17c10000)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Print the computed MMIO base and register sequence without writing hardware")
+    args = parser.parse_args(argv)
+
+    try:
+        node = args.dt_node
+        if node is None and args.phys is None:
+            node = find_dt_node()
+        phys = resolve_phys_base(node, "/proc/device-tree/soc@0", args.phys)
+    except Exception as exc:
+        print("elish-wdt-reset: cannot resolve watchdog MMIO base: %s" % exc, file=sys.stderr)
+        return 2
+
+    plan = plan_reset(phys)
+    print("elish-wdt-reset: MMIO base=0x%x layout=%s" % (phys, plan["layout"]))
+    for name, off, val in plan["sequence"]:
+        print("  %s (+0x%x) <- %s" % (name, off, val))
+
+    if args.dry_run:
+        print("elish-wdt-reset: dry-run, hardware untouched")
+        return 0
+
+    if os.geteuid() != 0:
+        print("elish-wdt-reset: must run as root", file=sys.stderr)
+        return 1
+
+    os.sync()
+    fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+    try:
+        map_base = phys & ~0xFFF
+        addr = phys - map_base
+        mem = mmap.mmap(fd, 0x1000, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE, offset=map_base)
+        try:
+            cur_bite = struct.unpack_from("<I", mem, addr + WDT_BITE_TIME)[0]
+            # Scale from the kernel-programmed bite count (~30 s) so tick clock
+            # assumptions (32.768 kHz sleep clock on SM8250) never cause drift.
+            ticks = max(cur_bite // 240, 256) if cur_bite > 0 else 4194
+
+            def write32(offset, value):
+                struct.pack_into("<I", mem, addr + offset, value)
+                struct.unpack_from("<I", mem, addr + offset)[0]  # flush bus write
+
+            print("elish-wdt-reset: arming hardware bite (~%d ticks), tablet resets now" % ticks, flush=True)
+            write32(WDT_EN, 0)
+            write32(WDT_RST, 1)
+            write32(WDT_BARK_TIME, ticks)
+            write32(WDT_BITE_TIME, ticks)
+            write32(WDT_EN, QCOM_WDT_ENABLE)
+            # The SoC resets within ~0.13 s; never reach the end of this sleep.
+            import time
+            time.sleep(15)
+        finally:
+            mem.close()
+    finally:
+        os.close(fd)
+    print("elish-wdt-reset: WARNING watchdog bite did not fire within 15s", file=sys.stderr)
+    return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())

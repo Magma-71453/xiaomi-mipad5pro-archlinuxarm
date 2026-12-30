@@ -1,0 +1,4 @@
+# Short-press power key is handled by elish-powerkey-screen (lock + screen off).
+# Do not set suspend in GNOME, and keep idle RDP sessions untouched.
+[org/gnome/settings-daemon/plugins/power]
+power-button-action="nothing"

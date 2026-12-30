@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# USB composite gadget for Elish: RNDIS Internet sharing + MTP file transfer.
+#
+# One USB cable gives the Windows PC two things at once:
+#   1) RNDIS Ethernet link (native Windows driver), tablet side ${ELISH_USB_ADDR:-10.66.12.2/24},
+#      DHCP + DNS served by dnsmasq bound ONLY to usb0, plus IPv4 forwarding and
+#      nftables MASQUERADE from the RNDIS subnet out through the tablet's uplink so
+#      the PC can reach the Internet over the USB cable.
+#   2) MTP portable device (FunctionFS + uMTP-Responder "umtprd"), visible in
+#      Windows File Explorer without any PC software, exposing tablet files.
+#
+# Critical ordering for FunctionFS in a composite gadget:
+#   mount functionfs -> start umtprd (it writes ep0 descriptors/strings) ->
+#   wait until functions/ffs.mtp/ready == 1 -> only then write UDC to bind.
+set -euo pipefail
+
+G=/sys/kernel/config/usb_gadget/elishusb
+FFS=/dev/ffs-mtp
+ROLE=/sys/class/usb_role/a600000.usb-role-switch/role
+SUBNET_BASE=${ELISH_USB_SUBNET_BASE:-10.66.12}
+IPADDR=${ELISH_USB_ADDR:-${SUBNET_BASE}.2/24}
+SUBNET=${SUBNET_BASE}.0/24
+UMTP_CONF=${ELISH_UMTP_CONF:-/etc/umtprd/umtprd.conf}
+
+if [ -x /usr/local/bin/umtprd ]; then
+    UMTPRD_BIN=/usr/local/bin/umtprd
+else
+    UMTPRD_BIN=$(command -v umtprd || true)
+fi
+
+cleanup() {
+    pkill -x umtprd 2>/dev/null || true
+    sleep 0.2
+    if [ -e "$G/UDC" ]; then
+        bound=$(cat "$G/UDC" 2>/dev/null || true)
+        [ -n "$bound" ] && echo "" > "$G/UDC" 2>/dev/null || true
+        rm -f "$G/configs/c.1/rndis.usb0" "$G/configs/c.1/ffs.mtp" 2>/dev/null || true
+        rm -f "$G/os_desc/config" 2>/dev/null || true
+    fi
+    if mountpoint -q "$FFS" 2>/dev/null; then
+        umount "$FFS" 2>/dev/null || umount -l "$FFS" 2>/dev/null || true
+    fi
+    if [ -d "$G" ]; then
+        rmdir "$G/functions/rndis.usb0" "$G/functions/ffs.mtp" 2>/dev/null || true
+        rmdir "$G/configs/c.1/strings/0x409" "$G/configs/c.1" 2>/dev/null || true
+        rmdir "$G/strings/0x409" 2>/dev/null || true
+        rmdir "$G" 2>/dev/null || true
+    fi
+    nft delete table ip elish_usb_nat 2>/dev/null || true
+    rm -f /run/elish-usb-net.iface /run/elish-usb-net.pid
+    return 0
+}
+
+setup_nat_and_forward() {
+    echo 1 > /proc/sys/net/ipv4/ip_forward
+    [ -w /proc/sys/net/ipv4/conf/usb0/forwarding ] && echo 1 > /proc/sys/net/ipv4/conf/usb0/forwarding || true
+    [ -w /proc/sys/net/ipv4/conf/usb0/rp_filter ] && echo 2 > /proc/sys/net/ipv4/conf/usb0/rp_filter || true
+
+    nft delete table ip elish_usb_nat 2>/dev/null || true
+    nft add table ip elish_usb_nat
+    nft 'add chain ip elish_usb_nat post { type nat hook postrouting priority 100; policy accept; }'
+    local uplink_iface; uplink_iface=$(ip route show default 2>/dev/null | awk "/^default/ {print \$5; exit}" || true)
+    if [ -n "$uplink_iface" ]; then
+        nft add rule ip elish_usb_nat post ip saddr "$SUBNET" oifname != "$uplink_iface" masquerade
+    else
+        nft add rule ip elish_usb_nat post ip saddr "$SUBNET" masquerade
+    fi
+    nft 'add chain ip elish_usb_nat fwdchain { type filter hook forward priority 0; policy accept; }'
+    local in_iface; in_iface=$(cat /run/elish-usb-net.iface 2>/dev/null || echo usb0)
+    nft add rule ip elish_usb_nat fwdchain iifname "$in_iface" accept
+    nft add rule ip elish_usb_nat fwdchain oifname "$in_iface" ct state established,related accept
+}
+
+start_umtp_ffs() {
+    [ -n "$UMTPRD_BIN" ] && [ -x "$UMTPRD_BIN" ] || {
+        echo "warning: umtprd binary not installed, MTP function skipped" >&2
+        return 1
+    }
+    [ -f "$UMTP_CONF" ] || { echo "warning: missing $UMTP_CONF" >&2; return 1; }
+    modprobe usb_f_fs
+    mkdir -p "$FFS"
+    mkdir -p "$G/functions/ffs.mtp"
+    ln -sf "$G/functions/ffs.mtp" "$G/configs/c.1/ffs.mtp"
+    mountpoint -q "$FFS" || mount -t functionfs -o uid=0,gid=0,mode=0660 mtp "$FFS"
+    # umtprd uses IPC/message-queue files in its working directory -> use /run.
+    (cd /run && exec "$UMTPRD_BIN" -conf "$UMTP_CONF") > /run/umtprd.log 2>&1 &
+    local i
+    for i in $(seq 1 20); do
+        if [ -r "$G/functions/ffs.mtp/ready" ] && [ "$(cat "$G/functions/ffs.mtp/ready" 2>/dev/null)" = "1" ]; then
+            echo "FunctionFS MTP ready (ep0 descriptors written by umtprd)"
+            return 0
+        fi
+        sleep 0.25
+    done
+    echo "warning: FunctionFS MTP did not become ready in 5s (see /run/umtprd.log)" >&2
+    tail -n 20 /run/umtprd.log >&2 2>/dev/null || true
+    return 1
+}
+
+setup_gadget() {
+    cleanup
+    modprobe libcomposite
+    modprobe usb_f_rndis
+    mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
+    if [ -r "$ROLE" ] && [ "$(cat "$ROLE" 2>/dev/null)" != "device" ]; then
+        echo device > "$ROLE" 2>/dev/null || true
+    fi
+
+    mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409"
+    echo 0x1d6b > "$G/idVendor"
+    echo 0x0104 > "$G/idProduct"
+    echo elishusb0001 > "$G/strings/0x409/serialnumber"
+    echo "Mi Pad 5 Pro" > "$G/strings/0x409/product"
+    echo Xiaomi > "$G/strings/0x409/manufacturer"
+    echo rndis-mtp > "$G/configs/c.1/strings/0x409/configuration"
+    echo 250 > "$G/configs/c.1/MaxPower"
+
+    mkdir -p "$G/functions/rndis.usb0"
+    echo RNDIS > "$G/functions/rndis.usb0/os_desc/interface.rndis/compatible_id"
+    echo 5162001 > "$G/functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id"
+    ln -sf "$G/functions/rndis.usb0" "$G/configs/c.1/rndis.usb0"
+
+    # Microsoft OS 1.0 header + os_desc linked to the config (not function).
+    echo 1 > "$G/os_desc/use"
+    echo 0xcd > "$G/os_desc/b_vendor_code"
+    echo MSFT100 > "$G/os_desc/qw_sign"
+    [ -e "$G/os_desc/config" ] || ln -s "$G/configs/c.1" "$G/os_desc/config"
+
+    # Start FunctionFS userspace daemon before binding UDC.
+    start_umtp_ffs || true
+
+    # Bind UDC once both functions have descriptors ready.
+    if [ -z "$(cat "$G/UDC" 2>/dev/null || true)" ]; then
+        echo "$(ls /sys/class/udc | head -n 1)" > "$G/UDC"
+    fi
+
+    local ifname try IFACE
+    IFACE=""
+    for try in $(seq 1 10); do
+        ifname=$(cat "$G/functions/rndis.usb0/ifname" 2>/dev/null || true)
+        case "$ifname" in
+            ""|"(unnamed net_device)") ;;
+            *) IFACE=$ifname; break ;;
+        esac
+        sleep 0.5
+    done
+    IFACE=${IFACE:-usb0}
+    ip link set "$IFACE" up
+    ip addr replace "$IPADDR" dev "$IFACE"
+    printf '%s\n' "$IFACE" > /run/elish-usb-net.iface
+    IFACE_OUT=$IFACE
+    export IFACE_OUT
+}
+
+setup_uplink_dns() {
+    # Prefer the current default-route gateway (DNS) and public fallback so
+    # dnsmasq never talks to systemd-resolved's loopback stub (which dnsmasq
+    # intentionally ignores by default).
+    local gw dns_args=()
+    gw=$(ip route show default | awk '/^default/ {print $3; exit}' || true)
+    [ -n "$gw" ] && dns_args+=(--server="$gw")
+    dns_args+=(--server=223.5.5.5 --server=119.29.29.29)
+    DNS_ARGS=("${dns_args[@]}")
+    export DNS_ARGS
+}
+
+run_foreground() {
+    setup_gadget
+    IFACE=$(cat /run/elish-usb-net.iface 2>/dev/null || echo usb0)
+    setup_nat_and_forward
+    setup_uplink_dns
+    echo "usb composite gadget ready on $IFACE ($IPADDR), NAT + DNS + MTP; udc state=$(cat /sys/class/udc/*/state 2>/dev/null | head -n 1)"
+    # Foreground dnsmasq provides DHCP and DNS on usb0 only (--bind-interfaces).
+    # ExecStopPost cleanup kills umtprd and tears down NAT/FunctionFS.
+    exec dnsmasq --keep-in-foreground --conf-file=/dev/null --no-hosts --no-resolv \
+        "${DNS_ARGS[@]}" \
+        --pid-file=/run/elish-usb-net.pid --port=53 --bind-interfaces \
+        --interface="$IFACE" --except-interface=lo \
+        --dhcp-authoritative --dhcp-range="${SUBNET_BASE}.10,${SUBNET_BASE}.100,255.255.255.0,12h" \
+        --dhcp-option="3,${SUBNET_BASE}.2" --dhcp-option="6,${SUBNET_BASE}.2"
+}
+
+case "${1:-status}" in
+    run) run_foreground ;;
+    cleanup) cleanup ;;
+    status)
+        echo "UDC: $(cat "$G/UDC" 2>/dev/null || echo unbound)"
+        for s in /sys/class/udc/*/state; do
+            [ -r "$s" ] && echo "udc state: $(cat "$s")"
+        done
+        IFACE=$(cat /run/elish-usb-net.iface 2>/dev/null || echo usb0)
+        ip -br addr show "$IFACE" 2>/dev/null || echo "$IFACE: down"
+        echo "umtprd: $(pgrep -x umtprd >/dev/null && echo running || echo stopped)"
+        echo "ip_forward=$(cat /proc/sys/net/ipv4/ip_forward)"
+        exit 0
+        ;;
+    -h|--help|help)
+        echo "usage: ${0##*/} [run|cleanup|status]" >&2
+        ;;
+    *)
+        echo "usage: ${0##*/} [run|cleanup|status]" >&2
+        exit 2
+        ;;
+esac

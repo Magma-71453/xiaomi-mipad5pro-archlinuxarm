@@ -1,0 +1,385 @@
+#!/usr/bin/env bash
+# Simultaneous Wi-Fi STA + personal hotspot for Elish (WCN6855 multi-vif).
+#
+# Unlike NetworkManager's default hotspot which turns the only managed STA
+# interface into AP mode (dropping Wi-Fi Internet), this runs the hotspot on a
+# separate virtual AP interface (default "ap0") created on the same phy:
+#   wlp1s0 = STA (stays connected to your Wi-Fi, keeps IP & Internet)
+#   ap0    = AP  (broadcasts hotspot SSID, NAT via NM shared mode + dnsmasq)
+#
+#   elish-hotspot [status|start|stop|config|get-config]
+#   elish-hotspot config [--ssid SSID] [--password PASSWORD]
+#   elish-hotspot start [--ssid SSID] [--password PASSWORD]
+#
+# Defaults for a NEW profile (or explicit --ssid/--password overrides):
+#   ELISH_HOTSPOT_SSID      default "Elish-Hotspot"
+#   ELISH_HOTSPOT_PASSWORD  default: random 12-char WPA2 key generated on first profile creation
+#   ELISH_HOTSPOT_BAND      default "bg" (2.4 GHz); "a" for 5 GHz
+#   ELISH_HOTSPOT_CHANNEL   default "" (auto); fallback follows STA channel
+#   ELISH_HOTSPOT_IFACE     default "ap0" (virtual AP interface name)
+#   ELISH_HOTSPOT_PARENT_IFACE  default "wlp1s0"
+#
+# Existing profiles keep their NetworkManager SSID/PSK on plain `start`, so
+# edits made in GNOME Settings or `nmcli` are never overwritten.  `config`
+# persists credentials in /etc/elish-hotspot.conf and updates the NM profile
+# (re-upping the AP on ap0 when it is already active so changes take effect).
+set -euo pipefail
+
+[ -r /etc/elish-hotspot.conf ] && . /etc/elish-hotspot.conf
+
+CON=${ELISH_HOTSPOT_CONNECTION:-elish-hotspot}
+IFACE=${ELISH_HOTSPOT_IFACE:-ap0}
+PARENT_IFACE=${ELISH_HOTSPOT_PARENT_IFACE:-wlp1s0}
+SSID=${ELISH_HOTSPOT_SSID:-Elish-Hotspot}
+PASSWORD=${ELISH_HOTSPOT_PASSWORD:-}
+BAND=${ELISH_HOTSPOT_BAND:-bg}
+CHANNEL=${ELISH_HOTSPOT_CHANNEL:-}
+
+export LC_ALL=C
+
+OPT_SSID=""
+OPT_PASSWORD=""
+OPT_SSID_SET=0
+OPT_PASSWORD_SET=0
+
+usage() {
+    cat >&2 <<'USAGE'
+usage: elish-hotspot [status|start|stop|config|get-config] [--ssid SSID] [--password PASSWORD]
+  status      show hotspot (ap0) and Wi-Fi STA (wlp1s0) state
+  start       start hotspot on virtual AP interface (preserves saved SSID/PSK)
+  stop        stop hotspot and cleanly remove the ap0 vif (never touches rfkill; leaves Wi-Fi STA alone)
+  config      save SSID/password to profile and /etc/elish-hotspot.conf; no options prints current values
+  get-config  print current effective SSID on line 1 and WPA2 password on line 2
+USAGE
+    exit 2
+}
+
+run_priv() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    else
+        sudo -n "$@"
+    fi
+}
+
+profile_exists() {
+    nmcli -g GENERAL.UUID connection show "$CON" >/dev/null 2>&1
+}
+
+profile_ssid() {
+    nmcli -g 802-11-wireless.ssid connection show "$CON" 2>/dev/null
+}
+
+profile_psk() {
+    run_priv nmcli --show-secrets -g 802-11-wireless-security.psk connection show "$CON" 2>/dev/null
+}
+
+validate_credentials() {
+    local ssid=$1 pass=$2
+    if [ -z "$ssid" ] || [ "${#ssid}" -gt 32 ]; then
+        echo "error: hotspot SSID must be 1..32 bytes" >&2
+        return 1
+    fi
+    case "$ssid" in
+        *$'\n'*|*$'\r'*|*$'\t'*) echo "error: hotspot SSID must not contain control characters" >&2; return 1 ;;
+    esac
+    if [ "${#pass}" -lt 8 ] || [ "${#pass}" -gt 63 ]; then
+        echo "error: hotspot password must be 8..63 characters" >&2
+        return 1
+    fi
+    case "$pass" in
+        *$'\n'*|*$'\r'*|*$'\t'*) echo "error: hotspot password must not contain control characters" >&2; return 1 ;;
+    esac
+}
+
+ensure_ap_iface() {
+    if ! iw dev "$IFACE" info >/dev/null 2>&1; then
+        run_priv iw dev "$PARENT_IFACE" interface add "$IFACE" type __ap
+        sleep 0.5
+    fi
+    # Interfaces created via iw start as unmanaged in NM; ask NM to manage it.
+    run_priv nmcli device set "$IFACE" managed yes >/dev/null 2>&1 || true
+    run_priv ip link set dev "$IFACE" up >/dev/null 2>&1 || true
+}
+
+down_ap_iface() {
+    if iw dev "$IFACE" info >/dev/null 2>&1; then
+        run_priv ip link set dev "$IFACE" down >/dev/null 2>&1 || true
+    fi
+}
+
+# Create ap0 on demand at start; remove it cleanly at stop so an idle ap0 vif
+# never occupies a firmware vdev or confuses ath11k vdev bookkeeping.
+# `iw dev ap0 del` without any concurrent rfkill operation measured ~0.08s rc=0.
+# Never touches rfkill; if vdev delete ever times out, keep ap0 link-DOWN rather
+# than forcing anything or toggling radio power.
+cleanup_ap_iface() {
+    if iw dev "$IFACE" info >/dev/null 2>&1; then
+        down_ap_iface
+        run_priv nmcli device set "$IFACE" managed no >/dev/null 2>&1 || true
+        if run_priv timeout 15 iw dev "$IFACE" del >/dev/null 2>&1; then
+            echo "removed idle $IFACE vif"
+        else
+            echo "warning: $IFACE vif delete timed out/failed; left link-DOWN and unmanaged" >&2
+        fi
+    fi
+}
+
+# Persist defaults/overrides without clobbering quoting (printf %q is bash-safe).
+save_config_file() {
+    local new_ssid=$1 new_pass=$2 tmp
+    tmp=$(mktemp)
+    chmod 600 "$tmp"
+    {
+        echo "# Managed by elish-hotspot config"
+        printf 'ELISH_HOTSPOT_SSID=%q\n' "$new_ssid"
+        printf 'ELISH_HOTSPOT_PASSWORD=%q\n' "$new_pass"
+        printf 'ELISH_HOTSPOT_BAND=%q\n' "$BAND"
+        printf 'ELISH_HOTSPOT_CHANNEL=%q\n' "$CHANNEL"
+        printf 'ELISH_HOTSPOT_IFACE=%q\n' "$IFACE"
+        printf 'ELISH_HOTSPOT_PARENT_IFACE=%q\n' "$PARENT_IFACE"
+        printf 'ELISH_HOTSPOT_CONNECTION=%q\n' "$CON"
+    } > "$tmp"
+    run_priv install -o root -g root -m 0600 "$tmp" /etc/elish-hotspot.conf
+    rm -f "$tmp"
+}
+
+# Modify the profile without touching SSID/PSK unless explicitly requested or
+# the profile is newly created (or has no PSK yet).
+ensure_profile() {
+    local band=${1:-$BAND} channel=${2:-$CHANNEL}
+    local cur_ssid="" cur_psk="" target_ssid target_psk
+    local existed=0
+    if profile_exists; then
+        existed=1
+        cur_ssid=$(profile_ssid || true)
+        cur_psk=$(profile_psk || true)
+    fi
+
+    target_ssid=$cur_ssid
+    if [ "$OPT_SSID_SET" -eq 1 ] || [ -z "$target_ssid" ]; then
+        target_ssid=$SSID
+    fi
+    target_psk=$cur_psk
+    if [ "$OPT_PASSWORD_SET" -eq 1 ]; then
+        target_psk=$OPT_PASSWORD
+    elif [ -z "$target_psk" ]; then
+        # Never ship a hardcoded Wi-Fi password: generate a per-device random PSK.
+        if [ -n "$PASSWORD" ]; then
+            target_psk=$PASSWORD
+        else
+            target_psk=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 12 || true)
+            PASSWORD=$target_psk
+        fi
+    fi
+    validate_credentials "$target_ssid" "$target_psk"
+
+    local channel_args=()
+    if [ -n "$channel" ]; then
+        channel_args=(802-11-wireless.channel "$channel")
+    else
+        channel_args=(802-11-wireless.channel "")
+    fi
+
+    if [ "$existed" -eq 1 ]; then
+        local cred_args=()
+        if [ "$OPT_SSID_SET" -eq 1 ]; then
+            cred_args+=(ssid "$target_ssid")
+        fi
+        if [ "$OPT_PASSWORD_SET" -eq 1 ] || [ -z "$cur_psk" ]; then
+            cred_args+=(wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$target_psk")
+        fi
+        run_priv nmcli connection modify "$CON" \
+            connection.interface-name "$IFACE" \
+            802-11-wireless.mode ap \
+            802-11-wireless.band "$band" \
+            "${channel_args[@]}" \
+            ipv4.method shared \
+            "${cred_args[@]}" >/dev/null
+    else
+        run_priv nmcli connection add type wifi ifname "$IFACE" con-name "$CON" \
+            autoconnect no ssid "$target_ssid" \
+            connection.interface-name "$IFACE" \
+            802-11-wireless.mode ap \
+            802-11-wireless.band "$band" \
+            "${channel_args[@]}" \
+            ipv4.method shared \
+            wifi-sec.key-mgmt wpa-psk \
+            wifi-sec.psk "$target_psk" >/dev/null
+    fi
+}
+
+bring_up_ap() {
+    # Prefer SCC (same channel/band as STA) when STA is connected: running a
+    # 2.4 GHz AP concurrently with a 5 GHz STA on this WCN6855 firmware makes
+    # AP vdev stop time out (-110) and triggers an MHI firmware RDDM reset.
+    local sta_info sta_ch sta_freq sta_band
+    sta_info=$(iw dev "$PARENT_IFACE" info 2>/dev/null || true)
+    sta_ch=$(printf '%s\n' "$sta_info" | sed -n 's/^[[:space:]]*channel \([0-9]*\).*/\1/p' | head -n 1)
+    sta_freq=$(printf '%s\n' "$sta_info" | sed -n 's/.*channel [0-9]* (\([0-9]*\) MHz).*/\1/p' | head -n 1)
+    if [ -n "${sta_ch:-}" ]; then
+        if [ "${sta_freq:-0}" -ge 5000 ] 2>/dev/null; then sta_band="a"; else sta_band="bg"; fi
+        ensure_profile "$sta_band" "$sta_ch"
+        if run_priv nmcli -w 30 connection up "$CON" ifname "$IFACE"; then
+            return 0
+        fi
+        # Never fall back to a 2.4 GHz AP while STA is on 5 GHz: cross-band MCC
+        # makes WCN6855 AP vdev stop time out (-110) and triggers MHI RDDM reset,
+        # which wedges STA Wi-Fi (auth timeout) until ath11k_pci is reloaded.
+        if [ "${sta_freq:-0}" -ge 5000 ] 2>/dev/null && [ "$BAND" != "a" ]; then
+            echo "Refusing 2.4 GHz AP fallback while STA is on 5 GHz channel $sta_ch (cross-band teardown crashes ath11k firmware)." >&2
+            return 1
+        fi
+        echo "STA-channel AP bring-up failed; trying configured band=$BAND channel=${CHANNEL:-auto}..." >&2
+    fi
+    ensure_profile "$BAND" "$CHANNEL"
+    run_priv nmcli -w 30 connection up "$CON" ifname "$IFACE"
+}
+
+is_active() {
+    local active
+    active=$(nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null || true)
+    [[ $'\n'"$active"$'\n' == *$'\n'"$CON:$IFACE"$'\n'* ]]
+}
+
+sta_summary() {
+    local st ip
+    st=$(nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device 2>/dev/null \
+        | grep -E "^${PARENT_IFACE}:wifi:" | head -n 1)
+    ip=$(ip -4 -o addr show dev "$PARENT_IFACE" 2>/dev/null | awk '{print $4}' | head -n 1)
+    echo "${st:-${PARENT_IFACE}:wifi:disconnected:} ip=${ip:-none}"
+}
+
+show_status() {
+    if is_active; then
+        local ssid channel addr
+        ssid=$(iw dev "$IFACE" info 2>/dev/null | sed -n 's/^[[:space:]]*ssid //p' | head -n 1)
+        channel=$(iw dev "$IFACE" info 2>/dev/null | sed -n 's/^[[:space:]]*channel \([0-9]*\).*/\1/p' | head -n 1)
+        addr=$(ip -4 -o addr show dev "$IFACE" 2>/dev/null | awk '{print $4}' | head -n 1)
+        echo "active: iface=${IFACE} ssid=${ssid:-$SSID} channel=${channel:-?} addr=${addr:-?} | sta: $(sta_summary)"
+    else
+        echo "inactive | sta: $(sta_summary)"
+    fi
+}
+
+show_config() {
+    local cur_ssid="" cur_psk=""
+    if profile_exists; then
+        cur_ssid=$(profile_ssid || true)
+        cur_psk=$(profile_psk || true)
+    fi
+    printf '%s\n%s\n' "${cur_ssid:-$SSID}" "${cur_psk:-$PASSWORD}"
+}
+
+ACTION=${1:-status}
+if [ $# -gt 0 ]; then shift; fi
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --ssid)
+            [ $# -ge 2 ] || usage
+            OPT_SSID=$2; OPT_SSID_SET=1; shift 2 ;;
+        --password)
+            [ $# -ge 2 ] || usage
+            OPT_PASSWORD=$2; OPT_PASSWORD_SET=1; shift 2 ;;
+        -h|--help|help) usage ;;
+        *) usage ;;
+    esac
+done
+
+lock_hotspot() {
+    exec 9>/run/elish-hotspot.lock
+    flock -w 20 9 || { echo "hotspot operation lock timeout" >&2; exit 1; }
+}
+
+case "$ACTION" in
+    status)
+        [ "$OPT_SSID_SET" -eq 0 ] && [ "$OPT_PASSWORD_SET" -eq 0 ] || usage
+        show_status
+        ;;
+    get-config)
+        show_config
+        ;;
+    config)
+        if [ "$OPT_SSID_SET" -eq 0 ] && [ "$OPT_PASSWORD_SET" -eq 0 ]; then
+            show_config
+            exit 0
+        fi
+        new_ssid=$SSID
+        new_pass=$PASSWORD
+        if profile_exists; then
+            new_ssid=$(profile_ssid || echo "$SSID")
+            new_pass=$(profile_psk || echo "$PASSWORD")
+        fi
+        [ "$OPT_SSID_SET" -eq 1 ] && new_ssid=$OPT_SSID
+        [ "$OPT_PASSWORD_SET" -eq 1 ] && new_pass=$OPT_PASSWORD
+        validate_credentials "$new_ssid" "$new_pass"
+
+        was_active=0
+        if is_active; then was_active=1; fi
+        SSID=$new_ssid PASSWORD=$new_pass
+        OPT_SSID_SET=1 OPT_PASSWORD_SET=1
+        ensure_profile "$BAND" "$CHANNEL"
+        save_config_file "$new_ssid" "$new_pass"
+        if [ "$was_active" -eq 1 ]; then
+            ensure_ap_iface
+            run_priv nmcli -w 30 connection down "$CON" >/dev/null 2>&1 || true
+            bring_up_ap
+            run_priv touch /run/elish-hotspot.active
+        fi
+        if [ "$was_active" -eq 1 ]; then
+            echo "configured and applied: ssid=${new_ssid}"
+        else
+            echo "configured (saved): ssid=${new_ssid}"
+        fi
+        ;;
+    start)
+        lock_hotspot
+        if [ "$OPT_SSID_SET" -eq 1 ] || [ "$OPT_PASSWORD_SET" -eq 1 ]; then
+            eff_ssid=$SSID; eff_pass=$PASSWORD
+            if profile_exists; then
+                eff_ssid=$(profile_ssid || echo "$SSID")
+                eff_pass=$(profile_psk || echo "$eff_pass")
+            fi
+            [ "$OPT_SSID_SET" -eq 1 ] && eff_ssid=$OPT_SSID
+            [ "$OPT_PASSWORD_SET" -eq 1 ] && eff_pass=$OPT_PASSWORD
+            validate_credentials "$eff_ssid" "$eff_pass"
+            SSID=$eff_ssid PASSWORD=$eff_pass
+        fi
+        ensure_ap_iface
+        if is_active && [ "$OPT_SSID_SET" -eq 0 ] && [ "$OPT_PASSWORD_SET" -eq 0 ]; then
+            run_priv touch /run/elish-hotspot.active
+            show_status
+            exit 0
+        fi
+        ensure_profile "$BAND" "$CHANNEL"
+        if is_active; then
+            run_priv nmcli -w 30 connection down "$CON" >/dev/null 2>&1 || true
+        fi
+        if ! bring_up_ap; then
+            cleanup_ap_iface
+            exit 1
+        fi
+        run_priv touch /run/elish-hotspot.active
+        if [ "$OPT_SSID_SET" -eq 1 ] || [ "$OPT_PASSWORD_SET" -eq 1 ]; then
+            save_config_file "$(profile_ssid)" "$(profile_psk)"
+        fi
+        show_status
+        ;;
+    stop)
+        lock_hotspot
+        run_priv nmcli connection down "$CON" >/dev/null 2>&1 || true
+        # Also bring down any other profile currently active on ap0 before vif delete.
+        active_on_ap=$(run_priv nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null | awk -F: -v dev="$IFACE" '$2==dev {print $1}' || true)
+        if [ -n "$active_on_ap" ]; then
+            while IFS= read -r c; do
+                [ -n "$c" ] && run_priv nmcli connection down "$c" >/dev/null 2>&1 || true
+            done <<< "$active_on_ap"
+        fi
+        run_priv rm -f /run/elish-hotspot.active
+        cleanup_ap_iface
+        echo "inactive | sta: $(sta_summary)"
+        ;;
+    -h|--help|help) usage ;;
+    *) usage ;;
+esac

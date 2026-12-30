@@ -1,0 +1,11 @@
+[Unit]
+Description=Unmute default speaker sink once at session start (preserves volume)
+After=pipewire.service wireplumber.service graphical-session.target
+Wants=pipewire.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c 'for i in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 && exit 0; sleep 0.5; done; exit 0'
+
+[Install]
+WantedBy=graphical-session.target

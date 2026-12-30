@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Switch the built-in panel between 60 Hz and 120 Hz on GNOME (gdctl).
+#
+# MIUI exposes 60/120 Hz as a user-visible setting on the Mi Pad 5 Pro; GNOME
+# hides both modes inside the display panel, so this wraps the same
+# mutter DisplayConfig call that the Settings panel uses.  The chosen mode is
+# written to monitors.xml (-P) so it survives a re-login, matching a system
+# refresh-rate setting rather than a one-off test.
+#
+#   elish-refresh-rate status          print the active mode (e.g. 2560x1600@120.000)
+#   elish-refresh-rate 60               switch to 60 Hz
+#   elish-refresh-rate 120              switch to 120 Hz
+#   elish-refresh-rate toggle           flip between the two
+#   ELISH_RR_TEMPORARY=1 ...            do not persist (session only)
+set -euo pipefail
+
+CONNECTOR=${ELISH_RR_CONNECTOR:-DSI-1}
+TMP_MODE=${ELISH_RR_TEMPORARY:-0}
+RATES="60 120"
+
+usage() {
+    cat >&2 <<EOF
+usage: ${0##*/} [status|60|120|toggle]
+  status   show the current mode and refresh rate
+  60       switch the panel to 60 Hz
+  120      switch the panel to 120 Hz
+  toggle   flip between 60 Hz and 120 Hz
+Set ELISH_RR_TEMPORARY=1 to skip writing monitors.xml.
+EOF
+    exit 2
+}
+
+current_mode() {
+    gdctl show 2>/dev/null | grep -oE '[0-9]+x[0-9]+@[0-9.]+' | head -n 1
+}
+
+current_prop() {
+    local key=$1
+    gdctl show 2>/dev/null | sed -n "s/.*${key}:[[:space:]]*\([^[:space:]]*\).*/\1/p" | head -n 1
+}
+
+show_status() {
+    local mode
+    mode=$(current_mode)
+    if [ -z "$mode" ]; then
+        echo "error: cannot read the current display mode from gdctl" >&2
+        exit 1
+    fi
+    echo "$mode"
+}
+
+set_rate() {
+    local hz=$1 mode res scale transform args
+    case " $RATES " in
+        *" $hz "*) ;;
+        *) echo "error: unsupported refresh rate '$hz' (supported: $RATES)" >&2; exit 2 ;;
+    esac
+    mode=$(current_mode)
+    if [ -z "$mode" ]; then
+        echo "error: cannot read the current display mode from gdctl" >&2
+        exit 1
+    fi
+    res=${mode%@*}
+    scale=$(current_prop Scale)
+    transform=$(current_prop Transform)
+    args=(set)
+    [ "$TMP_MODE" = "1" ] || args+=(-P)
+    args+=(-L --primary)
+    [ -n "$scale" ] && args+=(--scale "$scale")
+    [ -n "$transform" ] && args+=(--transform "$transform")
+    args+=(-M "$CONNECTOR" --mode "${res}@${hz}.000")
+    gdctl "${args[@]}"
+    sleep 0.3
+    local after
+    after=$(current_mode)
+    if [ "$after" != "${res}@${hz}.000" ]; then
+        echo "error: requested ${res}@${hz}.000 but mutter reports '${after:-unknown}'" >&2
+        exit 1
+    fi
+    echo "$after"
+}
+
+case "${1:-status}" in
+    status) show_status ;;
+    60|120) set_rate "$1" ;;
+    toggle)
+        mode=$(current_mode)
+        case "$mode" in
+            *@120.000) set_rate 60 ;;
+            *@60.000) set_rate 120 ;;
+            *) echo "error: unexpected current mode '$mode'" >&2; exit 1 ;;
+        esac
+        ;;
+    -h|--help|help) usage ;;
+    *) usage ;;
+esac

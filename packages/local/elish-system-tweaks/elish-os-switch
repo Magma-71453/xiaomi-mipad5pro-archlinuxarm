@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""elish-os-switch - safe one-shot A/B OS switcher for xiaomi-elish dual boot.
+
+Slot map on this layout:
+  slot 0 (_a) = Android (MIUI, boot_a + dtbo_a)
+  slot 1 (_b) = Arch Linux GNOME (boot_b U-Boot -> ESP systemd-boot -> Linux)
+
+Only bootctrl active-slot metadata is changed (via qbootctl); no boot partition,
+dtbo partition or userdata is ever written. For restarts, the default `watchdog`
+method triggers a hardware qcom,kpss-wdt reset because Linux `reboot` via PSCI
+turns into poweroff or black-screen hang on this device (B-226).
+
+Environment overrides (used by host tests and packaging):
+  QBOOTCTL        path to qbootctl (default /usr/local/bin/qbootctl)
+  ELISH_WDT_RESET path to elish-wdt-reset (default /usr/local/bin/elish-wdt-reset)
+  SYSTEMD_RUN     path to systemd-run (default systemd-run)
+  SYSTEMCTL       path to systemctl (default systemctl)
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+SLOTS = {
+    "android": {"num": 0, "suffix": "_a", "label": "Android (MIUI)"},
+    "linux": {"num": 1, "suffix": "_b", "label": "Linux (Arch GNOME)"},
+}
+
+QBOOTCTL = os.environ.get("QBOOTCTL", "/usr/local/bin/qbootctl")
+ELISH_WDT_RESET = os.environ.get("ELISH_WDT_RESET", "/usr/local/bin/elish-wdt-reset")
+SYSTEMD_RUN = os.environ.get("SYSTEMD_RUN", "systemd-run")
+SYSTEMCTL = os.environ.get("SYSTEMCTL", "systemctl")
+
+
+def run_qbootctl(*args, check=True):
+    proc = subprocess.run(
+        [QBOOTCTL] + [str(a) for a in args],
+        capture_output=True, text=True, timeout=20,
+    )
+    if check and proc.returncode != 0:
+        raise RuntimeError("qbootctl %s failed (rc=%d): %s" % (" ".join(map(str, args)), proc.returncode,
+                                                                 (proc.stderr or proc.stdout).strip()))
+    return (proc.stdout or "") + "\n" + (proc.stderr or "")
+
+
+def parse_slot(text, prefix):
+    m = re.search(r"%s\s*:\s*(_[ab])" % re.escape(prefix), text)
+    return m.group(1) if m else None
+
+
+def read_status():
+    current = parse_slot(run_qbootctl("-c"), "Current slot")
+    active = parse_slot(run_qbootctl("-a"), "Active slot")
+    info = {"current": current, "active": active, "slots": {}}
+    for key, meta in SLOTS.items():
+        n = meta["num"]
+        bootable_txt = run_qbootctl("-b", n)
+        success_txt = run_qbootctl("-n", n)
+        info["slots"][key] = {
+            "num": n,
+            "suffix": meta["suffix"],
+            "bootable": ("is not marked bootable" not in bootable_txt) and ("is marked bootable" in bootable_txt),
+            "successful": ("is not marked successful" not in success_txt) and ("is marked successful" in success_txt),
+        }
+    return info
+
+
+def parse_target(arg):
+    a = arg.lower().strip()
+    if a in ("android", "a", "_a", "0"):
+        return "android"
+    if a in ("linux", "b", "_b", "1"):
+        return "linux"
+    raise argparse.ArgumentTypeError("target must be 'android'/'a'/0 or 'linux'/'b'/1 (got %r)" % arg)
+
+
+def schedule_reboot(method, target_label):
+    sync_proc = subprocess.run(["sync"])
+    if sync_proc.returncode != 0:
+        print("warning: sync returned non-zero", file=sys.stderr)
+    if method == "systemd":
+        print("Scheduling normal systemctl reboot in 2s...", flush=True)
+        subprocess.run([SYSTEMD_RUN, "--unit=elish-os-switch-reboot", "--collect", "--description=Reboot to " + target_label,
+                        "/bin/sh", "-c", "sleep 2; systemctl reboot"], check=True)
+    else:
+        # Remount root read-only after sync so F2FS is clean at hardware reset.
+        inner = "sleep 3; sync; mount -o remount,ro / 2>/dev/null || true; exec %s" % ELISH_WDT_RESET
+        subprocess.run([SYSTEMD_RUN, "--unit=elish-os-switch-reboot", "--collect",
+                        "--description=Hardware watchdog reset into " + target_label,
+                        "/bin/sh", "-c", inner], check=True)
+        print("Scheduled hardware watchdog reset in ~3s (elish-wdt-reset).", flush=True)
+
+
+def do_switch(target, no_reboot=False, dry_run=False, method="watchdog"):
+    meta = SLOTS[target]
+    if dry_run:
+        print("[dry-run] target=%s slot=%d (%s) method=%s reboot=%s" % (
+            target, meta["num"], meta["suffix"], method, not no_reboot))
+        return 0
+    if os.geteuid() != 0:
+        print("elish-os-switch: switching requires root (run with sudo)", file=sys.stderr)
+        return 2
+
+    # Never switch away from an unbootable target, and never condemn the Linux slot
+    # by leaving its success bit cleared while moving active priority away from _b.
+    bootable_out = run_qbootctl("-b", meta["num"])
+    if "is marked bootable" not in bootable_out or "is not marked bootable" in bootable_out:
+        print("elish-os-switch: REFUSING to switch: target slot %s is not marked bootable" % meta["suffix"],
+              file=sys.stderr)
+        return 3
+
+    if target == "android":
+        succ_out = run_qbootctl("-n", 1)
+        if "is marked successful" in succ_out and "is not marked successful" not in succ_out:
+            pass
+        else:
+            run_qbootctl("-m", 1)
+
+    run_qbootctl("-s", meta["num"])
+
+    # Read back and require exact active suffix before any reboot is even scheduled.
+    after = parse_slot(run_qbootctl("-a"), "Active slot")
+    if after != meta["suffix"]:
+        print("elish-os-switch: ABORT: active slot readback is %r, expected %r; NOT rebooting" % (after, meta["suffix"]),
+              file=sys.stderr)
+        return 4
+    print("Active slot verified: %s -> %s (slot %d)" % (meta["suffix"], meta["suffix"], meta["num"]), flush=True)
+
+    if no_reboot:
+        print("Slot switch complete; --no-reboot given, tablet stays in current OS.")
+        return 0
+    schedule_reboot(method, meta["label"])
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="elish-os-switch",
+        description="One-click A/B slot switcher between Android (slot 0/_a) and Linux (slot 1/_b) for xiaomi-elish.",
+    )
+    sub = parser.add_subparsers(dest="cmd")
+
+    st = sub.add_parser("status", help="Show current and active slots and bootable/success flags")
+    st.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+
+    for name, label in (("android", "Switch to Android (slot 0/_a)"),
+                        ("linux", "Switch to Arch Linux (slot 1/_b)")):
+        sp = sub.add_parser(name, help=label)
+        sp.add_argument("--no-reboot", action="store_true", help="Only set active slot; do not restart")
+        sp.add_argument("--dry-run", action="store_true", help="Print actions without modifying slot state")
+        sp.add_argument("--method", choices=("watchdog", "systemd"), default="watchdog",
+                        help="Restart method when rebooting: watchdog (default, hardware reset bypassing broken PSCI) or systemd")
+
+    args = parser.parse_args(argv)
+    if not args.cmd:
+        parser.print_help()
+        return 0
+
+    if args.cmd == "status":
+        try:
+            info = read_status()
+        except Exception as exc:
+            print("elish-os-switch status error: %s" % exc, file=sys.stderr)
+            return 2
+        if args.json:
+            print(json.dumps(info, ensure_ascii=False))
+        else:
+            cur_name = SLOTS["android"]["label"] if info["active"] == "_a" else (
+                SLOTS["linux"]["label"] if info["active"] == "_b" else "unknown")
+            print("Current slot: %s | Active slot: %s (%s)" % (info["current"], info["active"], cur_name))
+            for k, v in info["slots"].items():
+                print("  %-8s slot %d (%s): bootable=%s successful=%s" % (
+                    k, v["num"], v["suffix"], v["bootable"], v["successful"]))
+        return 0
+
+    if args.method == "systemd" and os.geteuid() != 0 and not args.dry_run:
+        print("elish-os-switch: must run as root", file=sys.stderr)
+        return 2
+
+    try:
+        return do_switch(parse_target(args.cmd), no_reboot=args.no_reboot,
+                         dry_run=args.dry_run, method=args.method)
+    except Exception as exc:
+        print("elish-os-switch: ERROR %s" % exc, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -550,7 +550,7 @@ PY
                       test-pacman-repo.sh test-charge-control.sh test-gps-airoha.sh \
                       test-speaker-dsp.sh test-display-color.sh test-camera-stack.sh \
                       test-glycin-jxl-guard.sh test-f2fs-loop-guard.sh test-update-script.sh \
-                      test-split-release-assets.sh; do
+                      test-split-release-assets.sh test-os-switch.sh; do
         if bash "$REPO/tests/$provenance"; then
             printf '  ok  %s\n' "$provenance"
         else
@@ -558,6 +558,12 @@ PY
             rc=1
         fi
     done
+    if PYTHONDONTWRITEBYTECODE=1 python3 "$HERE/test-android-switcher.py"; then
+        printf '  ok  test-android-switcher.py\n'
+    else
+        printf '  FAIL test-android-switcher.py\n'
+        rc=1
+    fi
     return "$rc"
 }
 

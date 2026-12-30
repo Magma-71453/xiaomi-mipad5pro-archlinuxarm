@@ -1,0 +1,8 @@
+{
+  "uuid": "elish-smb-tile@elish",
+  "name": "SMB 文件共享磁贴 (SMB Quick Settings Tile)",
+  "description": "Quick Settings tile to start or stop SMB file sharing with live service status sync.",
+  "shell-version": [
+    "51"
+  ]
+}

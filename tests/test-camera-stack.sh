@@ -129,7 +129,7 @@ assert_contains "build-local-pkgs extracts libcamera into chroot" '"$name" = "li
 assert_contains "build-rootfs enables elish-camera-bridge.service" \
     "enable_user_unit_link elish-camera-bridge.service" \
     "$REPO/scripts/build-rootfs.sh"
-assert_contains "publish-pacman expects 21 packages" '[ "${#repo_pkgs[@]}" -eq 21 ]' \
+assert_contains "publish-pacman expects 23 packages" '[ "${#repo_pkgs[@]}" -eq 23 ]' \
     "$REPO/.github/workflows/publish-pacman.yml"
 assert_contains "build-kernel builds v4l2loopback" "build_v4l2loopback_module" \
     "$REPO/scripts/build-kernel.sh"

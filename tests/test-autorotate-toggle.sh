@@ -56,8 +56,8 @@ assert_contains "extension pushes its toggle into quick settings" "quickSettings
 
 emit "test-autorotate-toggle: the schema default enables the switch for elish"
 
-OVERRIDE="$REPO/configs/rootfs/usr/share/glib-2.0/schemas/99-elish-shell.gschema.override"
-assert_contains "schema override enables the extension" "enabled-extensions=['$UUID']" "$OVERRIDE"
+OVERRIDE="$REPO/packages/local/elish-system-tweaks/99-elish-shell.gschema.override"
+assert_contains "schema override enables the extension" "'$UUID'" "$OVERRIDE"
 assert_contains "user profile still layers system-db:local" "system-db:local" "$PROFILE"
 assert_contains "accel status reports the GNOME switch" "$SCHEMA" "$STATUS"
 
@@ -79,8 +79,12 @@ if command -v glib-compile-schemas >/dev/null 2>&1 \
     cp "$OVERRIDE" "$SD"/
     if glib-compile-schemas --strict "$SD" >"$WORK/schema.err" 2>&1; then
         pass "schema override compiles with glib-compile-schemas --strict"
-        assert_eq "the compiled default is the extension" "['$UUID']" \
-            "$(GSETTINGS_SCHEMA_DIR="$SD" gsettings get org.gnome.shell enabled-extensions 2>/dev/null)"
+        compiled_ext=$(GSETTINGS_SCHEMA_DIR="$SD" gsettings get org.gnome.shell enabled-extensions 2>/dev/null)
+        if python3 -c 'import ast, sys; l = ast.literal_eval(sys.argv[1]); u = sys.argv[2]; assert u in l and len(l) >= 1' "$compiled_ext" "$UUID" 2>/dev/null; then
+            pass "compiled default enabled-extensions includes $UUID ($compiled_ext)"
+        else
+            bad "compiled default enabled-extensions missing $UUID: $compiled_ext"
+        fi
     else
         bad "schema override does not compile: $(tail -2 "$WORK/schema.err" | tr '\n' ' ')"
     fi
@@ -319,13 +323,13 @@ d = sys.argv[1]
 txt = open(os.path.join(d, "PKGBUILD")).read()
 sources = re.findall(r"'([^']+)'", txt.split("source=(")[1].split(")")[0])
 sums = re.findall(r"'([0-9a-f]{64})'", txt.split("sha256sums=(")[1].split(")")[0])
-assert len(sources) == len(sums) == 8, (sources, len(sums))
+assert len(sources) == len(sums) and len(sources) >= 8, (sources, len(sums))
 for name, expected in zip(sources, sums):
     actual = hashlib.sha256(open(os.path.join(d, name), "rb").read()).hexdigest()
     assert actual == expected, f"{name}: {actual} != {expected}"
 PY
 then
-    pass "elish-system-tweaks PKGBUILD sha256sums match all 8 package source files"
+    pass "elish-system-tweaks PKGBUILD sha256sums match every package source file"
 else
     bad "elish-system-tweaks PKGBUILD sha256sums mismatch"
 fi

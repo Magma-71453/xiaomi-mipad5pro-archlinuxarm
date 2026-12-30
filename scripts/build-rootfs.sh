@@ -1896,7 +1896,7 @@ with open(conf, "r", encoding="utf-8") as fh:
 
 # Drop ONLY the locally built packages IgnorePkg line; keep the kernel guards.
 local_pkg_names = (
-    r"(?:libssc|iio-sensor-proxy|libgtop|libfprint|pipewire-pulse|wireplumber|libpulse|libcamera|libcamera-ipa)"
+    r"(?:libssc|iio-sensor-proxy|libgtop|libfprint|pipewire-pulse|wireplumber|libpulse|libcamera|libcamera-ipa|gnome-control-center|gnome-keybindings)"
 )
 ignore_re = re.compile(
     r"^\s*IgnorePkg\s*=\s*" + local_pkg_names +
@@ -1935,7 +1935,8 @@ verify_rootfs_payload() {
                qsee-supplicant libfprint elish-speaker-compressor \
                pipewire-pulse wireplumber libpulse elish-airoha-gnss \
                elish-display-color libcamera libcamera-ipa \
-               elish-camera-bridge elish-camera elish-system-tweaks; do
+               elish-camera-bridge elish-camera elish-system-tweaks \
+               gnome-control-center gnome-keybindings; do
       grep -Eq "^$pkg [^ ]+ local$" "$inventory" || die "missing local package: $pkg"
     done
     if [ -d "$TREE/usr/lib/ladspa" ]; then

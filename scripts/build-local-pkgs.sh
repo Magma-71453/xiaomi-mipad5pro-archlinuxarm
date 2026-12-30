@@ -29,7 +29,7 @@ pkgs=("$@")
 [ ${#pkgs[@]} -gt 0 ] || pkgs=(libssc iio-sensor-proxy libgtop elish-charge-control \
     qsee-supplicant libfprint elish-speaker-compressor pipewire-pulse \
     wireplumber libpulse elish-airoha-gnss elish-display-color libcamera \
-    elish-camera-bridge elish-camera elish-system-tweaks)
+    elish-camera-bridge elish-camera elish-system-tweaks gnome-control-center)
 
 # Stage the official Arch package that a local rebuild replaces (only the
 # patched shared objects are replaced; metadata and file lists stay identical).
@@ -108,6 +108,14 @@ fetch_source() {
         libgtop)
             tarball="$work/libgtop-$pkgver.tar.xz"
             url="https://download.gnome.org/sources/libgtop/${pkgver%.*}/libgtop-$pkgver.tar.xz"
+            ;;
+        gnome-control-center)
+            tarball="$work/gnome-control-center-$pkgver.tar.xz"
+            url="https://download.gnome.org/sources/gnome-control-center/${pkgver%%.*}/gnome-control-center-$pkgver.tar.xz"
+            ;;
+        gnome-control-center)
+            tarball="$work/gnome-control-center-$pkgver.tar.xz"
+            url="https://download.gnome.org/sources/gnome-control-center/${pkgver%%.*}/gnome-control-center-$pkgver.tar.xz"
             ;;
         libcamera)
             tarball="$work/libcamera-v$pkgver.tar"

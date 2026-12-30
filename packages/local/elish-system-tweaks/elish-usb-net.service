@@ -1,0 +1,14 @@
+[Unit]
+Description=Elish USB composite link (RNDIS Internet NAT + MTP file transfer, DHCP/DNS)
+Documentation=file:///usr/local/bin/elish-usb-net
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/elish-usb-net run
+ExecStopPost=/usr/local/bin/elish-usb-net cleanup
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

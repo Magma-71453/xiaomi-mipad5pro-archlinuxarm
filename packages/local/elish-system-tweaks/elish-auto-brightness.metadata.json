@@ -1,0 +1,8 @@
+{
+  "uuid": "elish-auto-brightness@elish",
+  "name": "自动亮度 (Auto Brightness)",
+  "description": "Compact auto-brightness switch directly below the brightness slider in Quick Settings, synced with org.gnome.settings-daemon.plugins.power ambient-enabled.",
+  "shell-version": [
+    "51"
+  ]
+}

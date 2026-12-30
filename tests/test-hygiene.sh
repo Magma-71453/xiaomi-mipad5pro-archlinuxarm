@@ -246,4 +246,30 @@ assert_eq "real audit is clean once foreign mid-build dirs are excluded" 0 "$rc2
 assert_contains "the exclusion is announced, not silent" "skipping caller-requested path" "$WORK/real-ig.out"
 assert_contains "real repository audit reports no failures" "0 failure(s)" "$WORK/real-ig.out"
 
+# --- 6b: single pinned OS switcher APK whitelist (path + SHA-256 bound) --------
+OS_APK_REL="packages/android/os-switch/ElisSwitch.apk"
+OS_APK_SRC="$REPO/$OS_APK_REL"
+
+reset_repo
+mkdir -p "$FAKE/packages/android/os-switch"
+cp "$OS_APK_SRC" "$FAKE/$OS_APK_REL"
+if run_audit; then rc=0; else rc=$?; fi
+assert_eq "exact pinned OS switcher APK passes hygiene" 0 "$rc"
+assert_contains "pinned APK pass is reported" "whitelisted OS switcher APK sha256 verified" "$WORK/audit.out"
+
+reset_repo
+mkdir -p "$FAKE/packages/android/os-switch"
+cp "$OS_APK_SRC" "$FAKE/$OS_APK_REL"
+printf 'x' >> "$FAKE/$OS_APK_REL"
+if run_audit; then rc=0; else rc=$?; fi
+assert_eq "tampered pinned APK (1 extra byte) fails hygiene" 1 "$rc"
+assert_contains "tampered pinned APK names sha256 mismatch" "pinned OS switcher APK sha256 mismatch" "$WORK/audit.out"
+
+reset_repo
+mkdir -p "$FAKE/packages/android/os-switch"
+printf 'not-the-pinned-apk' > "$FAKE/packages/android/other-switch.apk"
+if run_audit; then rc=0; else rc=$?; fi
+assert_eq "a second different .apk fails hygiene" 1 "$rc"
+assert_contains "foreign APK reported as artifact" "artifact file in repo: packages/android/other-switch.apk" "$WORK/audit.out"
+
 summary "test-hygiene"

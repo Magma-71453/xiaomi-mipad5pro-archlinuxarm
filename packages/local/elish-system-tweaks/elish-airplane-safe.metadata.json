@@ -1,0 +1,8 @@
+{
+  "uuid": "elish-airplane-safe@elish",
+  "name": "飞行模式 (Safe Airplane Mode)",
+  "description": "Quick Settings toggle for safe airplane mode via elish-safe-airplane (no rfkill block, avoids ath11k kernel panic).",
+  "shell-version": [
+    "51"
+  ]
+}

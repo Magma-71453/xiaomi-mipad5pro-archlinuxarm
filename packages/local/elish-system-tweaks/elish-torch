@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# elish-torch - Xiaomi Pad 5 Pro flashlight control with independent brightness.
+#
+# The /sys/class/leds/white:flash device (driver leds-qcom-flash) drives continuous
+# torch light via the `brightness` node (0..max_brightness, max=255); trigger stays
+# `none` (`torch` trigger is not exposed by this driver).
+set -euo pipefail
+
+LED_DIR="${ELISH_TORCH_LED_DIR:-/sys/class/leds/white:flash}"
+STATE_DIR="${ELISH_TORCH_STATE_DIR:-/var/lib/elish-torch}"
+STATE_FILE="$STATE_DIR/saved_brightness"
+LOCK_FILE="${ELISH_TORCH_LOCK_FILE:-/run/lock/elish-torch.lock}"
+DEFAULT_PCT=30
+
+usage() {
+    cat <<'EOF'
+用法: elish-torch COMMAND [ARGS]
+  on [--brightness N]   打开手电筒（默认恢复上次亮度百分比 N=1..100）
+  off                   关闭手电筒（保留上次亮度档位）
+  brightness N          设置亮度百分比 0..100（1..100 点亮并记忆，0 关闭但保留记忆）
+  status                输出 JSON 状态（on, brightness, saved_brightness, active_brightness, raw, max_brightness）
+  --help, -h, help      显示本帮助
+
+亮度百分比映射: 0% -> raw 0；1..100% -> raw = max(1, round(N * max_brightness / 100))
+EOF
+}
+
+die() {
+    echo "elish-torch: $*" >&2
+    exit 2
+}
+
+is_uint() {
+    [[ "$1" =~ ^[0-9]{1,3}$ ]]
+}
+
+read_max() {
+    local m
+    m=$(cat "$LED_DIR/max_brightness" 2>/dev/null || echo 255)
+    is_uint "$m" && [ "$m" -ge 1 ] || m=255
+    echo "$((10#$m))"
+}
+
+get_saved_pct() {
+    local s=""
+    [ -r "$STATE_FILE" ] && s=$(cat "$STATE_FILE" 2>/dev/null || true)
+    if is_uint "$s" && [ "$((10#$s))" -ge 1 ] && [ "$((10#$s))" -le 100 ]; then
+        echo "$((10#$s))"
+    else
+        echo "$DEFAULT_PCT"
+    fi
+}
+
+save_pct() {
+    local p="$1"
+    mkdir -p "$STATE_DIR"
+    chmod 0755 "$STATE_DIR"
+    printf '%d\n' "$p" > "$STATE_FILE"
+    chmod 0644 "$STATE_FILE"
+}
+
+set_raw() {
+    local raw="$1"
+    [ -d "$LED_DIR" ] || die "LED 目录不存在: $LED_DIR"
+    [ -w "$LED_DIR/brightness" ] || die "无权限写 LED brightness（请用 sudo -n /usr/local/bin/elish-torch）"
+    local trig
+    trig=$(cat "$LED_DIR/trigger" 2>/dev/null || true)
+    if [ -n "$trig" ] && [[ "$trig" != *"[none]"* ]]; then
+        printf 'none\n' > "$LED_DIR/trigger" || true
+    fi
+    printf '%d\n' "$raw" > "$LED_DIR/brightness"
+}
+
+print_status() {
+    local max raw saved active cur on_str
+    max=$(read_max)
+    raw=$(cat "$LED_DIR/brightness" 2>/dev/null || echo 0)
+    is_uint "$raw" || raw=0
+    raw=$((10#$raw))
+    saved=$(get_saved_pct)
+    active=$(( (raw * 100 + max / 2) / max ))
+    if [ "$raw" -gt 0 ]; then
+        on_str=true
+        cur=$active
+    else
+        on_str=false
+        cur=$saved
+    fi
+    printf '{"on":%s,"brightness":%d,"saved_brightness":%d,"active_brightness":%d,"raw":%d,"max_brightness":%d}\n' \
+        "$on_str" "$cur" "$saved" "$active" "$raw" "$max"
+}
+
+cmd="${1:-status}"
+if [ $# -gt 0 ]; then shift; fi
+
+# Serialize concurrent slider updates so raw writes never race out of order.
+if [ "$cmd" != "status" ] && [ "${ELISH_TORCH_NO_LOCK:-0}" != "1" ] && command -v flock >/dev/null 2>&1; then
+    mkdir -p "$(dirname "$LOCK_FILE")"
+    exec 9>"$LOCK_FILE"
+    flock -w 5 9 || true
+fi
+
+case "$cmd" in
+    -h|--help|help)
+        usage
+        exit 0
+        ;;
+    on)
+        max=$(read_max)
+        pct=""
+        if [ $# -gt 0 ]; then
+            [ "${1:-}" = "--brightness" ] || die "on 只接受 --brightness N"
+            [ $# -eq 2 ] || die "--brightness 需要参数 N"
+            is_uint "$2" || die "亮度必须是 0..100 整数"
+            pct=$((10#$2))
+            [ "$pct" -le 100 ] || die "亮度必须在 0..100 之间"
+            shift 2
+        fi
+        [ $# -eq 0 ] || die "on 参数过多"
+        if [ -z "$pct" ]; then
+            pct=$(get_saved_pct)
+        fi
+        if [ "$pct" -eq 0 ]; then
+            set_raw 0
+        else
+            raw=$(( (pct * max + 50) / 100 ))
+            [ "$raw" -ge 1 ] || raw=1
+            save_pct "$pct"
+            set_raw "$raw"
+        fi
+        print_status
+        ;;
+    off)
+        [ $# -eq 0 ] || die "off 不接受参数"
+        set_raw 0
+        print_status
+        ;;
+    brightness)
+        [ $# -eq 1 ] || die "brightness 需要且只需要一个 0..100 参数"
+        is_uint "$1" || die "亮度必须是 0..100 整数"
+        pct=$((10#$1))
+        [ "$pct" -le 100 ] || die "亮度必须在 0..100 之间"
+        max=$(read_max)
+        if [ "$pct" -eq 0 ]; then
+            set_raw 0
+        else
+            raw=$(( (pct * max + 50) / 100 ))
+            [ "$raw" -ge 1 ] || raw=1
+            save_pct "$pct"
+            set_raw "$raw"
+        fi
+        print_status
+        ;;
+    status)
+        [ $# -eq 0 ] || die "status 不接受参数"
+        print_status
+        ;;
+    *)
+        usage >&2
+        die "未知命令: $cmd"
+        ;;
+esac

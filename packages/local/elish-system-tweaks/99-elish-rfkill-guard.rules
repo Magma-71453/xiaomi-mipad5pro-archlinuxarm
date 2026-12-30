@@ -1,0 +1,6 @@
+# Elish ath11k panic guard: only root may write /dev/rfkill.
+# Writing a soft-block while AP vif teardown is in flight crashed ath11k
+# (cfg80211_rfkill_set_block -> ieee80211_stop_p2p_device -> ath11k NULL deref).
+# Runs after 60-rfkill.rules, 61-gnome-settings-daemon-rfkill.rules,
+# 70-uaccess.rules and 73-seat-late.rules to strip uaccess ACLs and set 0600.
+KERNEL=="rfkill", SUBSYSTEM=="misc", OWNER="root", GROUP="root", MODE="0600", TAG-="uaccess", RUN+="/usr/bin/setfacl -b $env{DEVNAME}"

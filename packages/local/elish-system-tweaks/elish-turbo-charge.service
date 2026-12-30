@@ -1,0 +1,13 @@
+[Unit]
+Description=Elish 67W Turbo Charge MIUI k81 policy (SC8551 PPS closed loop)
+After=local-fs.target systemd-udev-settle.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/elish-turbo-charge run
+ExecStop=/usr/local/bin/elish-turbo-charge stock
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

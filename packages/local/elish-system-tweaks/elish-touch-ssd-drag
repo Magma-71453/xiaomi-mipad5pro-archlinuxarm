@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+"""Bridge finger drag on X11 server-side-decorated (Mutter SSD) titlebars to window move.
+
+Why: on GNOME 51 / Mutter Wayland, touch taps inside Xwayland windows work, and mouse drag
+on Mutter's X11 titlebar moves the window, but touch drag on that titlebar is ignored by
+Mutter's X11 frame move path. GTK4/GTK3/Qt6 client-side headerbars handle touch natively and
+must NOT be touched by this daemon.
+
+Design (safe, non-intrusive):
+- Opens matching evdev touchscreen devices O_RDONLY | O_NONBLOCK, NEVER EVIOCGRAB.
+- Observes Type-B MT contacts only when exactly ONE finger is down on a real X11 SSD
+  titlebar (identified via _MUTTER_NEEDS_FRAME=1 + _NET_FRAME_EXTENTS top > 0 + mapped,
+  excluding right-side window buttons and non-mapped/CSD windows).
+- Below a 10 logical px travel threshold does nothing. Once exceeded, translates window
+  position with absolute XMoveWindow on the client window from the original position +
+  total finger delta (no cumulative drift, no synthetic buttons/pointers, no uinput devices).
+- Suppresses bridging whenever screen is locked, screensaver active, DPMS off, or transform
+  is not normal (transform=0). Ignores X errors from windows closed mid-drag.
+"""
+import argparse
+import ctypes
+import fcntl
+import glob
+import os
+import re
+import select
+import signal
+import struct
+import sys
+import time
+
+# evdev constants
+EV_SYN = 0
+EV_KEY = 1
+EV_ABS = 3
+BTN_TOUCH = 0x14A
+ABS_MT_POSITION_X = 53
+ABS_MT_POSITION_Y = 54
+ABS_MT_TRACKING_ID = 57
+SYN_REPORT = 0
+
+EVENT_STRUCT = struct.Struct("=qqHHi")  # input_event on aarch64/x86_64 LP64
+
+
+def _ioc(d, t, nr, s):
+    return (d << 30) | (ord(t) << 8) | nr | (s << 16)
+
+
+def eviocname(length):
+    return _ioc(2, 'E', 0x06, length)
+
+
+def eviocabs(axis):
+    return _ioc(2, 'E', 0x40 + axis, 24)
+
+
+# libX11 ctypes setup
+XLIB = ctypes.CDLL("libX11.so.6")
+
+class XWindowAttributes(ctypes.Structure):
+    _fields_ = [
+        ("x", ctypes.c_int), ("y", ctypes.c_int),
+        ("width", ctypes.c_int), ("height", ctypes.c_int),
+        ("border_width", ctypes.c_int), ("depth", ctypes.c_int),
+        ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong),
+        ("window_class", ctypes.c_int), ("bit_gravity", ctypes.c_int),
+        ("win_gravity", ctypes.c_int), ("backing_store", ctypes.c_int),
+        ("backing_planes", ctypes.c_ulong), ("backing_pixel", ctypes.c_ulong),
+        ("save_under", ctypes.c_int), ("colormap", ctypes.c_ulong),
+        ("map_installed", ctypes.c_int), ("map_state", ctypes.c_int),
+        ("all_event_masks", ctypes.c_long), ("your_event_mask", ctypes.c_long),
+        ("do_not_propagate_mask", ctypes.c_long), ("override_redirect", ctypes.c_int),
+        ("screen", ctypes.c_void_p),
+    ]
+
+
+class XErrorEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int), ("display", ctypes.c_void_p),
+        ("resourceid", ctypes.c_ulong), ("serial", ctypes.c_ulong),
+        ("error_code", ctypes.c_ubyte), ("request_code", ctypes.c_ubyte),
+        ("minor_code", ctypes.c_ubyte),
+    ]
+
+
+XLIB.XOpenDisplay.argtypes = [ctypes.c_char_p]
+XLIB.XOpenDisplay.restype = ctypes.c_void_p
+XLIB.XCloseDisplay.argtypes = [ctypes.c_void_p]
+XLIB.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+XLIB.XDefaultRootWindow.restype = ctypes.c_ulong
+XLIB.XFlush.argtypes = [ctypes.c_void_p]
+XLIB.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+XLIB.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+XLIB.XInternAtom.restype = ctypes.c_ulong
+XLIB.XGetWindowProperty.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long, ctypes.c_long,
+    ctypes.c_int, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong),
+    ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_void_p),
+]
+XLIB.XFree.argtypes = [ctypes.c_void_p]
+XLIB.XGetGeometry.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
+    ctypes.POINTER(ctypes.c_uint),
+]
+XLIB.XTranslateCoordinates.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong),
+]
+XLIB.XGetWindowAttributes.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(XWindowAttributes),
+]
+XLIB.XMoveWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int]
+XLIB.XSetErrorHandler.argtypes = [ctypes.c_void_p]
+XLIB.XSetIOErrorHandler.argtypes = [ctypes.c_void_p]
+
+ERR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(XErrorEvent))
+IO_ERR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
+
+
+def _x_error_cb(display, event):
+    # Ignore async X errors (e.g. BadWindow if target window closed mid-drag).
+    return 0
+
+
+@IO_ERR_HANDLER
+def _x_io_error_cb(display):
+    # X server restarted; exit cleanly so systemd restarts us with fresh X connection.
+    os._exit(0)
+
+
+class Bridge:
+    def __init__(self, args):
+        self.args = args
+        self.xdpy_name = os.environ.get("DISPLAY", ":0")
+        # Ensure XAUTHORITY is set for libX11 (user service may not inherit XAUTHORITY).
+        self.xauth = self._find_xauth()
+        if self.xauth:
+            os.environ["XAUTHORITY"] = self.xauth
+        self.dpy = XLIB.XOpenDisplay(self.xdpy_name.encode())
+        if not self.dpy:
+            raise SystemExit("elish-touch-ssd-drag: cannot open X display " + self.xdpy_name)
+        self.root = XLIB.XDefaultRootWindow(self.dpy)
+        self._err_cb_ref = ERR_HANDLER(_x_error_cb)
+        XLIB.XSetErrorHandler(ctypes.cast(self._err_cb_ref, ctypes.c_void_p))
+        self._io_cb_ref = IO_ERR_HANDLER(_x_io_error_cb)
+        XLIB.XSetIOErrorHandler(ctypes.cast(self._io_cb_ref, ctypes.c_void_p))
+
+        self.atoms = {name: XLIB.XInternAtom(self.dpy, name.encode(), 0) for name in (
+            "_NET_CLIENT_LIST", "_NET_CLIENT_LIST_STACKING", "_MUTTER_NEEDS_FRAME",
+            "_NET_FRAME_EXTENTS", "_MOTIF_WM_HINTS", "CARDINAL",
+        )}
+
+        self.devices = {}  # fd -> dict(name, min_x, max_x, min_y, max_y, slots)
+        self.lw, self.lh = 1280, 800
+        self.transform = 0
+        self.display_ok = False
+        self.disp_fails = 0
+        self.last_disp_check = 0.0
+        self.last_scan = 0.0
+
+        # active single-finger gesture state
+        self.cand = None      # candidate dict(wid, rx, ry, kx, ky, start_lx, start_ly, ... ) before threshold
+        self.dragging = False
+        self.last_tx11 = None
+        self.last_ty11 = None
+        self.stop_flag = False
+
+    def _find_xauth(self):
+        env_xa = os.environ.get("XAUTHORITY")
+        if env_xa and os.path.exists(env_xa):
+            return env_xa
+        cands = glob.glob("/run/user/%d/.mutter-Xwaylandauth.*" % (os.getuid(),))
+        if not cands:
+            return None
+        return max(cands, key=lambda p: os.path.getmtime(p))
+
+    def log(self, msg):
+        sys.stdout.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
+        sys.stdout.flush()
+
+    def scan_devices(self):
+        pattern = re.compile(self.args.device_regex)
+        existing_paths = {v["path"] for v in self.devices.values()}
+        for path in sorted(glob.glob("/dev/input/event*")):
+            if path in existing_paths:
+                continue
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:
+                continue
+            try:
+                # EVIOCGNAME via ctypes ioctl on fd using fcntl with bytes arg
+                import array
+                arr = bytearray(256)
+                fcntl.ioctl(fd, eviocname(256), arr, True)
+                name = bytes(arr).split(b"\0", 1)[0].decode(errors="replace")
+                if not pattern.search(name):
+                    os.close(fd)
+                    continue
+                axis_info = {}
+                for code in (ABS_MT_POSITION_X, ABS_MT_POSITION_Y):
+                    abuf = bytearray(24)
+                    fcntl.ioctl(fd, eviocabs(code), abuf, True)
+                    vals = struct.unpack("=iiiiii", bytes(abuf))
+                    axis_info[code] = (vals[1], vals[2])  # min, max
+                xmin, xmax = axis_info[ABS_MT_POSITION_X]
+                ymin, ymax = axis_info[ABS_MT_POSITION_Y]
+                if xmax <= xmin or ymax <= ymin:
+                    os.close(fd)
+                    continue
+                self.devices[fd] = {
+                    "fd": fd, "path": path, "name": name,
+                    "min_x": xmin, "max_x": xmax, "min_y": ymin, "max_y": ymax,
+                    "slots": {}, "cur_slot": 0,
+                }
+                self.log("watching %s (%s) axes X:%d..%d Y:%d..%d" % (path, name, xmin, xmax, ymin, ymax))
+            except Exception:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    def remove_device(self, fd):
+        d = self.devices.pop(fd, None)
+        if d:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self.reset_gesture()
+
+    def update_display_state(self):
+        now = time.time()
+        if now - self.last_disp_check < 3.0:
+            return
+        self.last_disp_check = now
+        try:
+            import gi
+            from gi.repository import Gio, GLib
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            r = bus.call_sync(
+                "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
+                "org.gnome.Mutter.DisplayConfig", "GetCurrentState",
+                None, None, Gio.DBusCallFlags.NONE, 1500, None).unpack()
+            scale = float(r[2][0][2])
+            transform = int(r[2][0][3])
+            # find physical size of current logical monitor's primary connector mode
+            lw = round(2560.0 / scale)
+            lh = round(1600.0 / scale)
+            for m in r[1]:
+                if m[0] == "DSI-1" and m[1]:
+                    for mode in m[1]:
+                        if mode[0] == r[2][0][5][0][1] or len(m[1]) == 1:
+                            lw = round(mode[1] / scale)
+                            lh = round(mode[2] / scale)
+                            break
+                    break
+            psm = bus.call_sync(
+                "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig",
+                "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", ("org.gnome.Mutter.DisplayConfig", "PowerSaveMode")),
+                None, Gio.DBusCallFlags.NONE, 1500, None).unpack()[0]
+            # Screensaver / screen shield active check
+            saver_active = False
+            try:
+                saver_active = bool(bus.call_sync(
+                    "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
+                    "org.gnome.ScreenSaver", "GetActive",
+                    None, None, Gio.DBusCallFlags.NONE, 1500, None).unpack()[0])
+            except Exception:
+                pass
+            self.lw, self.lh = max(1, int(lw)), max(1, int(lh))
+            self.transform = transform
+            ok = (transform == 0 and int(psm) == 0 and not saver_active)
+            self.display_ok = ok
+            self.disp_fails = 0
+        except Exception:
+            self.disp_fails += 1
+            if self.disp_fails >= 2:
+                self.display_ok = False
+
+    def get_prop(self, wid, atom_name, max_longs=64):
+        atom = self.atoms[atom_name]
+        fmt = ctypes.c_int()
+        nitems = ctypes.c_ulong()
+        bytes_after = ctypes.c_ulong()
+        data = ctypes.c_void_p()
+        XLIB.XGetWindowProperty(
+            self.dpy, wid, atom, 0, max_longs, 0, 0,
+            ctypes.byref(ctypes.c_ulong()), ctypes.byref(fmt), ctypes.byref(nitems),
+            ctypes.byref(bytes_after), ctypes.byref(data))
+        vals = []
+        if data.value and nitems.value > 0:
+            if fmt.value == 32:
+                arr = ctypes.cast(data, ctypes.POINTER(ctypes.c_ulong))
+                vals = [int(arr[i]) for i in range(min(nitems.value, max_longs))]
+            elif fmt.value == 16:
+                arr = ctypes.cast(data, ctypes.POINTER(ctypes.c_ushort))
+                vals = [int(arr[i]) for i in range(min(nitems.value, max_longs))]
+        if data.value:
+            XLIB.XFree(data)
+        return vals if vals else None
+
+    def win_root_geom(self, wid):
+        attrs = XWindowAttributes()
+        if not XLIB.XGetWindowAttributes(self.dpy, wid, ctypes.byref(attrs)):
+            return None
+        rx, ry = ctypes.c_int(), ctypes.c_int()
+        ch = ctypes.c_ulong()
+        if not XLIB.XTranslateCoordinates(self.dpy, wid, self.root, 0, 0, ctypes.byref(rx), ctypes.byref(ry), ctypes.byref(ch)):
+            return None
+        return rx.value, ry.value, attrs.width, attrs.height, attrs.map_state
+
+    def find_ssd_titlebar(self, lx, ly):
+        # Use stacking list if available so topmost SSD window wins overlap.
+        clients = self.get_prop(self.root, "_NET_CLIENT_LIST_STACKING")
+        if not clients:
+            clients = self.get_prop(self.root, "_NET_CLIENT_LIST")
+        if not clients:
+            return None
+        # root geometry for X11 px <-> logical conversion
+        rr = ctypes.c_ulong(); rx0 = ctypes.c_int(); ry0 = ctypes.c_int()
+        rw = ctypes.c_uint(); rh = ctypes.c_uint()
+        XLIB.XGetGeometry(self.dpy, self.root, ctypes.byref(rr), ctypes.byref(rx0), ctypes.byref(ry0), ctypes.byref(rw), ctypes.byref(rh), ctypes.byref(ctypes.c_uint()))
+        if not rw.value or not rh.value:
+            return None
+        kx = self.lw / float(rw.value)
+        ky = self.lh / float(rh.value)
+
+        for wid in reversed(clients):
+            nf = self.get_prop(wid, "_MUTTER_NEEDS_FRAME")
+            if not nf or int(nf[0]) != 1:
+                continue
+            ext = self.get_prop(wid, "_NET_FRAME_EXTENTS")
+            if not ext or len(ext) < 4:
+                continue
+            left, right, top, bottom = (int(v) for v in ext[:4])
+            if top <= 0:
+                continue
+            mot = self.get_prop(wid, "_MOTIF_WM_HINTS")
+            if mot and len(mot) >= 3 and (mot[0] & 2) and mot[2] == 0:
+                continue
+            g = self.win_root_geom(wid)
+            if not g or g[4] != 2:  # map_state IsViewable == 2
+                continue
+            cx, cy, cw, ch, _ = g
+            # Titlebar rect in screen logical coordinates:
+            # content top on screen logical = cy * ky; titlebar above it by `top` X11 px.
+            t_x0 = cx * kx
+            t_y0 = (cy - top) * ky
+            t_x1 = (cx + cw) * kx
+            t_y1 = cy * ky
+            btn_zone = min(130.0, (t_x1 - t_x0) * 0.35)
+            if (t_x0 + 6.0) <= lx <= (t_x1 - btn_zone) and (t_y0 - 0.5) <= ly <= (t_y1 + 0.5):
+                return {
+                    "wid": wid, "rx": cx, "ry": cy, "cw": cw, "ch": ch,
+                    "kx": kx, "ky": ky, "top": top,
+                    "root_w": rw.value, "root_h": rh.value,
+                    "start_lx": lx, "start_ly": ly,
+                }
+        return None
+
+    def raw_to_logical(self, dev, rx, ry):
+        # Verified mapping for Mutter touch axis rotation at transform normal:
+        # NVT raw_x 0..1599, raw_y 0..2559 -> lx = raw_y*LW/2560, ly = (1600-raw_x)*LH/1600.
+        lx = (ry - dev["min_y"]) * self.lw / float(dev["max_y"] - dev["min_y"] + 1)
+        ly = ((dev["max_x"] - rx) + 1.0) * self.lh / float(dev["max_x"] - dev["min_x"] + 1)
+        return lx, ly
+
+    def reset_gesture(self):
+        self.cand = None
+        self.dragging = False
+        self.last_tx11 = None
+        self.last_ty11 = None
+
+    def run(self):
+        self.scan_devices()
+        self.update_display_state()
+        self.log("display lw=%d lh=%d transform=%d ok=%s" % (self.lw, self.lh, self.transform, self.display_ok))
+        self.last_scan = time.time()
+        self.devices_cur = None
+        while not self.stop_flag:
+            now = time.time()
+            if now - self.last_scan > 5.0:
+                self.scan_devices()
+                self.last_scan = now
+            self.update_display_state()
+            if self.args.duration > 0 and time.time() - self.t_start > self.args.duration:
+                break
+            timeout = 0.2
+            fds = list(self.devices.keys())
+            try:
+                rlist, _, _ = select.select(fds, [], [], timeout)
+            except InterruptedError:
+                continue
+            except OSError:
+                continue
+            for fd in rlist:
+                dev = self.devices.get(fd)
+                if not dev:
+                    continue
+                try:
+                    data = os.read(fd, EVENT_STRUCT.size * 64)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    self.remove_device(fd)
+                    continue
+                if not data:
+                    continue
+                dirty = False
+                slots = dev["slots"]
+                for off in range(0, len(data) - EVENT_STRUCT.size + 1, EVENT_STRUCT.size):
+                    sec, usec, typ, code, val = EVENT_STRUCT.unpack_from(data, off)
+                    if typ == EV_ABS:
+                        if code == 47:  # ABS_MT_SLOT
+                            dev["cur_slot"] = val
+                        elif code == ABS_MT_TRACKING_ID:
+                            s = slots.setdefault(dev["cur_slot"], {"tid": -1, "x": 0, "y": 0})
+                            s["tid"] = val
+                            dirty = True
+                        elif code == ABS_MT_POSITION_X:
+                            s = slots.setdefault(dev["cur_slot"], {"tid": 1, "x": 0, "y": 0})
+                            s["x"] = val
+                            dirty = True
+                        elif code == ABS_MT_POSITION_Y:
+                            s = slots.setdefault(dev["cur_slot"], {"tid": 1, "x": 0, "y": 0})
+                            s["y"] = val
+                            dirty = True
+                    elif typ == EV_KEY and code == BTN_TOUCH and val == 0:
+                        for s in slots.values():
+                            s["tid"] = -1
+                        dirty = True
+                    elif typ == EV_SYN and code == SYN_REPORT:
+                        if dirty or self.cand is not None or self.dragging:
+                            active = [(i, s["x"], s["y"]) for i, s in sorted(slots.items()) if s.get("tid", -1) >= 0]
+                            if len(active) == 1 and self.display_ok:
+                                _, rawx, rawy = active[0]
+                                lx, ly = self.raw_to_logical(dev, rawx, rawy)
+                                try:
+                                    self.handle_touch_point(lx, ly)
+                                except Exception as ex:
+                                    self.log("frame error: %r" % (ex,))
+                                    self.reset_gesture()
+                            else:
+                                self.reset_gesture()
+                        dirty = False
+
+    def handle_touch_point(self, lx, ly):
+        if self.cand is None and not self.dragging:
+            tgt = self.find_ssd_titlebar(lx, ly)
+            if tgt:
+                self.cand = tgt
+                self.last_tx11 = int(tgt["rx"])
+                self.last_ty11 = int(tgt["ry"])
+            return
+        if self.cand is None:
+            return
+        dx_log = lx - self.cand["start_lx"]
+        dy_log = ly - self.cand["start_ly"]
+        if not self.dragging:
+            if (dx_log * dx_log + dy_log * dy_log) ** 0.5 < self.args.threshold:
+                return
+            self.dragging = True
+        c = self.cand
+        nx = int(round(c["rx"] + dx_log / c["kx"]))
+        ny = int(round(c["ry"] + dy_log / c["ky"]))
+        margin_x11 = int(round(80.0 / c["kx"]))
+        min_x = -c["cw"] + margin_x11
+        max_x = c["root_w"] - margin_x11
+        min_y = c["top"] + int(round(28.0 / c["ky"]))
+        max_y = c["root_h"] - int(round(40.0 / c["ky"]))
+        nx = max(min_x, min(max_x, nx))
+        ny = max(min_y, min(max_y, ny))
+        if (nx, ny) != (self.last_tx11, self.last_ty11):
+            XLIB.XMoveWindow(self.dpy, c["wid"], nx, ny)
+            XLIB.XFlush(self.dpy)
+            self.last_tx11 = nx
+            self.last_ty11 = ny
+
+    def close(self):
+        self.reset_gesture()
+        for fd in list(self.devices.keys()):
+            self.remove_device(fd)
+        if self.dpy:
+            try:
+                XLIB.XCloseDisplay(self.dpy)
+            except Exception:
+                pass
+            self.dpy = None
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Touch drag bridge for X11 Mutter SSD titlebars")
+    ap.add_argument("--device-regex", default="^NVTCapacitiveTouchScreen$",
+                    help="Regex matched against evdev device name (default: real NVT touchscreen only)")
+    ap.add_argument("--threshold", type=float, default=10.0, help="Travel threshold in logical px before bridging")
+    ap.add_argument("--duration", type=float, default=0, help="Optional run duration for bounded test runs")
+    args = ap.parse_args()
+    b = Bridge(args)
+    b.t_start = time.time()
+    def on_term(signum, frame):
+        b.stop_flag = True
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGINT, on_term)
+    try:
+        b.run()
+    finally:
+        b.close()
+
+
+if __name__ == "__main__":
+    main()

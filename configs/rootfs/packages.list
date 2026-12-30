@@ -20,7 +20,6 @@ gnome-characters
 gnome-clocks
 gnome-connections
 gnome-console
-gnome-contacts
 gnome-disk-utility
 gnome-font-viewer
 gnome-logs
@@ -33,7 +32,6 @@ gnome-weather
 loupe
 papers
 showtime
-simple-scan
 snapshot
 pipewire
 pipewire-pulse
@@ -104,3 +102,17 @@ pipewire-libcamera
 # HDR playback is tone mapping in the renderer: the DSI link is 8 bit per
 # channel, so mpv's gpu-next/libplacebo path is what makes HDR files watchable.
 mpv
+
+# Daily UX additions: malcontent backend for Settings Apps panel, dnsmasq/nftables
+# for hotspot & USB RNDIS, extra GStreamer codecs (Showtime playback), ccache/mold
+# build acceleration, and Samba/WS-Discovery file sharing.
+malcontent
+dnsmasq
+nftables
+gst-libav
+gst-plugins-ugly
+gst-plugins-bad
+ccache
+mold
+samba
+wsdd

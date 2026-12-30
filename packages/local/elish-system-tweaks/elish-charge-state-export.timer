@@ -1,0 +1,11 @@
+[Unit]
+Description=Elish charge state JSON exporter timer (5s)
+
+[Timer]
+OnBootSec=5s
+OnUnitActiveSec=5s
+AccuracySec=1s
+Unit=elish-charge-state-export.service
+
+[Install]
+WantedBy=timers.target
