@@ -621,7 +621,7 @@ jobs:
           if [ "$BUILD_LOCAL_PKGS" = "true" ]; then
             # gnome-control-center has a broad GNOME/blueprint/malcontent build-dep set;
             # derive exact depends+makedepends from its PKGBUILD so chroot and CI never drift.
-            gcc_build_deps=$(bash -c 'source packages/local/gnome-control-center/PKGBUILD; printf "%s " "${depends[@]}" "${makedepends[@]}"')
+            gcc_build_deps=$(bash -c 'source packages/local/gnome-control-center/PKGBUILD; for d in "${depends[@]}" "${makedepends[@]}"; do [ "$d" = elish-system-tweaks ] && continue; printf "%s " "$d"; done')
             pkgs="$pkgs $gcc_build_deps"
           fi
           bash scripts/build-rootfs.sh --resolve-only

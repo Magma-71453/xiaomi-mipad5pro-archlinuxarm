@@ -53,7 +53,7 @@ package() {
     install -Dm644 "$srcdir/org.elish.Camera.desktop" \
         "$pkgdir/usr/share/applications/org.elish.Camera.desktop"
     install -Dm755 "$srcdir/elish-cam-vid" \
-        "$pkgdir/usr/local/bin/elish-cam-vid"
+        "$pkgdir/usr/lib/elish/elish-cam-vid"
     install -Dm644 "$srcdir/elish-camera-af.json" \
         "$pkgdir/etc/elish-camera-af.json"
 }

@@ -498,7 +498,7 @@ jobs:
           CHROOT="$GITHUB_WORKSPACE/.build/aarch64-chroot"
           # One chroot script for the host and CI (audit #7): bootstrap + drzee
           # repositories + packages, with a minimal private /dev (no host bind).
-          gcc_build_deps=$(bash -c 'source packages/local/gnome-control-center/PKGBUILD; printf "%s " "${depends[@]}" "${makedepends[@]}"')
+          gcc_build_deps=$(bash -c 'source packages/local/gnome-control-center/PKGBUILD; for d in "${depends[@]}" "${makedepends[@]}"; do [ "$d" = elish-system-tweaks ] && continue; printf "%s " "$d"; done')
           sudo bash scripts/make-aarch64-chroot.sh --chroot "$CHROOT" --packages \
             "base-devel meson ninja patchelf glib2 glib2-devel libqmi protobuf protobuf-c libqrtr-glib libgudev polkit systemd intltool gobject-introspection libxml2 gettext perl-xml-parser libgusb openssl pixman python-gobject dbus avahi libpulse libpipewire lua libsndfile libx11 libxcb libasyncns systemd-libs gnutls libelf libglvnd libjpeg-turbo libpisp libunwind libyaml libyuv python-jinja python-ply python-yaml $gcc_build_deps"
           sudo rm -rf "$GITHUB_WORKSPACE/.build/local-pkgs"
